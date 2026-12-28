@@ -215,9 +215,9 @@ export function keywordCheckLabel(k: Pick<BestKeyword, "checkedAt" | "ageDays" |
   return `${f.label}${stale ? " · ancien" : ""}`;
 }
 
-/** « Desktop 4 · Mobile 1 » (vide si l'autre appareil n'est pas fourni). */
+/** « Ordinateur 4 · Mobile 1 » (vide si l'autre appareil n'est pas fourni). */
 export function keywordDevicesLabel(k: Pick<BestKeyword, "position" | "otherDevice">, device: RankDevice): string {
-  return devicesComparisonLabel({ device, checked: true, position: k.position }, k.otherDevice);
+  return devicesComparisonLabel({ device, checked: true, position: k.position }, k.otherDevice).replace("Desktop", "Ordinateur");
 }
 
 /** Au moins une ligne a une position Search Console : la note de bas de tableau est alors affichée. */

@@ -8,6 +8,7 @@ import { GSC_POSITION_LABEL, GSC_POSITION_SHORT_LABEL } from "@/lib/seo/rank-typ
 import { weekLabel } from "@/components/seo/rank/logic";
 import { formatCount, formatPercent, formatPosition, formatSignedNumber, pointsUnit } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { KeywordMove, LandscapeView } from "@/lib/seo/rank-metrics-types";
 import { cn } from "@/lib/utils";
 import { ShareOfVoiceInvite } from "./share-of-voice-invite";
@@ -37,10 +38,7 @@ import {
   variationNotice,
   volumeText,
 } from "./logic";
-
-const TH = "px-2 py-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground sm:px-3";
-const TD = "px-2 py-2 align-top sm:px-3";
-const TABLE_WRAP = "relative max-w-full overflow-x-auto rounded-lg border border-border";
+import { Segments } from "../overview/row-freshness";
 
 const TONE_CLASS = { good: "text-ok", bad: "text-urgent", neutral: "text-muted-foreground" } as const;
 
@@ -72,7 +70,7 @@ function Kpis({ view }: { view: LandscapeView }) {
   const pGain = kpiPositionGain(p);
   return (
     <section aria-label="Indicateurs clés" className="space-y-2">
-      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label="Visibilité"
           value={v.value === null ? "—" : formatPercent(v.value / 100)}
@@ -202,51 +200,48 @@ function Variations({ view }: { view: LandscapeView }) {
   const notice = variationNotice(view.variations);
   return (
     <Panel title="Variations" description="La dernière semaine comparée à celle d'il y a 7, 30 et 90 jours.">
-      <div className={TABLE_WRAP}>
-        <table className="w-full border-collapse text-sm">
+      <Table mobileCards scrollLabel="Variations">
           <caption className="sr-only">Variations de la visibilité, du trafic estimé et de la position moyenne sur 7, 30 et 90 jours</caption>
-          <thead>
-            <tr>
-              <th scope="col" className={TH}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>
                 Il y a
-              </th>
-              <th scope="col" className={TH}>
+              </TableHead>
+              <TableHead>
                 Visibilité
-              </th>
-              <th scope="col" className={cn(TH, "hidden sm:table-cell")}>
+              </TableHead>
+              <TableHead className="hidden sm:table-cell">
                 Trafic estimé
-              </th>
-              <th
-                scope="col"
-                className={TH}
+              </TableHead>
+              <TableHead
                 title={`${RANKED_AVERAGE_DEFINITION} La valeur est l'écart entre les positions moyennes observées aux deux semaines (positif = le site monte).`}
               >
                 Position moy.
-              </th>
-              <th scope="col" className={TH}>
+              </TableHead>
+              <TableHead>
                 Hausses / baisses
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {view.variations.map((v) => {
               const known = v.referenceWeek !== null;
               return (
-                <tr key={v.days} className="border-t border-border">
-                  <th scope="row" className={cn(TD, "text-left font-medium whitespace-nowrap")}>
+                <TableRow key={v.days}>
+                  <TableHead scope="row" className="h-auto py-2 align-top text-sm whitespace-normal text-foreground max-md:block text-left font-medium whitespace-nowrap">
                     {variationLabel(v.days)}
                     {known && <span className="block text-xs font-normal text-muted-foreground">{weekLabel(v.referenceWeek)}</span>}
-                  </th>
-                  <td className={TD}>
+                  </TableHead>
+                  <TableCell label="Visibilité" className="align-top">
                     <ToneText value={v.visibilityPoints}>{signedWithUnit(v.visibilityPoints, 1, pointsUnit(v.visibilityPoints).trim())}</ToneText>
-                  </td>
-                  <td className={cn(TD, "hidden sm:table-cell")}>
+                  </TableCell>
+                  <TableCell label="Trafic estimé" className="align-top">
                     <ToneText value={v.trafficChange}>{v.trafficChange === null ? "—" : `${formatSignedNumber(Math.round(v.trafficChange))} visites`}</ToneText>
-                  </td>
-                  <td className={TD}>
+                  </TableCell>
+                  <TableCell label="Position moyenne" className="align-top">
                     <ToneText value={v.averagePositionPlaces}>{signedWithUnit(v.averagePositionPlaces, 1, placesUnit(v.averagePositionPlaces))}</ToneText>
-                  </td>
-                  <td className={cn(TD, "tabular-nums")}>
+                  </TableCell>
+                  <TableCell label="Hausses / baisses" className="align-top tabular-nums">
                     {known ? (
                       <>
                         <span className="text-ok">▲ {v.up}</span> <span className="text-urgent">▼ {v.down}</span>
@@ -255,13 +250,12 @@ function Variations({ view }: { view: LandscapeView }) {
                     ) : (
                       "—"
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
-        </table>
-      </div>
+          </TableBody>
+        </Table>
       <p className="text-xs text-muted-foreground">Position moy. : écart entre les positions moyennes des deux semaines comparées (positif = votre site monte). Hausses / baisses : nombre de mots-clés qui ont gagné ou perdu des places.</p>
       {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
     </Panel>
@@ -274,36 +268,35 @@ function BestKeywords({ view }: { view: LandscapeView }) {
       {view.bestKeywords.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucun mot-clé classé pour le moment.</p>
       ) : (
-        <div className={TABLE_WRAP}>
-          <table className="w-full border-collapse text-sm">
+        <Table stickyFirstColumn density="compact" scrollLabel="Meilleurs mots-clés">
             <caption className="sr-only">Meilleurs mots-clés par trafic estimé</caption>
-            <thead>
-              <tr>
-                <th scope="col" className={TH}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>
                   Mot-clé
-                </th>
-                <th scope="col" className={cn(TH, "text-right")}>
+                </TableHead>
+                <TableHead className="text-right">
                   Position
-                </th>
-                <th scope="col" className={cn(TH, "hidden text-right md:table-cell")} title={GSC_POSITION_LABEL}>
+                </TableHead>
+                <TableHead className="hidden text-right md:table-cell" title={GSC_POSITION_LABEL}>
                   {GSC_POSITION_SHORT_LABEL}
                   <span className="sr-only"> : {GSC_POSITION_LABEL}</span>
-                </th>
-                <th scope="col" className={TH}>
+                </TableHead>
+                <TableHead>
                   Variation
-                </th>
-                <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>
+                </TableHead>
+                <TableHead className="hidden text-right sm:table-cell">
                   Volume
-                </th>
-                <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>
+                </TableHead>
+                <TableHead className="hidden text-right sm:table-cell">
                   Trafic estimé
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {view.bestKeywords.map((k) => (
-                <tr key={k.keywordId} className="border-t border-border">
-                  <th scope="row" className={cn(TD, "text-left font-medium break-words")}>
+                <TableRow key={k.keywordId}>
+                  <TableHead scope="row" className="h-auto py-2 align-top text-sm whitespace-normal text-foreground text-left font-medium break-words">
                     <Link
                       href={`/seo/${encodeURIComponent(view.siteId)}/mots-cles?mot=${encodeURIComponent(k.query)}`}
                       className="hover:underline underline-offset-2"
@@ -311,30 +304,29 @@ function BestKeywords({ view }: { view: LandscapeView }) {
                     >
                       {k.query}
                     </Link>
-                  </th>
-                  <td className={cn(TD, "text-right")}>
+                  </TableHead>
+                  <TableCell className="align-top text-right">
                     <PositionValue position={k.position} />
-                    <span className="mt-0.5 block text-[11px] leading-tight font-normal text-muted-foreground">{keywordCheckLabel(k, view.asOf)}</span>
+                    <span className="mt-0.5 block text-[11px] leading-tight font-normal text-muted-foreground"><Segments text={keywordCheckLabel(k, view.asOf)} /></span>
                     {keywordDevicesLabel(k, view.device) && (
-                      <span className="block text-[11px] leading-tight font-normal text-muted-foreground">{keywordDevicesLabel(k, view.device)}</span>
+                      <span className="block text-[11px] leading-tight font-normal text-muted-foreground"><Segments text={keywordDevicesLabel(k, view.device)} /></span>
                     )}
-                  </td>
-                  <td className={cn(TD, "hidden text-right tabular-nums text-muted-foreground md:table-cell")}>
+                  </TableCell>
+                  <TableCell className="align-top hidden text-right tabular-nums text-muted-foreground md:table-cell">
                     {k.gscPosition == null ? "—" : formatPosition(k.gscPosition)}
-                  </td>
-                  <td className={TD}>
+                  </TableCell>
+                  <TableCell className="align-top">
                     <PlacesChange places={k.places} />
-                  </td>
-                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{volumeText(k.volume)}</td>
-                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>
+                  </TableCell>
+                  <TableCell className="align-top hidden text-right tabular-nums sm:table-cell">{volumeText(k.volume)}</TableCell>
+                  <TableCell className="align-top hidden text-right tabular-nums sm:table-cell">
                     {k.estimatedTraffic === null ? "—" : formatCount(k.estimatedTraffic)}
                     <ImpressionsMention impressionDemand={k.impressionDemand} />
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
       )}
       {hasGscPosition(view.bestKeywords) && <p className="text-xs text-muted-foreground">{GSC_POSITION_LABEL}.</p>}
     </Panel>
@@ -379,48 +371,46 @@ function LandingPages({ view }: { view: LandscapeView }) {
       {view.landingPages.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucune page de votre site n&apos;est classée pour le moment.</p>
       ) : (
-        <div className={TABLE_WRAP}>
-          <table className="w-full border-collapse text-sm">
+        <Table stickyFirstColumn density="compact" scrollLabel="Pages d'arrivée">
             <caption className="sr-only">Pages d&apos;arrivée classées</caption>
-            <thead>
-              <tr>
-                <th scope="col" className={TH}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>
                   Page
-                </th>
-                <th scope="col" className={cn(TH, "text-right")}>
+                </TableHead>
+                <TableHead className="text-right">
                   Mots-clés
-                </th>
-                <th scope="col" className={cn(TH, "text-right")} title={RANKED_AVERAGE_DEFINITION}>
+                </TableHead>
+                <TableHead className="text-right" title={RANKED_AVERAGE_DEFINITION}>
                   Position moy.
-                </th>
-                <th scope="col" className={cn(TH, "hidden text-right sm:table-cell")}>
+                </TableHead>
+                <TableHead className="hidden text-right sm:table-cell">
                   Trafic estimé
-                </th>
-                <th scope="col" className={cn(TH, "hidden md:table-cell")}>
+                </TableHead>
+                <TableHead className="hidden md:table-cell">
                   Meilleur mot-clé
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {view.landingPages.map((p) => (
-                <tr key={p.url} className="border-t border-border">
-                  <th scope="row" className={cn(TD, "text-left font-medium")}>
+                <TableRow key={p.url}>
+                  <TableHead scope="row" className="h-auto py-2 align-top text-sm whitespace-normal text-foreground text-left font-medium">
                     <PageUrl url={p.url} />
                     <span className="mt-0.5 block text-xs font-normal text-muted-foreground md:hidden">
                       {p.bestKeyword.query} (position {p.bestKeyword.position})
                     </span>
-                  </th>
-                  <td className={cn(TD, "text-right tabular-nums")}>{formatCount(p.keywords)}</td>
-                  <td className={cn(TD, "text-right tabular-nums")}>{formatPosition(p.averagePosition, 1)}</td>
-                  <td className={cn(TD, "hidden text-right tabular-nums sm:table-cell")}>{formatCount(p.estimatedTraffic)}</td>
-                  <td className={cn(TD, "hidden md:table-cell")}>
+                  </TableHead>
+                  <TableCell className="align-top text-right tabular-nums">{formatCount(p.keywords)}</TableCell>
+                  <TableCell className="align-top text-right tabular-nums">{formatPosition(p.averagePosition, 1)}</TableCell>
+                  <TableCell className="align-top hidden text-right tabular-nums sm:table-cell">{formatCount(p.estimatedTraffic)}</TableCell>
+                  <TableCell className="align-top hidden md:table-cell">
                     <span className="break-words">{p.bestKeyword.query}</span> <span className="text-xs text-muted-foreground">(position {p.bestKeyword.position})</span>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
       )}
     </Panel>
   );

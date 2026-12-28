@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2, CircleDashed, Loader2 } from "lucide-react";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { Badge } from "@/components/ui/badge";
 import type { RelevesState, WeeklyStatus } from "@/lib/seo/rank-releve-types";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
@@ -31,7 +32,7 @@ export function ReleveStatus({ state, error }: { state: RelevesState | null; err
   if (!state) {
     return error ? (
       <p role="alert" className="text-xs text-urgent">
-        État des relevés indisponible : {error}
+        État des relevés indisponible : {plainServerMessage(error)}
       </p>
     ) : (
       <p className="text-xs text-muted-foreground" aria-live="polite">
@@ -45,12 +46,12 @@ export function ReleveStatus({ state, error }: { state: RelevesState | null; err
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">Relevé hebdomadaire</span>
         <WeeklyBadge status={weekly.status} />
-        <span className="text-muted-foreground">{weekly.message}</span>
+        <span className="text-muted-foreground">{plainServerMessage(weekly.message)}</span>
       </div>
       <p className="text-xs text-muted-foreground">{weekly.lastCheckedAt ? `Dernier relevé le ${formatDateTimeFr(weekly.lastCheckedAt)}.` : "Aucun relevé pour le moment."}</p>
       {error ? (
         <p role="alert" className="text-xs text-urgent">
-          Actualisation impossible : {error}
+          Actualisation impossible : {plainServerMessage(error)}
         </p>
       ) : null}
       {weekly.failures.length > 0 ? (
@@ -61,7 +62,7 @@ export function ReleveStatus({ state, error }: { state: RelevesState | null; err
               <li key={`${f.at}-${i}`} className="break-words">
                 <span className="sr-only">Échec : </span>
                 {formatDateTimeFr(f.at)}
-                {f.query ? ` · ${f.query}` : ""} · {f.message}
+                {f.query ? ` · ${f.query}` : ""} · {plainServerMessage(f.message)}
               </li>
             ))}
           </ul>
@@ -74,7 +75,7 @@ export function ReleveStatus({ state, error }: { state: RelevesState | null; err
             {runs.map((r) => (
               <li key={r.id} className={`break-words ${r.status === "failed" || r.status === "partial" ? "text-urgent" : ""}`}>
                 {formatDateTimeFr(r.requestedAt)} · {RANK_DEVICE_LABELS[r.device]} · {r.items.length} mot{r.items.length > 1 ? "s" : ""}-clé{r.items.length > 1 ? "s" : ""} ·{" "}
-                {formatUsd(r.estimatedUsd)} · <span className="font-medium">{runStatusShort(r.status)}</span> ({runStatusLabel(r)})
+                {formatUsd(r.estimatedUsd)} · <span className="font-medium">{runStatusShort(r.status)}</span> ({plainServerMessage(runStatusLabel(r))})
               </li>
             ))}
           </ul>

@@ -3,6 +3,7 @@
 import { Gauge, Loader2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { Button } from "@/components/ui/button";
 import type { ResultatReleveTop10 } from "@/lib/seo/serp-historique/releve-maintenant";
 import { requestTop10Releve, top10ErrorMessage } from "./top10-api";
@@ -69,7 +70,7 @@ export function Top10ReleveNow({ siteId, keywordId, readOnly, onLaunched }: { si
       <div aria-live="polite">
         {devis ? (
           <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3 text-sm">
-            <p className="break-words">{devis.message && devis.devis.taches === 0 ? devis.message : phraseDevis(devis)}</p>
+            <p className="break-words">{plainServerMessage(devis.message && devis.devis.taches === 0 ? devis.message : phraseDevis(devis))}</p>
             {avertissement ? (
               <p role="alert" className="text-xs text-urgent">
                 {avertissement}
@@ -87,7 +88,7 @@ export function Top10ReleveNow({ siteId, keywordId, readOnly, onLaunched }: { si
         ) : null}
         {message ? (
           <p role={message.tone === "error" ? "alert" : undefined} className={`text-xs break-words ${message.tone === "error" ? "text-urgent" : "text-muted-foreground"}`}>
-            {message.text}
+            {plainServerMessage(message.text)}
           </p>
         ) : null}
       </div>

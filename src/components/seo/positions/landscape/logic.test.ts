@@ -178,8 +178,8 @@ describe("ligne d'un meilleur mot-clé", () => {
   it("date inconnue", () => expect(keywordCheckLabel({ checkedAt: null, ageDays: null, carried: false }, ASOF)).toBe("date inconnue"));
   it("comparaison des appareils", () => {
     const other = { device: "mobile" as const, checked: true, position: 1, checkedAt: null };
-    expect(keywordDevicesLabel({ position: 4, otherDevice: other }, "desktop")).toBe("Desktop 4 · Mobile 1");
-    expect(keywordDevicesLabel({ position: 4, otherDevice: { ...other, checked: false, position: null } }, "desktop")).toBe("Desktop 4 · Mobile pas relevé");
+    expect(keywordDevicesLabel({ position: 4, otherDevice: other }, "desktop")).toBe("Ordinateur 4 · Mobile 1");
+    expect(keywordDevicesLabel({ position: 4, otherDevice: { ...other, checked: false, position: null } }, "desktop")).toBe("Ordinateur 4 · Mobile pas relevé");
   });
 });
 

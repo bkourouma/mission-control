@@ -75,12 +75,12 @@ export function quoteWarnings(quote: DailyQuoteResult, capUsd: number, dataForSe
     });
   }
   if (quote.exceedsGlobalRemaining && quote.globalRemainingUsd !== null) {
-    out.push({ id: "global_remaining", message: `Il ne reste que ${usd(quote.globalRemainingUsd)} sur le plafond mensuel DataForSEO : les relevés s'arrêteront à ce montant.` });
+    out.push({ id: "global_remaining", message: `Il ne reste que ${usd(quote.globalRemainingUsd)} sur le plafond mensuel des relevés : les relevés s'arrêteront à ce montant.` });
   }
   if (quote.exceedsAcceptedQuote && quote.acceptedQuoteUsd !== null) {
     out.push({ id: "accepted_quote", message: `Le devis déjà confirmé (${usd(quote.acceptedQuoteUsd)}) est dépassé par l'ajout de mots-clés : confirmez le nouveau devis pour relever la limite.` });
   }
-  if (!dataForSeoConfigured) out.push({ id: "not_configured", message: "DataForSEO n'est pas configuré sur ce serveur : aucun relevé ne partira sans ses identifiants." });
+  if (!dataForSeoConfigured) out.push({ id: "not_configured", message: "Le service de relevé de positions n'est pas encore relié : aucun relevé ne partira tant que l'administrateur ne l'a pas fait." });
   return out;
 }
 
@@ -93,11 +93,11 @@ export const STATE_LABELS: Record<DailyState, string> = {
   off: "Désactivé",
   not_confirmed: "En attente de confirmation",
   no_priority_keywords: "Aucun mot-clé prioritaire",
-  not_configured: "DataForSEO non configuré",
+  not_configured: "Service de relevé non relié",
   active: "Actif",
   option_cap_reached: "Plafond de l'option atteint",
   accepted_quote_reached: "Devis confirmé atteint",
-  global_cap_reached: "Plafond DataForSEO atteint",
+  global_cap_reached: "Plafond des relevés atteint",
 };
 
 /** Un état qui demande l'attention de l'utilisateur (tout sauf « désactivé » et « actif »). */
@@ -110,7 +110,7 @@ export function spendRows(status: DailyStatus): Array<{ label: string; value: st
   return [
     { label: "Dépensé ce mois-ci par l'option", value: usd(status.monthSpentUsd) },
     { label: "Reste du plafond de l'option", value: usd(status.optionRemainingUsd) },
-    { label: "Reste du plafond mensuel DataForSEO", value: usd(status.globalRemainingUsd) },
+    { label: "Reste du plafond mensuel des relevés", value: usd(status.globalRemainingUsd) },
     { label: "Relevés réservés aujourd'hui", value: String(status.reservedToday) },
   ];
 }

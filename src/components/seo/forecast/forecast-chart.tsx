@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { areaPath, linePath, niceScale, tickIndices, type XY } from "@/components/seo/ui/chart-math";
 import { formatCount, formatShortDate } from "@/components/seo/ui/format";
 import { SEO_CHART_VARS, seoChartColor } from "@/components/seo/ui/palette";
 import type { ForecastOk } from "./logic";
 
-const W = 640;
-const H = 260;
+/** Largeur de dessin avant mesure (rendu serveur). */
+const DEFAULT_W = 640;
 const M = { top: 12, right: 12, bottom: 26, left: 44 };
 
 /**
@@ -19,6 +19,19 @@ export function ForecastChart({ data, summary }: { data: ForecastOk; summary: st
   const fc = data.forecast;
   const n = hist.length + fc.length;
   const [sel, setSel] = useState<number | null>(null);
+  // Le dessin suit la largeur réelle : le texte des axes garde sa taille, lisible sur téléphone.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(DEFAULT_W);
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0) setW(Math.max(260, Math.round(entry.contentRect.width)));
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  const H = W < 480 ? 220 : 260;
 
   const max = Math.max(...hist.map((h) => h.clicks), ...fc.map((f) => f.high), 1);
   const scale = niceScale(0, max, 4, { includeZero: true });
@@ -43,7 +56,7 @@ export function ForecastChart({ data, summary }: { data: ForecastOk; summary: st
     "Z";
 
   const dates = [...hist.map((h) => h.weekStart), ...fc.map((f) => f.weekStart)];
-  const labelAt = tickIndices(n, 5);
+  const labelAt = tickIndices(n, W < 480 ? 3 : 5);
   const cHist = seoChartColor(0);
   const cFc = seoChartColor(2);
 
@@ -62,7 +75,7 @@ export function ForecastChart({ data, summary }: { data: ForecastOk; summary: st
   };
 
   return (
-    <div className={SEO_CHART_VARS}>
+    <div ref={boxRef} className={SEO_CHART_VARS}>
       <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label="Légende">
         <li className="flex items-center gap-1.5">
           <span className="h-0.5 w-4 rounded-full" style={{ background: cHist }} aria-hidden />

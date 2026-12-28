@@ -3,6 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -115,7 +116,7 @@ export function DailyView({ status, busy, error, readOnly = false, onActivate, o
         <span className={`rounded-full border px-2 py-0.5 text-xs ${attention ? "border-urgent text-urgent" : "border-border"}`}>{STATE_LABELS[status.state]}</span>
       </div>
       <p className="text-sm text-muted-foreground" aria-live="polite">
-        {status.message}
+        {plainServerMessage(status.message)}
       </p>
 
       <div className="space-y-1 rounded-lg border border-border bg-background/60 p-3 text-sm">
@@ -123,13 +124,13 @@ export function DailyView({ status, busy, error, readOnly = false, onActivate, o
         <ul className="space-y-1 text-xs">
           {quote.lines.map((line, i) => (
             <li key={i} className="break-words tabular-nums">
-              {line}
+              {plainServerMessage(line)}
             </li>
           ))}
         </ul>
         <p className="tabular-nums">
           Coût mensuel maximal : <span className="font-medium">{usd(quote.maxMonthlyUsd)}</span>
-          {quote.globalRemainingUsd !== null ? <span className="text-muted-foreground"> · reste du plafond mensuel DataForSEO : {usd(quote.globalRemainingUsd)}</span> : null}
+          {quote.globalRemainingUsd !== null ? <span className="text-muted-foreground"> · reste du plafond mensuel des relevés : {usd(quote.globalRemainingUsd)}</span> : null}
         </p>
         {warnings.length > 0 ? (
           <ul className="space-y-0.5 text-xs text-urgent">
@@ -158,7 +159,7 @@ export function DailyView({ status, busy, error, readOnly = false, onActivate, o
 
       {error ? (
         <p role="alert" className="text-sm text-urgent">
-          {error}
+          {plainServerMessage(error)}
         </p>
       ) : null}
 
@@ -167,7 +168,7 @@ export function DailyView({ status, busy, error, readOnly = false, onActivate, o
       {!enabled ? (
         <div className="space-y-2">
           {confirmBox}
-          <Button type="button" disabled={disabled || !confirmed || !cap.ok || !canActivate(quote)} onClick={() => cap.ok && onActivate(cap.value)}>
+          <Button type="button" variant="outline" disabled={disabled || !confirmed || !cap.ok || !canActivate(quote)} onClick={() => cap.ok && onActivate(cap.value)}>
             {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null}
             Activer le relevé quotidien
           </Button>
@@ -238,21 +239,26 @@ export function ReleveQuotidien({ siteId, readOnly = false }: { siteId: string; 
   }
 
   return (
-    <div className="space-y-3 border-t border-border pt-3">
-      <h3 className="flex items-center gap-1.5 text-sm font-medium">
-        Relevé quotidien des mots-clés prioritaires
-        <InfoTip
-          label="Relevé quotidien"
-          text="Option désactivée par défaut. Elle ne relève que les mots-clés suivis portant l'étiquette « prioritaire », une fois par jour au plus, en plus du relevé hebdomadaire (qu'elle ne remplace pas). Le devis est affiché avant l'activation et ne s'applique qu'une fois confirmé."
-        />
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        Désactivé par défaut. Seuls les mots-clés étiquetés « prioritaire » sont relevés, une fois par jour au plus ; le relevé hebdomadaire continue comme avant.
-      </p>
+    <details className="group border-t border-border pt-1" open={status?.settings.enabled ? true : undefined}>
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-sm py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden className="text-muted-foreground transition-transform group-open:rotate-90">
+          ▸
+        </span>
+        <h3 className="font-medium">Relevé quotidien des mots-clés prioritaires</h3>
+        {status ? <span className="text-xs text-muted-foreground">({STATE_LABELS[status.state]})</span> : null}
+      </summary>
+      <div className="relative space-y-3 pt-1">
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+          <span>Désactivé par défaut. Seuls les mots-clés étiquetés « prioritaire » sont relevés, une fois par jour au plus ; le relevé hebdomadaire continue comme avant.</span>
+          <InfoTip
+            label="Relevé quotidien"
+            text="Option désactivée par défaut. Elle ne relève que les mots-clés suivis portant l'étiquette « prioritaire », une fois par jour au plus, en plus du relevé hebdomadaire (qu'elle ne remplace pas). Le devis est affiché avant l'activation et ne s'applique qu'une fois confirmé."
+          />
+        </p>
       {!status ? (
         loadError ? (
           <p role="alert" className="text-xs text-urgent">
-            Relevé quotidien indisponible : {loadError}
+            Relevé quotidien indisponible : {plainServerMessage(loadError)}
           </p>
         ) : (
           <p className="text-xs text-muted-foreground" aria-live="polite">
@@ -272,6 +278,7 @@ export function ReleveQuotidien({ siteId, readOnly = false }: { siteId: string; 
           onSaveCap={(cap) => void save(capBody(status, cap), "Plafond enregistré.")}
         />
       )}
-    </div>
+      </div>
+    </details>
   );
 }

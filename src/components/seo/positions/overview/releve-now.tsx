@@ -3,6 +3,7 @@
 import { Gauge, Loader2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -41,12 +42,12 @@ export function RunView({ run }: { run: ReleveRun }) {
         ·{" "}
         {run.status === "running" ? (
           <span className="inline-flex items-center gap-1">
-            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> {runStatusLabel(run)}
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> {plainServerMessage(runStatusLabel(run))}
           </span>
         ) : (
           <span>
             <span className="sr-only">{runStatusShort(run.status)} : </span>
-            {runStatusLabel(run)}
+            {plainServerMessage(runStatusLabel(run))}
           </span>
         )}
       </p>
@@ -58,10 +59,10 @@ export function RunView({ run }: { run: ReleveRun }) {
               <li key={item.keywordId} className={`break-words ${item.state === "failed" ? "text-urgent" : ""}`}>
                 {item.query} ·{" "}
                 {item.state === "running"
-                  ? `en cours…${item.message ? ` (dernière tentative : ${item.message})` : ""}`
+                  ? `en cours…${item.message ? ` (dernière tentative : ${plainServerMessage(item.message)})` : ""}`
                   : item.state === "done"
                     ? `terminé${item.checkedAt ? ` le ${formatDateTimeFr(item.checkedAt)}` : ""}`
-                    : `échec : ${item.message ?? "raison inconnue"}`}
+                    : `échec : ${plainServerMessage(item.message ?? "raison inconnue")}`}
               </li>
             ))}
           </ul>
@@ -111,7 +112,7 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
       } catch (err) {
         if (mine !== seq.current || controller.signal.aborted) return;
         setEstimate(null);
-        setEstimateError(releveErrorMessage(err));
+        setEstimateError(plainServerMessage(releveErrorMessage(err)));
       } finally {
         if (mine === seq.current) setEstimating(false);
       }
@@ -143,16 +144,16 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
     try {
       const res = await requestReleve(siteId, { keywordIds: effective, device });
       if (res.launched) {
-        toast.success(res.message || "Relevé lancé : le résultat arrive dans quelques minutes.");
+        toast.success(plainServerMessage(res.message || "Relevé lancé : le résultat arrive dans quelques minutes."));
         setLaunchedId(res.runId);
         setSelected([]);
         setEstimate(null);
       } else {
-        toast.error(res.message || "Aucun relevé n'a été lancé.");
+        toast.error(plainServerMessage(res.message || "Aucun relevé n'a été lancé."));
       }
       onLaunched();
     } catch (err) {
-      toast.error(releveErrorMessage(err));
+      toast.error(plainServerMessage(releveErrorMessage(err)));
     } finally {
       setSending(false);
     }
@@ -166,7 +167,7 @@ export function ReleveNow({ siteId, state, onLaunched }: { siteId: string; state
         </Button>
         <InfoTip
           label="Relever maintenant"
-          text="Relève tout de suite la position des mots-clés choisis (10 au plus). Le relevé part dans la file standard de DataForSEO : le résultat arrive en quelques minutes, sans option prioritaire facturée double."
+          text="Relève tout de suite la position des mots-clés choisis (10 au plus). Le relevé part dans la file standard du service de relevé : le résultat arrive en quelques minutes, sans option prioritaire facturée double."
         />
       </div>
       {run ? <RunView run={run} /> : null}

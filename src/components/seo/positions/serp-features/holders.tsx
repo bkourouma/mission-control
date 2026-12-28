@@ -12,7 +12,7 @@ export function CompetitorBadge({ className }: { className?: string }) {
 export function HolderDomain({ domain, competitor, count }: { domain: string; competitor: boolean; count?: number }) {
   return (
     <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <span title={domain} className={cn("min-w-0 break-all", competitor && "font-medium text-foreground")}>
+      <span title={domain} className={cn("min-w-0 break-all md:break-normal md:wrap-break-word", competitor && "font-medium text-foreground")}>
         {domain}
         {count !== undefined && <span className="font-normal text-muted-foreground"> ({holderCountText(count)})</span>}
       </span>

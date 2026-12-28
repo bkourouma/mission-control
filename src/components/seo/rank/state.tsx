@@ -1,23 +1,16 @@
 import Link from "next/link";
 import { Archive, Clock, Filter, Hourglass, KeyRound, PauseCircle, Search, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { RankBanner, RankContext } from "@/lib/seo/rank-metrics-types";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
-import { cn } from "@/lib/utils";
 import { EMPTY_TITLES, formatUsd, latestCheckSentence, selectedLocationLabel, staleBannerParts, weekLabel } from "./logic";
 
-/** Écran vide : pastille d'icône, titre, explication et action (même style que le `Notice` de Positions). */
+/** Écran vide : même présentation partout, encadré en pointillés. */
 function EmptyNotice({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: ReactNode }) {
-  return (
-    <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-10 text-center sm:px-6">
-      <span className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <Icon className="size-5" aria-hidden />
-      </span>
-      <h2 className="text-sm font-medium">{title}</h2>
-      {children ? <div className="flex max-w-md flex-col items-center gap-3 text-sm text-muted-foreground">{children}</div> : null}
-    </div>
-  );
+  return <EmptyState bordered headingLevel={2} icon={<Icon />} title={title} description={children ? <div className="flex flex-col items-center gap-3">{children}</div> : null} />;
 }
 
 const BANNER_ICON: Record<RankBanner, LucideIcon> = { "cap-reached": PauseCircle, "not-configured": KeyRound, archived: Archive, "stale-data": Clock };
@@ -27,16 +20,14 @@ function bannerText(banner: RankBanner, context: RankContext): ReactNode {
     case "cap-reached":
       return (
         <>
-          <strong className="font-medium text-foreground">Relevés en pause : plafond mensuel DataForSEO atteint</strong> (
+          <strong className="font-medium text-foreground">Relevés en pause : plafond mensuel des relevés atteint</strong> (
           {formatUsd(context.spend.spentUsd)} sur {formatUsd(context.spend.capUsd)}), reprise le mois prochain. Les positions déjà relevées restent consultables.
         </>
       );
     case "not-configured":
       return (
         <>
-          <strong className="font-medium text-foreground">DataForSEO n&apos;est pas configuré.</strong> Pour lancer les relevés, l&apos;administrateur doit renseigner{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">DATAFORSEO_LOGIN</code> et{" "}
-          <code className="rounded bg-muted px-1 py-0.5 text-xs">DATAFORSEO_PASSWORD</code> dans l&apos;environnement du serveur, puis le redémarrer.
+          <strong className="font-medium text-foreground">Le service de relevé de positions n&apos;est pas encore relié.</strong> Aucun nouveau relevé ne peut partir : demandez à l&apos;administrateur de relier le compte du service.
         </>
       );
     case "archived":
@@ -71,16 +62,9 @@ export function RankBanners({ context }: { context: RankContext }) {
       {context.banners.map((b) => {
         const Icon = BANNER_ICON[b];
         return (
-          <p
-            key={b}
-            className={cn(
-              "flex items-start gap-2.5 rounded-xl border bg-card px-3 py-2.5 text-sm text-muted-foreground",
-              b === "stale-data" ? "border-high/50 bg-high/5" : "border-border",
-            )}
-          >
-            <Icon className="mt-0.5 size-4 shrink-0 text-high" aria-hidden />
-            <span className="min-w-0">{bannerText(b, context)}</span>
-          </p>
+          <Alert key={b} variant={b === "stale-data" || b === "cap-reached" ? "warning" : "info"} role="none" icon={<Icon className="size-4" />} className="px-3 py-2.5">
+            {bannerText(b, context)}
+          </Alert>
         );
       })}
     </div>
@@ -101,9 +85,9 @@ export function RankEmptyState({ context, onOverview = false }: { context: RankC
         <EmptyNotice icon={Search} title={title}>
           <p>Ajoutez les mots-clés sur lesquels vous voulez voir apparaître votre site : nous relèverons leur position dans Google chaque semaine.</p>
           {onOverview ? (
-            <p>Utilisez le panneau « Gérer les mots-clés » ci-dessous.</p>
+            <p>Cliquez sur « Ajouter des mots-clés » ci-dessous.</p>
           ) : (
-            <Link href={overviewHref} className={cn(buttonVariants(), "pointer-coarse:h-10")}>
+            <Link href={overviewHref} className={buttonVariants()}>
               Ajouter des mots-clés dans la Vue d&apos;ensemble
             </Link>
           )}
@@ -112,18 +96,14 @@ export function RankEmptyState({ context, onOverview = false }: { context: RankC
     case "not-configured":
       return (
         <EmptyNotice icon={KeyRound} title={title}>
-          <p>
-            Vos mots-clés sont enregistrés, mais aucun relevé n&apos;est possible tant que DataForSEO n&apos;est pas relié. L&apos;administrateur doit renseigner{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-xs">DATAFORSEO_LOGIN</code> et{" "}
-            <code className="rounded bg-muted px-1 py-0.5 text-xs">DATAFORSEO_PASSWORD</code> dans l&apos;environnement du serveur.
-          </p>
+          <p>Vos mots-clés sont enregistrés, mais aucun relevé n&apos;est possible tant que le service de relevé de positions n&apos;est pas relié. Demandez à l&apos;administrateur de relier le compte du service.</p>
         </EmptyNotice>
       );
     case "cap-reached":
       return (
         <EmptyNotice icon={PauseCircle} title={title}>
           <p>
-            Le plafond mensuel DataForSEO est atteint ({formatUsd(context.spend.spentUsd)} sur {formatUsd(context.spend.capUsd)}) et aucun relevé n&apos;existe encore pour votre site. Les relevés
+            Le plafond mensuel des relevés est atteint ({formatUsd(context.spend.spentUsd)} sur {formatUsd(context.spend.capUsd)}) et aucun relevé n&apos;existe encore pour votre site. Les relevés
             reprendront le mois prochain.
           </p>
         </EmptyNotice>

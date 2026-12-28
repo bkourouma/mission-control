@@ -17,6 +17,7 @@ type Row = SerpFeaturesView["matrix"][number];
 const distinctHolders = (r: Row): string[] => [...new Set(Object.values(r.holders).flat())];
 
 function featureColumn(feature: SerpFeature, competitorDomains: readonly string[]): DataColumn<Row> {
+  // Sur ordinateur, les occupants ont assez de largeur pour garder le domaine et « concurrent suivi » sur une ligne.
   return {
     key: feature,
     header: SERP_FEATURE_LABELS[feature],
@@ -33,13 +34,13 @@ function featureColumn(feature: SerpFeature, competitorDomains: readonly string[
         <span className={cn("inline-flex min-w-0 max-w-full items-start gap-1 text-xs", state === "owned" ? "font-medium text-ok" : "text-muted-foreground")}>
           <span aria-hidden>{state === "owned" ? "✓" : "•"}</span>
           {state === "owned" ? (
-            <span>Occupé par votre site</span>
+            <span className="whitespace-nowrap">Occupé par votre site</span>
           ) : r.holdersKnown ? (
-            <span className="min-w-0">
+            <span className="min-w-0 md:min-w-64">
               <HolderList holders={r.holders[feature] ?? []} known competitorDomains={competitorDomains} max={2} />
             </span>
           ) : (
-            <span>Présent, occupé par un autre site</span>
+            <span className="md:min-w-36">Présent, occupé par un autre site</span>
           )}
         </span>
       );
@@ -95,7 +96,13 @@ function buildColumns(competitorDomains: readonly string[]): DataColumn<Row>[] {
       csv: (r) => holdersCsv(r),
       render: (r) => {
         const domains = distinctHolders(r);
-        return domains.length === 0 ? <span className="text-muted-foreground">—</span> : <HolderList holders={domains} known competitorDomains={competitorDomains} max={3} />;
+        return domains.length === 0 ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <div className="md:min-w-64">
+            <HolderList holders={domains} known competitorDomains={competitorDomains} max={3} />
+          </div>
+        );
       },
     },
   ];
@@ -107,6 +114,7 @@ export function SerpMatrix({ matrix, competitorDomains }: { matrix: Row[]; compe
   return (
     <DataTable
       columns={columns}
+      stickyFirstColumn
       rows={matrix}
       getRowId={(r) => r.keywordId}
       defaultSort={{ key: "volume", direction: "desc" }}

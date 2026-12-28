@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { keywordsErrorMessage } from "./keywords-api";
 
 export type RunResult<T> = { ok: true; value: T } | { ok: false };
@@ -24,7 +25,7 @@ export function useKeywordRunner() {
       router.refresh();
       return { ok: true, value };
     } catch (err) {
-      toast.error(keywordsErrorMessage(err));
+      toast.error(plainServerMessage(keywordsErrorMessage(err)));
       return { ok: false };
     } finally {
       setBusy(null);

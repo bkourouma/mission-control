@@ -66,7 +66,9 @@ describe("classifyOriginalityError", () => {
     expect(d.title).toBe("DataForSEO non configuré");
     expect(d.message).toBe("DataForSEO n'est pas configuré : l'analyse ne peut pas lire les pages concurrentes. Prévenez la personne qui administre le tableau de bord.");
     expect(d.settingsAnchor).toBe("releves");
-    expect(classifyOriginalityError(new ApiError(503, "Identifiants absents.")).message).toBe("Identifiants absents.");
+    expect(classifyOriginalityError(new ApiError(503, "Identifiants absents.", "not_configured")).message).toBe("Identifiants absents.");
+    // Sans code ni phrase reconnue, aucune cause n'est avancée.
+    expect(classifyOriginalityError(new ApiError(503, "upstream connect error"))).toMatchObject({ kind: "other", message: "Une erreur est survenue. Réessayez dans un instant." });
   });
   it("503 sans message (intermédiaire) : panne, pas un réglage manquant", () => {
     expect(classifyOriginalityError(new ApiError(503, "Erreur 503"))).toEqual({

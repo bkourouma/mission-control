@@ -13,6 +13,7 @@ import {
 } from "react";
 import { LANGUAGE_OPTIONS } from "@/components/seo/keywords-research/location-options";
 import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
+import { TableSortRow } from "@/components/seo/search-console/table-sort-row";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { SectionHeader } from "@/components/seo/ui/section-header";
@@ -66,7 +67,8 @@ import {
   type StatusFilter,
   type TypeFilter,
 } from "./documents-logic";
-import { describeServiceError, isAbortError } from "./service-error";
+import { describeServiceError, errorStatus, isAbortError } from "./service-error";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 type LoadState =
   | { phase: "loading" }
@@ -75,7 +77,7 @@ type LoadState =
 
 /** Message lisible d'une erreur d'API (jamais de détail technique). */
 function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof Error && error.message ? readableMessage("redaction", errorStatus(error), error.message) : fallback;
 }
 
 function StatusBadge({ status }: { status: WritingDocumentSummary["status"] }) {
@@ -377,20 +379,22 @@ export function DocumentsScreen({
               : `${visible.length} document${visible.length > 1 ? "s" : ""} sur ${documents.length}`}
           </p>
 
-          <DataTable
-            columns={columns}
-            rows={visible}
-            getRowId={(d) => d.id}
-            defaultSort={{ key: "modified", direction: "desc" }}
-            loading={state.phase === "loading"}
-            caption="Documents de rédaction"
-            className={STICKY_ACTION}
-            emptyLabel={
-              hasActiveFilters(filters)
-                ? "Aucun document ne correspond à ces filtres."
-                : "Aucun document."
-            }
-          />
+          <TableSortRow>
+            <DataTable
+              columns={columns}
+              rows={visible}
+              getRowId={(d) => d.id}
+              defaultSort={{ key: "modified", direction: "desc" }}
+              loading={state.phase === "loading"}
+              caption="Documents de rédaction"
+              className={STICKY_ACTION}
+              emptyLabel={
+                hasActiveFilters(filters)
+                  ? "Aucun document ne correspond à ces filtres."
+                  : "Aucun document."
+              }
+            />
+          </TableSortRow>
           {hasActiveFilters(filters) && visible.length === 0 && (
             <Button type="button" variant="outline" onClick={() => setFilters(EMPTY_DOCUMENT_FILTERS)}>
               Effacer les filtres

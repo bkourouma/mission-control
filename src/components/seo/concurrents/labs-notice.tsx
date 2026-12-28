@@ -7,7 +7,7 @@
  */
 import { AlertTriangle, Ban, Globe, Loader2, Play, RefreshCw } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
-import { logHidden } from "@/components/seo/backlinks/hidden-message";
+import { logHidden, readableMessage } from "@/components/seo/backlinks/hidden-message";
 import { Button } from "@/components/ui/button";
 import type { LabsEnvelope } from "@/lib/seo/competitors-types";
 import { cn } from "@/lib/utils";
@@ -62,14 +62,14 @@ export function LabsStatusNotice({ envelope, error }: { envelope: LabsEnvelope<u
       ) : null}
       {envelope?.status === "cap_reached" ? (
         <Box icon={<AlertTriangle className="size-4" />} title="Plafond mensuel atteint" tone="warn">
-          {envelope.message ? <p>{envelope.message}</p> : null}
+          {envelope.message ? <p>{readableMessage("concurrents", null, envelope.message)}</p> : null}
           <SpendCounter envelope={envelope} />
           <p>Les nouvelles analyses reprendront le mois prochain. Les données déjà collectées restent consultables.</p>
         </Box>
       ) : null}
       {envelope?.status === "unsupported_location" ? (
         <Box icon={<Globe className="size-4" />} title="Pays ou langue non pris en charge par DataForSEO Labs" tone="warn">
-          <p>{envelope.message ?? "Le pays du site n'a pas de code de lieu DataForSEO : l'analyse est impossible pour l'instant."}</p>
+          <p>{envelope.message ? readableMessage("concurrents", null, envelope.message) : "Le pays du site n'a pas de code de lieu DataForSEO : l'analyse est impossible pour l'instant."}</p>
         </Box>
       ) : null}
     </div>

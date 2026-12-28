@@ -48,14 +48,14 @@ export default async function SeoBingAllPage({ searchParams }: PageProps<"/seo/b
         <>
           <BingPeriodLinks basePath="/seo/bing" days={days} />
           <section aria-label="Totaux" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <KpiCard label="Clics Bing" value={formatCount(clicks, { compact: true })} help={`Total des ${sites.length} sites sur ${days} jours.`} />
+            <KpiCard label="Clics Bing" value={formatCount(clicks, { compact: true })} help={sites.length > 1 ? `Total des ${sites.length} sites sur ${days} jours.` : `Total de votre site sur ${days} jours.`} />
             <KpiCard label="Impressions" value={formatCount(impressions, { compact: true })} help="Nombre de fois où une page de vos sites est apparue dans les résultats de Bing." />
             <KpiCard label="Pages indexées" value={formatCount(indexed)} help="Somme des pages présentes dans l'index Bing (dernier relevé de chaque site)." />
             <KpiCard label="Bing / Google" help="Clics Bing rapportés aux clics Google sur la même période." value={google > 0 ? formatPercent(clicks / google, 1) : "—"} hint={toFix > 0 ? `${toFix} point${toFix > 1 ? "s" : ""} à corriger` : "Aucun point urgent ou important"} />
           </section>
           {missing.length > 0 ? (
             <Alert variant="warning" role="status">
-              {missing.map((s) => s.name).join(", ")} : {missing.length > 1 ? "collectes impossibles" : "collecte impossible"} (site absent du compte Bing ou erreur). Ouvrez le site pour le détail.
+              {missing.map((s) => s.name).join(", ")} : {missing.length > 1 ? "collectes impossibles" : "collecte impossible"} (site absent du compte Bing ou erreur). {missing.length > 1 ? "Ouvrez chaque site" : "Ouvrez le site"} pour le détail.
             </Alert>
           ) : null}
           <Panel title="Sites" description="Variations comparées à la période précédente de même durée.">

@@ -16,6 +16,7 @@ import type { ComputeAnalysis, ComputeScores, ScoreInput } from "./api-types";
 import type { HighlightSource } from "./editor-logic";
 import { publicationFieldsOf, publicationPatch, samePublication, type PublicationFields } from "./publication-logic";
 import { errorStatus } from "./service-error";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 /* -------------------------------------------------------------------------- */
 /* Enregistrement                                                              */
@@ -148,7 +149,7 @@ export function wordCountLabel(count: number): string {
 /** Message d'un échec de chargement du document. */
 export function loadErrorMessage(error: unknown): string {
   if (errorStatus(error) === 404) return "Ce document est introuvable. Il a peut-être été supprimé.";
-  if (error instanceof Error && error.message.trim() && !/^Erreur \d{3}$/.test(error.message.trim())) return error.message.trim();
+  if (error instanceof Error && error.message.trim() && !/^Erreur \d{3}$/.test(error.message.trim())) return readableMessage("redaction", errorStatus(error), error.message.trim());
   return "Impossible de charger le document. Réessayez dans un instant.";
 }
 

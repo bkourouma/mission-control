@@ -27,6 +27,8 @@ import {
 } from "./internal-links-logic";
 import { isAbortError } from "./service-error";
 import { copyFeedback, copyTextToClipboard } from "./titles-logic";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
+import { errorStatus } from "./service-error";
 
 export interface InternalLinksPanelProps {
   api: WritingApi;
@@ -51,7 +53,7 @@ export interface InternalLinksPanelProps {
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof Error && error.message.trim() && !/^Erreur \d{3}$/.test(error.message.trim())) return error.message.trim();
+  if (error instanceof Error && error.message.trim() && !/^Erreur \d{3}$/.test(error.message.trim())) return readableMessage("redaction", errorStatus(error), error.message.trim());
   return "Impossible de calculer les liens internes. Réessayez dans un instant.";
 }
 

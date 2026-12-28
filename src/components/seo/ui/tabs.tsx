@@ -6,6 +6,7 @@
  * `base` vient de `useTabIds()` ; `tabId` et `panelId` relient chaque onglet à son panneau.
  */
 import { useId, useRef, type KeyboardEvent } from "react";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { cn } from "@/lib/utils";
 
 export interface TabItem<V extends string> {
@@ -35,6 +36,7 @@ export function Tabs<V extends string>({
   items: TabItem<V>[];
   value: V;
   onChange: (value: V) => void;
+  /** Placement du conteneur défilant (ex. « w-fit », « self-start »). */
   className?: string;
 }) {
   const refs = useRef(new Map<V, HTMLButtonElement>());
@@ -54,39 +56,41 @@ export function Tabs<V extends string>({
   }
 
   return (
-    <div
-      role="tablist"
-      aria-label={label}
-      onKeyDown={onKeyDown}
-      className={cn("flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)}
-    >
-      {items.map((item) => {
-        const active = item.value === value;
-        return (
-          <button
-            key={item.value}
-            ref={(el) => {
-              if (el) refs.current.set(item.value, el);
-              else refs.current.delete(item.value);
-            }}
-            id={tabId(base, item.value)}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            aria-controls={panelId(base, item.value)}
-            tabIndex={active ? 0 : -1}
-            onClick={() => onChange(item.value)}
-            className={cn(
-              "shrink-0 rounded-md px-3 py-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:py-2.5",
-              active && "bg-card font-medium text-foreground shadow-sm",
-            )}
-          >
-            {item.label}
-            {item.badge ? <span className="ml-1.5 tabular-nums text-muted-foreground">{item.badge}</span> : null}
-          </button>
-        );
-      })}
-    </div>
+    <ScrollRow className={className}>
+      <div
+        role="tablist"
+        aria-label={label}
+        onKeyDown={onKeyDown}
+        className="flex grow gap-1 rounded-lg bg-muted/60 p-1"
+      >
+        {items.map((item) => {
+          const active = item.value === value;
+          return (
+            <button
+              key={item.value}
+              ref={(el) => {
+                if (el) refs.current.set(item.value, el);
+                else refs.current.delete(item.value);
+              }}
+              id={tabId(base, item.value)}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={panelId(base, item.value)}
+              tabIndex={active ? 0 : -1}
+              onClick={() => onChange(item.value)}
+              className={cn(
+                "shrink-0 rounded-md border border-transparent px-3 py-1.5 text-[0.8125rem] whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11",
+                active && "border-border-strong bg-surface-raised font-medium text-foreground shadow-xs dark:bg-accent",
+              )}
+            >
+              {item.label}
+              {item.badge ? <span className="ml-1.5 tabular-nums text-muted-foreground">{item.badge}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+    </ScrollRow>
   );
 }
 

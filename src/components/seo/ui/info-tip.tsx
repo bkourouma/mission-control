@@ -50,7 +50,7 @@ export function InfoTip({ label, text, className }: { label: string; text: strin
         onBlur={(e) => {
           if (!rootRef.current?.contains(e.relatedTarget as Node | null)) setPinned(false);
         }}
-        className="relative z-10 inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-8"
+        className="relative z-10 inline-flex size-5 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:-mr-2 pointer-coarse:size-11"
       >
         <Info className="size-3.5" aria-hidden />
       </button>
@@ -58,7 +58,7 @@ export function InfoTip({ label, text, className }: { label: string; text: strin
         id={id}
         role="tooltip"
         hidden={!open}
-        className="absolute inset-x-2 top-10 z-30 rounded-lg border border-border bg-popover px-3 py-2 text-xs font-normal leading-snug whitespace-normal text-popover-foreground shadow-md"
+        className="absolute inset-x-2 top-10 z-30 rounded-lg border border-border bg-popover px-3 py-2 text-left text-xs font-normal leading-snug break-words whitespace-normal text-popover-foreground shadow-md"
       >
         {text}
       </span>

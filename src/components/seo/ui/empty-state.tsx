@@ -30,15 +30,15 @@ export function EmptyState({
       role={error ? "alert" : undefined}
       className={cn(
         "flex flex-col items-center justify-center gap-2 rounded-xl border px-6 py-10 text-center",
-        error ? "border-urgent/40 bg-urgent/5" : "border-dashed border-border",
+        error ? "border-urgent/40 bg-urgent/5" : "border-dashed border-border-strong",
         className,
       )}
     >
       <span className={cn("flex size-10 items-center justify-center rounded-full bg-muted", error ? "text-urgent" : "text-muted-foreground")}>
         <Icon className="size-5" aria-hidden />
       </span>
-      <p className="text-sm font-medium text-balance">{title}</p>
-      {description ? <div className="max-w-sm text-sm text-muted-foreground">{description}</div> : null}
+      <p className="type-card-title text-balance">{title}</p>
+      {description ? <div className="type-body max-w-sm text-pretty text-muted-foreground">{description}</div> : null}
       {action ? <div className="mt-2 flex flex-wrap items-center justify-center gap-2">{action}</div> : null}
     </div>
   );

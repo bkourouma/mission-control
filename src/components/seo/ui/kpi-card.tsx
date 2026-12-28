@@ -46,8 +46,8 @@ export function KpiCard({
   className?: string;
 }) {
   const base = cn(
-    SEO_CHART_VARS + " relative flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-4",
-    href && "transition-colors hover:bg-muted/40 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50",
+    SEO_CHART_VARS + " relative flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-4 shadow-xs",
+    href && "transition-[border-color,box-shadow] hover:border-border-strong hover:shadow-md has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring",
     className,
   );
 
@@ -67,7 +67,7 @@ export function KpiCard({
   return (
     <div className={base}>
       <div className="flex min-w-0 items-start gap-1">
-        <p className="min-w-0 text-xs leading-snug text-muted-foreground">
+        <p className="type-caption min-w-0 text-muted-foreground">
           {href ? (
             // Le lien étend sa zone cliquable à toute la carte (after:inset-0) sans envelopper le contenu.
             <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-xl">
@@ -79,14 +79,14 @@ export function KpiCard({
         </p>
         {help && <InfoTip label={label} text={help} />}
       </div>
-      <p className="text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
+      <p className="type-metric min-w-0 break-words tabular-nums">{value}</p>
       {showDelta && (
-        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+        <p className="type-caption flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground">
           <DeltaBadge change={change ?? null} invert={invertDelta} mode={deltaMode} absolute={deltaAbsolute} unit={deltaUnit} decimals={deltaDecimals} />
           <span>{comparisonLabel}</span>
         </p>
       )}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {hint && <p className="type-caption text-muted-foreground">{hint}</p>}
       {sparkline && sparkline.length > 0 && <Sparkline values={sparkline} previous={previousSparkline} height={36} className="mt-1" />}
     </div>
   );

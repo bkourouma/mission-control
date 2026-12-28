@@ -162,11 +162,11 @@ export function TrendChart({
                   aria-pressed={!off}
                   onClick={() => toggle(s.id)}
                   className={cn(
-                    "flex min-h-8 items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
-                    off && "opacity-50",
+                    "flex min-h-8 items-center gap-1.5 rounded-md px-2 outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
+                    off ? "text-muted-foreground" : "text-foreground",
                   )}
                 >
-                  <span className="h-0.5 w-4 rounded-full" style={{ background: off ? "var(--muted-foreground)" : s.color }} aria-hidden />
+                  <span className="h-0.5 w-4 rounded-full" style={{ background: off ? "var(--border-strong)" : s.color }} aria-hidden />
                   <span className={cn(off && "line-through")}>{s.label}</span>
                 </button>
               </li>
@@ -182,7 +182,7 @@ export function TrendChart({
           role="img"
           tabIndex={noData ? -1 : 0}
           aria-label={`${prepared.map((s) => s.label).join(", ") || "Tendance"} ${stepLabel}. Flèches gauche et droite pour parcourir les valeurs, Début et Fin pour aller aux extrémités.`}
-          className="block max-w-full touch-pan-y rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="block max-w-full touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onPointerMove={move}
           onPointerDown={move}
           onPointerLeave={() => setHover(null)}
@@ -199,6 +199,7 @@ export function TrendChart({
               </text>
             </g>
           ))}
+          {!noData && <line x1={M.left} x2={width - M.right} y1={baseY} y2={baseY} stroke="var(--border-strong)" strokeWidth={1} />}
           {labelAt.map((i, k) => (
             <text
               key={i}
@@ -229,7 +230,7 @@ export function TrendChart({
             visible.map(
               (s) =>
                 s.previous && (
-                  <path key={`${s.id}-prev`} d={linePath(toXY(s.previous))} fill="none" stroke={s.color} strokeOpacity={0.45} strokeWidth={1.5} strokeDasharray="4 4" strokeLinecap="round" strokeLinejoin="round" />
+                  <path key={`${s.id}-prev`} d={linePath(toXY(s.previous))} fill="none" stroke={s.color} strokeOpacity={0.6} strokeWidth={1.5} strokeDasharray="4 4" strokeLinecap="round" strokeLinejoin="round" />
                 ),
             )}
           {!noData && visible.length === 1 && n > 1 && <path d={areaPath(toXY(visible[0].values), baseY)} fill={visible[0].color} opacity={0.08} />}
@@ -250,7 +251,7 @@ export function TrendChart({
         {hover !== null && !noData && (
           <div
             aria-hidden
-            className="pointer-events-none absolute z-10 rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-lg"
+            className="pointer-events-none absolute z-10 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground tabular-nums shadow-lg"
             style={{ top: M.top, width: tipW, left: tipLeft }}
           >
             <p className="mb-1.5 text-muted-foreground first-letter:uppercase">{formatLongDate(dates[hover])}</p>
@@ -282,7 +283,7 @@ export function TrendChart({
             </ul>
             {(placedByIndex.get(hover)?.length ?? 0) > 0 && (
               <div className="mt-2 border-t border-border pt-1.5">
-                <p className="mb-1 text-[11px] uppercase tracking-wide text-muted-foreground">Événements</p>
+                <p className="mb-1 font-medium text-foreground">Événements</p>
                 <ul className="space-y-1">
                   {(placedByIndex.get(hover) ?? []).map((label, k) => (
                     <li key={k} className="flex items-center gap-2" title={label}>

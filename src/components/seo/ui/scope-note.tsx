@@ -14,7 +14,7 @@ export function ScopeNote({ scopeRestricted, className }: { scopeRestricted: boo
   const text = scopeNoteText(scopeRestricted);
   if (!text) return null;
   return (
-    <p className={cn("flex items-start gap-1.5 text-xs text-muted-foreground", className)}>
+    <p className={cn("type-caption flex items-start gap-1.5 text-muted-foreground", className)}>
       <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <span className="min-w-0 text-pretty">{text}</span>
     </p>

@@ -21,13 +21,18 @@ export function stateMessage(s: SpendSummary): string | null {
   return null;
 }
 
-/** Couleur de la barre selon le niveau d'alerte (jetons du thème sombre). */
-export function barClass(level: SpendAlertLevel): string {
-  return level === "cap_reached" ? "bg-destructive" : level === "warning" ? "bg-amber-500" : "bg-primary";
+/** Ton de la barre de progression selon le niveau d'alerte. */
+export function progressTone(level: SpendAlertLevel): "default" | "warning" | "error" {
+  return level === "cap_reached" ? "error" : level === "warning" ? "warning" : "default";
 }
 
 export function alertTextClass(level: SpendAlertLevel): string {
-  return level === "cap_reached" ? "text-destructive" : level === "warning" ? "text-amber-500" : "text-muted-foreground";
+  return level === "cap_reached" ? "text-destructive" : level === "warning" ? "text-warning" : "text-muted-foreground";
+}
+
+/** Mot affiché quand le plafond approche ou est atteint (jamais la couleur seule). */
+export function alertWord(level: SpendAlertLevel): string | null {
+  return level === "cap_reached" ? "Plafond atteint" : level === "warning" ? "Proche du plafond" : null;
 }
 
 /** Libellé accessible de la barre de progression. */
@@ -61,4 +66,4 @@ export const ESTIMATE_HELP =
 
 export const NOT_CONFIGURED_TITLE = "DataForSEO n'est pas configuré";
 export const NOT_CONFIGURED_TEXT =
-  "Pour lancer les relevés, l'administrateur doit renseigner les variables d'environnement du serveur DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD (fichier .env du serveur), puis redémarrer le dashboard. Aucune valeur n'est affichée ici.";
+  "Pour lancer les relevés, la personne qui installe l'application doit renseigner l'identifiant et le mot de passe du compte DataForSEO sur le serveur, puis redémarrer le tableau de bord. Aucune valeur n'est affichée ici.";

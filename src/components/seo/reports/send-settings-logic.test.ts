@@ -14,6 +14,7 @@ import {
   splitAddresses,
   suggestPeriod,
   validateUpdate,
+  sendEffect,
 } from "./send-settings-logic";
 
 const norm = (s: string) => s.replace(/[  ]/g, " ");
@@ -96,5 +97,23 @@ describe("avertissements, échéance, enregistrement", () => {
   });
   it("libellé de compte", () => {
     expect(senderOptionLabel({ label: "Agence", email: "a@x.fr" })).toBe("Agence (a@x.fr)");
+  });
+});
+
+describe("sendEffect", () => {
+  const base = { schedule: "monthly" as const, recipients: ["a@exemple.fr"], senderAccountId: "acc", autoSend: true };
+  const text = (over: Partial<Parameters<typeof sendEffect>[0]>) => sendEffect({ ...base, ...over }, "Contact (c@exemple.fr)").join(" ");
+
+  it("envoi automatique complet : à qui, depuis quel compte, sans validation", () => {
+    const t = text({});
+    expect(t).toContain("sans autre validation");
+    expect(t).toContain("a@exemple.fr");
+    expect(t).toContain("Contact (c@exemple.fr)");
+    expect(t).toContain("moins de 3 jours");
+  });
+  it("n'annonce aucun envoi sans rythme, sans envoi automatique ou sans destinataire", () => {
+    expect(text({ schedule: "none" })).toContain("Aucun nouveau rapport n'est produit. Un rapport déjà en attente peut encore partir tant que l'envoi automatique est activé.");
+    expect(text({ autoSend: false })).toContain("pas envoyé tout seul");
+    expect(text({ recipients: [] })).toContain("rien ne partira");
   });
 });

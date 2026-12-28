@@ -3,10 +3,11 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { Tabs, tabPanelProps, useTabIds, type TabItem } from "@/components/seo/ui/tabs";
 import { DemoBanner } from "@/components/seo/writing/demo-banner";
-import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { REPORT_SCHEDULE_LABELS, REPORT_TEMPLATE_LABELS, type SeoReportDto } from "@/lib/seo/reports/types";
 import { createReportsApi } from "./api-source";
@@ -44,7 +45,7 @@ export function ReportScreen({ context, reportId, api, initialTab }: { context: 
         if (!cancelled) setResult({ key, state: "ready", report });
       },
       (error: unknown) => {
-        if (!cancelled) setResult({ key, state: "error", message: error instanceof Error && error.message ? error.message : "Le rapport n'a pas pu être chargé." });
+        if (!cancelled) setResult({ key, state: "error", message: messageEchec(error, "Le rapport n'a pas pu être chargé.") });
       },
     );
     return () => {
@@ -57,7 +58,7 @@ export function ReportScreen({ context, reportId, api, initialTab }: { context: 
   const listHref = `/seo/${encodeURIComponent(context.siteId)}/rapports`;
 
   const back = (
-    <Link href={listHref} className="inline-flex min-h-10 items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+    <Link href={listHref} className="inline-flex min-h-8 pointer-coarse:min-h-11 items-center gap-1.5 rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
       <ArrowLeft className="size-4" aria-hidden />
       Tous les rapports
     </Link>
@@ -65,9 +66,11 @@ export function ReportScreen({ context, reportId, api, initialTab }: { context: 
 
   if (!loaded) {
     return (
-      <div className="min-w-0 space-y-4" aria-busy="true">
+      <div className="min-w-0 space-y-4" role="status" aria-busy="true">
+        <span className="sr-only">Chargement du rapport…</span>
         {back}
         <Skeleton className="h-10 w-2/3 rounded-lg" />
+        <Skeleton className="h-12 w-full rounded-lg" />
         <Skeleton className="h-64 w-full rounded-xl" />
       </div>
     );
@@ -76,12 +79,7 @@ export function ReportScreen({ context, reportId, api, initialTab }: { context: 
     return (
       <div className="min-w-0 space-y-4">
         {back}
-        <div role="alert" className="space-y-3 rounded-xl border border-urgent/40 bg-urgent/5 px-4 py-6 text-center">
-          <p className="text-sm">{loaded.message}</p>
-          <Button type="button" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
-            Réessayer
-          </Button>
-        </div>
+        <ErrorState title="Le rapport n'a pas pu être chargé" description={loaded.message} onRetry={() => setAttempt((n) => n + 1)} />
       </div>
     );
   }

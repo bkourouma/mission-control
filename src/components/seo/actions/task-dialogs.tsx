@@ -1,9 +1,15 @@
 "use client";
 
 import { useId, useState } from "react";
+import { toast } from "sonner";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useActionLock, useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -35,7 +41,7 @@ import {
 const GENERIC_ERROR = "Une erreur est survenue. Réessayez dans un instant.";
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : GENERIC_ERROR;
+  return messageEchec(error, GENERIC_ERROR);
 }
 
 export type TaskFormPayload = { kind: "create"; input: TaskCreate } | { kind: "update"; update: TaskUpdate };
@@ -46,28 +52,27 @@ export interface TaskFormProps {
   /** Lève une erreur en cas d'échec : le formulaire l'affiche et reste ouvert. */
   onSubmit: (payload: TaskFormPayload) => Promise<void>;
   onCancel: () => void;
+  /** Faux dès que la fenêtre se ferme : un échec tardif est alors signalé hors d'elle. */
+  shown?: boolean;
 }
 
 /** Formulaire de création / modification d'une tâche, avec les messages de validation près des champs. */
-export function TaskForm({ task, onSubmit, onCancel }: TaskFormProps) {
+export function TaskForm({ task, onSubmit, onCancel, shown = true }: TaskFormProps) {
   const uid = useId();
   const [values, setValues] = useState<TaskFormValues>(() => (task ? formFromTask(task) : EMPTY_TASK_FORM));
   const [errors, setErrors] = useState<TaskFormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const lock = useActionLock();
+  const shownRef = useShownRef(shown);
   const set = <K extends TaskFormField>(key: K, value: TaskFormValues[K]) => setValues((v) => ({ ...v, [key]: value }));
   const fieldProps = (key: TaskFormField) => ({
     id: `${uid}-${key}`,
     "aria-invalid": errors[key] ? (true as const) : undefined,
     "aria-describedby": errors[key] ? `${uid}-${key}-err` : undefined,
   });
-  const fieldError = (key: TaskFormField) =>
-    errors[key] ? (
-      <p id={`${uid}-${key}-err`} role="alert" className="text-xs text-urgent">
-        {errors[key]}
-      </p>
-    ) : null;
+  const fieldError = (key: TaskFormField) => <FieldError id={`${uid}-${key}-err`}>{errors[key]}</FieldError>;
 
   async function submit() {
     if (busy) return;
@@ -76,14 +81,18 @@ export function TaskForm({ task, onSubmit, onCancel }: TaskFormProps) {
       setErrors(built.errors);
       return;
     }
+    if (!lock.acquire()) return;
     setErrors({});
     setSubmitError(null);
     setBusy(true);
     try {
       await onSubmit(task ? { kind: "update", update: built.value as TaskUpdate } : { kind: "create", input: built.value as TaskCreate });
     } catch (e) {
-      if (!isAbortError(e)) setSubmitError(errorMessage(e));
+      if (isAbortError(e)) return;
+      if (shownRef.current) setSubmitError(errorMessage(e));
+      else toast.error(`« ${values.title.trim()} » n'a pas été enregistrée : ${errorMessage(e)}`);
     } finally {
+      lock.release();
       setBusy(false);
     }
   }
@@ -99,7 +108,7 @@ export function TaskForm({ task, onSubmit, onCancel }: TaskFormProps) {
     >
       <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
         <Label htmlFor={`${uid}-title`}>Titre</Label>
-        <Input {...fieldProps("title")} value={values.title} maxLength={TITLE_MAX} required onChange={(e) => set("title", e.target.value)} className="pointer-coarse:h-10" />
+        <Input {...fieldProps("title")} value={values.title} maxLength={TITLE_MAX} required onChange={(e) => set("title", e.target.value)} />
         {fieldError("title")}
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
@@ -126,12 +135,12 @@ export function TaskForm({ task, onSubmit, onCancel }: TaskFormProps) {
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <Label htmlFor={`${uid}-assignee`}>Responsable (facultatif)</Label>
-        <Input {...fieldProps("assignee")} value={values.assignee} maxLength={ASSIGNEE_MAX} onChange={(e) => set("assignee", e.target.value)} className="pointer-coarse:h-10" />
+        <Input {...fieldProps("assignee")} value={values.assignee} maxLength={ASSIGNEE_MAX} onChange={(e) => set("assignee", e.target.value)} />
         {fieldError("assignee")}
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <Label htmlFor={`${uid}-dueDate`}>Échéance (facultatif)</Label>
-        <Input {...fieldProps("dueDate")} type="date" value={values.dueDate} onChange={(e) => set("dueDate", e.target.value)} className="pointer-coarse:h-10" />
+        <Input {...fieldProps("dueDate")} type="date" value={values.dueDate} onChange={(e) => set("dueDate", e.target.value)} />
         {fieldError("dueDate")}
       </div>
       <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
@@ -152,11 +161,14 @@ export function TaskForm({ task, onSubmit, onCancel }: TaskFormProps) {
           {submitError}
         </p>
       ) : null}
+      <div className="empty:hidden sm:col-span-2">
+        <SendingNote active={busy} />
+      </div>
       <div className="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-          Annuler
+        <Button type="button" variant="outline" onClick={onCancel}>
+          {exitLabel(busy)}
         </Button>
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" loading={busy}>
           {busy ? "Enregistrement…" : task ? "Enregistrer" : "Créer la tâche"}
         </Button>
       </div>
@@ -173,61 +185,30 @@ export function TaskFormDialog({ open, task, onSubmit, onClose }: { open: boolea
           <DialogTitle>{task ? "Modifier la tâche" : "Nouvelle tâche"}</DialogTitle>
           <DialogDescription>{task ? "Seuls les champs modifiés sont enregistrés." : "Seul le titre est obligatoire."}</DialogDescription>
         </DialogHeader>
-        <TaskForm key={task?.id ?? "new"} task={task} onSubmit={onSubmit} onCancel={onClose} />
+        <TaskForm key={task?.id ?? "new"} task={task} onSubmit={onSubmit} onCancel={onClose} shown={open} />
       </DialogContent>
     </Dialog>
   );
 }
 
-/** Confirmation avant suppression. `onConfirm` lève une erreur en cas d'échec : elle est affichée dans la fenêtre. */
-export function DeleteTaskDialog({ task, onConfirm, onClose }: { task: SeoTaskDto | null; onConfirm: (task: SeoTaskDto) => Promise<void>; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function confirm() {
-    if (!task || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onConfirm(task);
-    } catch (e) {
-      if (!isAbortError(e)) setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
+/** Confirmation avant suppression. La fenêtre se ferme dès la confirmation : la suite est suivie sur la carte de la tâche. */
+export function DeleteTaskDialog({ task, onConfirm, onClose }: { task: SeoTaskDto | null; onConfirm: (task: SeoTaskDto) => void; onClose: () => void }) {
+  // Garde le dernier titre : le texte ne se vide pas pendant l'animation de fermeture.
+  const [lastTask, setLastTask] = useState(task);
+  if (task && task !== lastTask) setLastTask(task);
   return (
-    <Dialog
+    <ConfirmDialog
+      destructive
       open={task !== null}
       onOpenChange={(o) => {
-        if (!o) {
-          setError(null);
-          onClose();
-        }
+        if (!o) onClose();
       }}
-    >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Supprimer cette tâche ?</DialogTitle>
-          <DialogDescription className="break-words">
-            « {task?.title} » sera supprimée définitivement. Cette action est irréversible.
-          </DialogDescription>
-        </DialogHeader>
-        {error ? (
-          <p role="alert" className="text-sm text-urgent">
-            {error}
-          </p>
-        ) : null}
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-            Annuler
-          </Button>
-          <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirm()}>
-            {busy ? "Suppression…" : "Supprimer"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      title="Supprimer cette tâche ?"
+      description={<span className="break-words">« {(task ?? lastTask)?.title} » sera supprimée définitivement. Cette action est irréversible.</span>}
+      confirmLabel="Supprimer"
+      onConfirm={() => {
+        if (task) onConfirm(task);
+      }}
+    />
   );
 }

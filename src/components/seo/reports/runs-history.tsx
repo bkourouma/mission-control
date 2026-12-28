@@ -1,13 +1,23 @@
 "use client";
 
+import { Check, CheckCircle2, CircleAlert, FileCheck, FileText, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
-import { Panel } from "@/components/seo/rank/panel";
+import { toast } from "sonner";
+import { useActionLock, useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
+import { SectionHeader } from "@/components/seo/ui/section-header";
 import { isAbortError } from "@/components/seo/writing/service-error";
-import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { REPORT_RUN_STATUS_LABELS, SUMMARY_MAX_CHARS, type ReportRunStatus, type SeoReportDto, type SeoReportRunDto } from "@/lib/seo/reports/types";
 import type { ReportsRunsApi } from "./api-types";
 import {
@@ -16,6 +26,7 @@ import {
   formatRunPeriod,
   isSummaryEditable,
   productionText,
+  readableError,
   sendBlockReason,
   sentText,
   sortRuns,
@@ -24,16 +35,12 @@ import {
   validateSummaryText,
 } from "./runs-logic";
 
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
-/** Teintes lisibles en thème sombre ; le libellé texte accompagne toujours la pastille. */
-const STATUS_TONE: Record<ReportRunStatus, string> = {
-  DRAFT: "border-border bg-muted text-muted-foreground",
-  READY: "border-sky-500/30 bg-sky-500/15 text-sky-300",
-  SENT: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
-  FAILED: "border-destructive/40 bg-destructive/15 text-destructive",
+/** Jeton et icône par statut ; le libellé texte accompagne toujours la pastille. */
+const STATUS_BADGE: Record<ReportRunStatus, { variant: "secondary" | "info" | "success" | "urgent"; icon: LucideIcon }> = {
+  DRAFT: { variant: "secondary", icon: FileText },
+  READY: { variant: "info", icon: FileCheck },
+  SENT: { variant: "success", icon: CheckCircle2 },
+  FAILED: { variant: "urgent", icon: CircleAlert },
 };
 
 /** Un rapport produit : période, statut, dates, PDF, résumé modifiable, envoi manuel. */
@@ -47,6 +54,8 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const lock = useActionLock();
+  const sendShown = useShownRef(sendOpen);
 
   const editable = isSummaryEditable(run.status);
   const blocked = sendBlockReason(report, run);
@@ -54,6 +63,7 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
   const sent = sentText(run);
   const draftProblem = validateSummaryText(draft);
   const periodText = formatRunPeriod(run.periodStart, run.periodEnd);
+  const { variant: statusVariant, icon: StatusIcon } = STATUS_BADGE[run.status];
 
   function startEdit() {
     setDraft(run.summary ?? "");
@@ -68,6 +78,7 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
       setSummaryError(draftProblem);
       return;
     }
+    if (!lock.acquire("resume")) return;
     setSaving(true);
     setSummaryError(null);
     try {
@@ -76,15 +87,16 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
       setEditing(false);
       setNotice("Résumé enregistré.");
     } catch (e) {
-      setSummaryError(messageOf(e, "Le résumé n'a pas pu être enregistré."));
+      setSummaryError(messageEchec(e, "Le résumé n'a pas pu être enregistré."));
     } finally {
+      lock.release("resume");
       setSaving(false);
     }
   }
 
   async function confirmSend() {
     // Le garde bloque le double envoi, même si la confirmation est validée deux fois de suite.
-    if (sending || blocked) return;
+    if (sending || blocked || !lock.acquire("envoi")) return;
     setSending(true);
     setSendError(null);
     try {
@@ -93,8 +105,11 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
       setSendOpen(false);
       setNotice("Rapport envoyé.");
     } catch (e) {
-      setSendError(messageOf(e, "Le rapport n'a pas pu être envoyé."));
+      const message = readableError(messageEchec(e, "Le rapport n'a pas pu être envoyé."));
+      if (sendShown.current) setSendError(message);
+      else toast.error(`Rapport ${periodText} : ${message}`);
     } finally {
+      lock.release("envoi");
       setSending(false);
     }
   }
@@ -103,7 +118,10 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
     <li className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4" data-run-id={run.id}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h3 className="min-w-0 break-words text-sm font-medium">Rapport {periodText}</h3>
-        <span className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_TONE[run.status]}`}>{REPORT_RUN_STATUS_LABELS[run.status]}</span>
+        <Badge variant={statusVariant}>
+          <StatusIcon aria-hidden />
+          {REPORT_RUN_STATUS_LABELS[run.status]}
+        </Badge>
       </div>
 
       <p className="text-sm text-muted-foreground">
@@ -113,8 +131,9 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
       </p>
 
       {run.status === "FAILED" && run.error && (
-        <p role="note" className="break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {run.error}
+        <p role="note" className="flex items-start gap-2 break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0">{readableError(run.error)}</span>
         </p>
       )}
 
@@ -142,10 +161,10 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button type="button" className="pointer-coarse:min-h-10" disabled={saving || draftProblem !== null} onClick={() => void saveSummary()}>
+              <Button type="button" disabled={saving || draftProblem !== null} onClick={() => void saveSummary()}>
                 {saving ? "Enregistrement…" : "Enregistrer"}
               </Button>
-              <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={saving} onClick={() => setEditing(false)}>
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setEditing(false)}>
                 Annuler
               </Button>
             </div>
@@ -176,7 +195,7 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
             href={api.pdfHref(report.id, run.id)}
             download
             aria-label={`Télécharger le PDF du rapport ${periodText}`}
-            className="inline-flex h-10 items-center justify-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className={cn(buttonVariants({ variant: "outline" }), "pointer-coarse:min-h-11")}
           >
             Télécharger le PDF
           </a>
@@ -184,7 +203,7 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
           <span className="text-sm text-muted-foreground">Pas de PDF</span>
         )}
         {canOfferSend(run.status) && (
-          <Button type="button" className="pointer-coarse:min-h-10" aria-label={`Envoyer le rapport ${periodText}`} disabled={blocked !== null || sending} onClick={() => {
+          <Button type="button" variant="outline" aria-label={`Envoyer le rapport ${periodText}`} disabled={blocked !== null} loading={sending} onClick={() => {
             setSendError(null);
             setSendOpen(true);
           }}>
@@ -195,22 +214,23 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
       {canOfferSend(run.status) && blocked && <p className="text-sm text-muted-foreground">{blocked}</p>}
 
       {notice && (
-        <p role="status" className="text-sm text-ok">
+        <p role="status" className="text-sm text-success">
           {notice}
         </p>
       )}
 
       <Dialog
         open={sendOpen}
-        onOpenChange={(open) => {
-          if (!sending) setSendOpen(open);
-        }}
+        onOpenChange={setSendOpen}
       >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Envoyer ce rapport ?</DialogTitle>
             <DialogDescription>Le rapport part par e-mail, avec le PDF en pièce jointe. Cette action ne peut pas être annulée.</DialogDescription>
           </DialogHeader>
+          <p className="break-words text-sm">
+            « {report.name} », rapport {periodText}.
+          </p>
           <div className="space-y-1 text-sm">
             <p className="font-medium">Destinataires ({report.recipients.length})</p>
             <ul className="space-y-0.5">
@@ -226,11 +246,12 @@ export function RunCard({ report, run, api, onChange }: { report: SeoReportDto; 
               {sendError}
             </p>
           )}
+          <SendingNote active={sending} />
           <DialogFooter>
-            <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={sending} onClick={() => setSendOpen(false)}>
-              Annuler
+            <Button type="button" variant="outline" onClick={() => setSendOpen(false)}>
+              {exitLabel(sending)}
             </Button>
-            <Button type="button" className="pointer-coarse:min-h-10" disabled={sending || blocked !== null} onClick={() => void confirmSend()}>
+            <Button type="button" disabled={sending || blocked !== null} onClick={() => void confirmSend()}>
               {sending ? "Envoi…" : "Confirmer l'envoi"}
             </Button>
           </DialogFooter>
@@ -250,6 +271,7 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
   const [produceError, setProduceError] = useState<string | null>(null);
   const [produced, setProduced] = useState(false);
   const [filter, setFilter] = useState<"ALL" | ReportRunStatus>("ALL");
+  const lock = useActionLock();
 
   useEffect(() => {
     let active = true;
@@ -260,7 +282,7 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
       })
       .catch((e: unknown) => {
         if (!active || isAbortError(e)) return;
-        setLoad({ state: "error", message: messageOf(e, "L'historique n'a pas pu être chargé.") });
+        setLoad({ state: "error", message: messageEchec(e, "L'historique n'a pas pu être chargé.") });
       });
     return () => {
       active = false;
@@ -272,7 +294,7 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
   }
 
   async function produce() {
-    if (producing) return;
+    if (producing || !lock.acquire()) return;
     setProducing(true);
     setProduceError(null);
     setProduced(false);
@@ -280,59 +302,57 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
       replace(await api.produceRun(report.id));
       setProduced(true);
     } catch (e) {
-      setProduceError(messageOf(e, "Le rapport n'a pas pu être produit."));
+      setProduceError(messageEchec(e, "Le rapport n'a pas pu être produit."));
     } finally {
+      lock.release();
       setProducing(false);
     }
   }
 
   return (
-    <Panel
-      title="Rapports produits"
-      description="Chaque rapport produit garde son résumé et son PDF. Vous pouvez corriger le résumé puis envoyer le rapport à la main."
-      actions={
-        <Button type="button" className="pointer-coarse:min-h-10" disabled={producing || load.state === "loading"} onClick={() => void produce()}>
-          {producing ? "Production…" : "Produire maintenant"}
-        </Button>
-      }
-    >
+    <section className="min-w-0 space-y-3">
+      <SectionHeader
+        as="h2"
+        title="Rapports produits"
+        description="Chaque rapport produit garde son résumé et son PDF. Vous pouvez corriger le résumé puis envoyer le rapport à la main."
+        actions={
+          <Button type="button" disabled={producing || load.state === "loading"} onClick={() => void produce()}>
+            {producing ? "Production…" : "Produire maintenant"}
+          </Button>
+        }
+      />
+      <p className="text-sm text-muted-foreground">« Produire maintenant » crée le PDF et son résumé sans rien envoyer : l&apos;envoi se fait ensuite, rapport par rapport.</p>
       {produced && (
-        <p role="status" className="text-sm text-ok">
+        <p role="status" className="text-sm text-success">
           Rapport produit.
         </p>
       )}
       {produceError && (
-        <p role="alert" className="text-sm text-destructive">
-          {produceError}
-        </p>
+        <Alert variant="error" role="alert">
+          {readableError(produceError)}
+        </Alert>
       )}
 
       {load.state === "loading" && (
         <div role="status" aria-busy="true" className="space-y-3">
           <span className="sr-only">Chargement de l&apos;historique…</span>
-          <Skeleton className="h-28 w-full" />
-          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <Skeleton className="h-40 w-full rounded-xl" />
         </div>
       )}
       {load.state === "error" && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
-          <span className="min-w-0 break-words">{load.message}</span>
-          <Button
-            type="button"
-            variant="outline"
-            className="pointer-coarse:min-h-10"
-            onClick={() => {
-              setLoad({ state: "loading" });
-              setAttempt((n) => n + 1);
-            }}
-          >
-            Réessayer
-          </Button>
-        </div>
+        <ErrorState
+          title="L'historique n'est pas affiché"
+          description={load.message}
+          onRetry={() => {
+            setLoad({ state: "loading" });
+            setAttempt((n) => n + 1);
+          }}
+        />
       )}
       {load.state === "ready" &&
         (load.runs.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Aucun rapport produit pour l&apos;instant. Cliquez sur Produire maintenant ou attendez la prochaine échéance.</p>
+          <EmptyState bordered icon={<FileText />} title="Aucun rapport produit pour l'instant" description="Cliquez sur Produire maintenant ou attendez la prochaine échéance." />
         ) : (
           <div className="space-y-3">
             {load.runs.length > 1 && (
@@ -341,7 +361,8 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
                   const count = value === "ALL" ? load.runs.length : load.runs.filter((r) => r.status === value).length;
                   if (value !== "ALL" && count === 0) return null;
                   return (
-                    <Button key={value} type="button" size="sm" variant={filter === value ? "default" : "outline"} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+                    <Button key={value} type="button" size="sm" variant={filter === value ? "secondary" : "ghost"} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+                      {filter === value && <Check aria-hidden />}
                       {value === "ALL" ? "Tous" : REPORT_RUN_STATUS_LABELS[value]} ({count})
                     </Button>
                   );
@@ -362,6 +383,6 @@ export function RunsHistory({ report, api }: { report: SeoReportDto; api: Report
             })()}
           </div>
         ))}
-    </Panel>
+    </section>
   );
 }

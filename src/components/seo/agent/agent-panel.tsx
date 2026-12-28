@@ -1,15 +1,19 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Bot, ChevronRight, Download, Loader2, TriangleAlert } from "lucide-react";
+import { Archive, Bot, ChevronRight, Download, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { RunStatusBadge } from "@/components/runs/run-status-badge";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Label } from "@/components/ui/label";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { isActive } from "@/lib/claude-run-events";
@@ -17,7 +21,6 @@ import { ago } from "@/lib/format";
 import { SEARCH_RANGE_DAYS, type SearchRange } from "@/lib/search";
 import { auditsKey, useInvalidateSeo } from "@/lib/seo-hooks";
 import type { RunDto } from "@/lib/types";
-import { cn } from "@/lib/utils";
 import { ANALYSIS_RANGE_ITEMS, DEFAULT_ANALYSIS_RANGE, agentMode, auditDate, auditErrorLabel, buildAuditRequestBody, daysLabel, historyView, lastSuccessfulAudit, loadErrorMessage, runningAudit } from "./logic";
 import { SeoAutopilotPanel } from "@/components/sites/seo-autopilot-panel";
 import { SiteRepoSelect } from "./seo-delegate";
@@ -48,6 +51,7 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
     refetchInterval: (q) => (q.state.data?.some((r) => isActive(r.status)) ? 4_000 : 60_000),
   });
   const [starting, setStarting] = useState(false);
+  const lock = useActionLock();
   const [all, setAll] = useState(false);
   const [analysisRange, setAnalysisRange] = useState<SearchRange>(DEFAULT_ANALYSIS_RANGE);
   const list = data ?? [];
@@ -57,6 +61,7 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
   const history = historyView(list, all);
 
   const start = async () => {
+    if (!lock.acquire()) return;
     setStarting(true);
     try {
       const run = await api<RunDto>(`/api/analytics/${umamiId}/audits`, { method: "POST", body: buildAuditRequestBody(analysisRange) });
@@ -64,8 +69,9 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
       toast.success("Analyse confiée à Claude : elle démarre dans la minute");
       router.push(`/runs/${run.id}`);
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(messageEchec(err, "L'analyse n'a pas pu être lancée. Réessayez dans un instant."));
       setStarting(false);
+      lock.release(); // en cas de succès le verrou reste pris : on quitte la page
     }
   };
 
@@ -74,13 +80,7 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
       <SectionHeader title="Agent SEO" description="Claude examine votre site, puis rédige un rapport avec des recommandations priorisées que vous pouvez lui confier." />
 
       {isError && !data ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-urgent/30 bg-urgent/10 p-4 text-sm">
-          <TriangleAlert className="size-4 shrink-0 text-urgent" aria-hidden />
-          <p className="min-w-0 flex-1 basis-60">{loadErrorMessage(error)}</p>
-          <Button variant="outline" className="min-h-10" onClick={() => void refetch()} disabled={isFetching}>
-            Réessayer
-          </Button>
-        </div>
+        <ErrorState title="Les analyses n'ont pas pu être chargées" description={loadErrorMessage(error)} onRetry={() => void refetch()} retrying={isFetching} />
       ) : (
         isError && (
           <p role="status" className="text-xs text-muted-foreground">
@@ -93,6 +93,20 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
         <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
           Claude examine les mots-clés en hausse et en baisse, relit les pages concernées, étudie qui occupe la 1re page Google, propose des mots-clés objectifs, puis dit quoi ajouter, retirer ou créer — page par page et pour tout le site. Comptez quelques minutes.
         </p>
+        <dl className="grid gap-3 rounded-lg bg-surface-sunken p-3 text-sm sm:grid-cols-3">
+          <div className="min-w-0 space-y-0.5">
+            <dt className="font-medium">Ce qu&apos;il lit</dt>
+            <dd className="text-muted-foreground">Search Console (si elle est reliée), les pages du site et son plan, vos mots-clés suivis, le dernier relevé Google et des pages du web (dont celles des concurrents).</dd>
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <dt className="font-medium">Ce qu&apos;il modifie</dt>
+            <dd className="text-muted-foreground">Rien sur votre site. Il rédige un rapport consultable ici. Si un dépôt GitHub est relié (plus bas), le rapport y est aussi proposé dans une proposition de modification (PR) : à fusionner par vous, sauf si ce dépôt fusionne automatiquement les propositions de Claude.</dd>
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <dt className="font-medium">Ce que ça coûte</dt>
+            <dd className="text-muted-foreground">Coût et durée limités par les plafonds réglés sur le serveur. Le coût réel est indiqué sur la page de l&apos;analyse.</dd>
+          </div>
+        </dl>
         {mode === "archived" && (
           <p role="status" className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm">
             <Archive className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -106,24 +120,11 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
           </p>
         )}
         {mode === "ready" && (
-          <fieldset className="space-y-1.5" disabled={starting}>
-            <legend className="text-sm font-medium">Période analysée</legend>
-            <div className="inline-flex max-w-full gap-1 rounded-lg bg-muted/60 p-1">
-              {ANALYSIS_RANGE_ITEMS.map((item) => (
-                <label
-                  key={item.value}
-                  className={cn(
-                    "flex min-h-10 min-w-16 cursor-pointer items-center justify-center rounded-md px-3 text-sm text-muted-foreground transition-colors hover:text-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/60",
-                    analysisRange === item.value && "bg-card font-medium text-foreground shadow-sm",
-                  )}
-                >
-                  <input type="radio" name="agent-analysis-range" value={item.value} checked={analysisRange === item.value} onChange={() => setAnalysisRange(item.value)} className="sr-only" />
-                  {item.label}
-                </label>
-              ))}
-            </div>
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium">Période analysée</p>
+            <SegmentedControl label="Période analysée" value={analysisRange} onValueChange={setAnalysisRange} options={ANALYSIS_RANGE_ITEMS} disabled={starting} />
             <p className="text-xs text-muted-foreground">Claude compare cette période à celle d&apos;avant.</p>
-          </fieldset>
+          </div>
         )}
         {starting && (
           <p className="text-xs text-muted-foreground">
@@ -131,12 +132,12 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
           </p>
         )}
         {mode === "running" && running ? (
-          <Link href={`/runs/${running.id}`} className={cn(buttonVariants({ variant: "outline" }), "min-h-10")}>
+          <Link href={`/runs/${running.id}`} className={buttonVariants({ variant: "outline" })}>
             <Loader2 className="animate-spin" data-icon="inline-start" /> Analyse en cours : suivre
           </Link>
         ) : mode === "ready" ? (
-          <Button className="min-h-10" onClick={start} disabled={starting || isPending}>
-            {starting ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Bot data-icon="inline-start" />}
+          <Button onClick={start} loading={starting} disabled={isPending}>
+            <Bot data-icon="inline-start" />
             {starting ? "Préparation des données…" : "Lancer une analyse"}
           </Button>
         ) : null}
@@ -190,9 +191,9 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
                 })}
               </ul>
               {history.toggleLabel && (
-                <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all} className="min-h-10 text-sm text-primary underline-offset-2 hover:underline">
+                <Button variant="link" onClick={() => setAll((v) => !v)} aria-expanded={all} className="px-0">
                   {history.toggleLabel}
-                </button>
+                </Button>
               )}
             </Card>
           )}
@@ -202,7 +203,7 @@ export function AgentPanel({ siteId, umamiId, archived, initialAudits }: { siteI
       <Card id="agent-repo" title="Dépôt GitHub du site">
         <div className="space-y-1.5">
           <Label htmlFor="site-repo-main" className="text-sm font-normal text-muted-foreground">
-            Le dépôt qui contient le code de ce site : il sert à confier une recommandation à Claude, qui ouvre alors une pull request à relire.
+            Le dépôt qui contient le code de ce site : il sert à confier une recommandation à Claude, qui propose ses changements dans une proposition de modification (PR) quand il y en a.
           </Label>
           <SiteRepoSelect siteId={umamiId} id="site-repo-main" />
         </div>

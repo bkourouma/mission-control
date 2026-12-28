@@ -11,7 +11,7 @@ export function ReportsScreen({ context, api }: { context: ReportsScreenContext;
   const defaultApi = useMemo(() => createReportsApi(context.siteId), [context.siteId]);
   const reports = api ?? defaultApi;
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-6">
       {reports.demo && <DemoBanner what="Les rapports, leur historique et leur aperçu sont fictifs : rien n'est enregistré, produit ni envoyé." />}
       <ReportsList context={context} api={reports} />
     </div>

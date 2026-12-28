@@ -13,6 +13,7 @@ import {
   summaryLines,
   upsertRun,
   validateSummaryText,
+  readableError,
 } from "./runs-logic";
 
 const run = (id: string, createdAt: string, over: Partial<SeoReportRunDto> = {}): SeoReportRunDto => ({
@@ -98,5 +99,14 @@ describe("liste", () => {
   });
   it("lignes du résumé", () => {
     expect(summaryLines("a\r\nb\n")).toEqual(["a", "b"]);
+  });
+});
+
+describe("readableError", () => {
+  it("retire le nom de réglage technique sans perdre le reste du message", () => {
+    const out = readableError("Essai 1 sur 3 : Chromium introuvable (variable AUDIT_CHROMIUM_PATH).");
+    expect(out).toContain("Essai 1 sur 3 : Chromium introuvable");
+    expect(out).not.toContain("AUDIT_CHROMIUM_PATH");
+    expect(out).toContain("la personne qui installe l'application");
   });
 });

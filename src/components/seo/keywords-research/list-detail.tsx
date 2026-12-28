@@ -4,6 +4,7 @@ import { Download, Ellipsis, Pencil, PenLine, Search, Sparkles, Trash2, Trending
 import Link from "next/link";
 import { Fragment, useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
@@ -34,7 +35,6 @@ import {
   replaceItem,
   validateNote,
   withoutItem,
-  type ListColumn,
   type ListExportFormat,
 } from "./lists-logic";
 import { isInternalHref } from "./strategy-logic";
@@ -42,7 +42,12 @@ import { TagEditor } from "./tag-editor";
 
 type LoadState = { kind: "loading" } | { kind: "ready"; detail: KeywordListDetail } | { kind: "error"; error: unknown };
 
-const mobileClass = (column: ListColumn) => (column.hideOnMobile ? "hidden md:table-cell" : undefined);
+/** Les aides « i » des en-têtes (z-10) ne doivent pas ressortir par-dessus la colonne d'action figée. */
+const HEAD_ACTION_ABOVE = "lg:[&_tr>th:last-child:not([colspan])]:z-20";
+/** Entre 768 et 1023 px le tableau défile encore : le bouton de ligne reste collé à droite (au-delà, `STICKY_ACTION`). */
+const STICKY_ACTION_TABLET =
+  "md:max-lg:[&_tr>:last-child:not([colspan])]:sticky md:max-lg:[&_tr>:last-child:not([colspan])]:right-0 md:max-lg:[&_tr>:last-child:not([colspan])]:z-1 md:max-lg:[&_tr>:last-child:not([colspan])]:shadow-[inset_1px_0_0_var(--border)] md:max-lg:[&_tr>th:last-child]:z-20 md:max-lg:[&_tr>th:last-child]:bg-card md:max-lg:[&_tr>td:last-child:not([colspan])]:bg-inherit";
+
 
 const LIST_HELP: Record<string, "volume" | "difficulty" | "intent" | "cpc"> = { volume: "volume", difficulty: "difficulty", intent: "intent", cpc: "cpc" };
 
@@ -328,119 +333,122 @@ export function ListDetail({
           Cette liste est vide. Ajoutez-y des mots-clés depuis l’écran Idées : sélectionnez des lignes, puis « Ajouter à une liste ».
         </p>
       ) : (
-        <Table stickyFirstColumn scrollLabel={`Mots-clés de la liste ${list.name}`}>
-            <TableCaption className="sr-only">{`Mots-clés de la liste ${list.name}, avec les chiffres figés à la date de leur ajout`}</TableCaption>
-            <TableHeader>
-              <TableRow>
-                {LIST_COLUMNS.map((column) => (
-                  <TableHead key={column.key} numeric={column.numeric} className={cn("px-2", mobileClass(column))}>
-                    {column.label}
-                    {column.key in LIST_HELP && <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} className="ml-1 align-middle" />}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visible.length === 0 && (
+        <>
+          {/* Sur téléphone les en-têtes sont masqués (cartes) : les aides des indicateurs sont reprises ici. */}
+          <ul aria-label="Aide sur les indicateurs" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground md:hidden">
+            {LIST_COLUMNS.filter((column) => column.key in LIST_HELP).map((column) => (
+              <li key={column.key} className="flex items-center gap-1">
+                {column.label}
+                <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} />
+              </li>
+            ))}
+          </ul>
+          <Table mobileCards stickyFirstColumn scrollLabel={`Mots-clés de la liste ${list.name}`} className={cn(STICKY_ACTION, STICKY_ACTION_TABLET, HEAD_ACTION_ABOVE)}>
+              <TableCaption className="sr-only">{`Mots-clés de la liste ${list.name}, avec les chiffres figés à la date de leur ajout`}</TableCaption>
+              <TableHeader>
                 <TableRow>
-                  <TableCell colSpan={LIST_COLUMNS.length} className="py-8 text-center text-muted-foreground">
-                    {hasFilter ? `Aucun mot-clé ne correspond à « ${query.trim()} ».` : "Cette liste est vide. Ajoutez des mots-clés depuis les Idées ou l’Explorateur."}
-                  </TableCell>
+                  {LIST_COLUMNS.map((column) => (
+                    <TableHead key={column.key} numeric={column.numeric} className="px-2">
+                      {column.label}
+                      {column.key in LIST_HELP && <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} className="ml-1 align-middle max-md:hidden" />}
+                    </TableHead>
+                  ))}
                 </TableRow>
-              )}
-              {visible.map((item) => {
-                const busy = busyId === item.id;
-                const startEdit = () => {
-                  setEditingId(item.id);
-                  setItemError(null);
-                };
-                const askRemove = () => {
-                  setRemoving(item);
-                  setEditingId(null);
-                  setItemError(null);
-                };
-                const actions = [
-                  { label: "Modifier les étiquettes et la note", title: "Modifier", aria: `Modifier les étiquettes et la note de ${item.keyword}`, Icon: Pencil, run: startEdit },
-                  { label: "Suivre les positions", title: "Suivre les positions", aria: `Suivre les positions de ${item.keyword}`, Icon: TrendingUp, run: () => void sendItem(item, "tracking") },
-                  { label: "Rédiger un contenu", title: "Rédiger un contenu", aria: `Rédiger un contenu pour ${item.keyword}`, Icon: PenLine, run: () => void sendItem(item, "writing") },
-                  { label: "Ajouter au blog (Superviseur)", title: "Ajouter au blog (Superviseur)", aria: `Ajouter ${item.keyword} au blog du superviseur`, Icon: Sparkles, run: () => void sendItem(item, "supervisor_blog") },
-                  { label: "Retirer de la liste", title: "Retirer de la liste", aria: `Retirer ${item.keyword} de la liste`, Icon: Trash2, run: askRemove },
-                ];
-                return (
-                  <Fragment key={item.id}>
-                    <TableRow>
-                      <TableCell className="min-w-0 px-2 lg:min-w-44">
-                        <span className="break-words font-medium">{item.keyword}</span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground md:hidden">{figuresDateLabel(item)}</span>
-                      </TableCell>
-                      <TableCell numeric className="px-2">{formatVolume(item.data?.volume ?? null)}</TableCell>
-                      <TableCell className="px-2">
-                        <DifficultyBadge value={item.data?.difficulty ?? null} />
-                      </TableCell>
-                      <TableCell className="hidden px-2 md:table-cell">
-                        <IntentBadge intent={item.data?.intent ?? null} />
-                      </TableCell>
-                      <TableCell numeric className="hidden px-2 md:table-cell">{formatCpcUsd(item.data?.cpc ?? null)}</TableCell>
-                      <TableCell className="hidden px-2 text-xs whitespace-nowrap text-muted-foreground md:table-cell">{figuresDateLabel(item)}</TableCell>
-                      <TableCell className="hidden min-w-0 px-2 md:table-cell">
-                        {item.tags.length > 0 && (
-                          <ul aria-label="Étiquettes" className="flex flex-wrap gap-1">
-                            {item.tags.map((tag) => (
-                              <li key={tag}>
-                                <Badge variant="secondary">{tag}</Badge>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        {item.note && <p className="mt-1 max-w-56 break-words text-xs text-muted-foreground">{item.note}</p>}
-                        {item.tags.length === 0 && !item.note && <span className="text-muted-foreground">—</span>}
-                      </TableCell>
-                      <TableCell className="px-2">
-                        <div className="flex justify-end 2xl:hidden">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" disabled={busy} aria-label={`Actions pour ${item.keyword}`} />}>
-                              <Ellipsis aria-hidden />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-64">
-                              {actions.map(({ label, Icon, run }) => (
-                                <DropdownMenuItem key={label} onClick={run} className="pointer-coarse:min-h-11">
-                                  <Icon aria-hidden />
-                                  {label}
-                                </DropdownMenuItem>
-                              ))}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                        <div className="hidden justify-end gap-1 2xl:flex">
-                          {actions.map(({ title, aria, Icon, run }) => (
-                            <Button key={aria} type="button" variant="ghost" size="icon-sm" aria-label={aria} title={title} disabled={busy} onClick={run}>
-                              <Icon aria-hidden />
-                            </Button>
-                          ))}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                    {editingId === item.id && (
+              </TableHeader>
+              <TableBody>
+                {visible.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={LIST_COLUMNS.length} className="py-8 text-center text-muted-foreground">
+                      {hasFilter ? `Aucun mot-clé ne correspond à « ${query.trim()} ».` : "Cette liste est vide. Ajoutez des mots-clés depuis les Idées ou l’Explorateur."}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {visible.map((item) => {
+                  const busy = busyId === item.id;
+                  const startEdit = () => {
+                    setEditingId(item.id);
+                    setItemError(null);
+                  };
+                  const askRemove = () => {
+                    setRemoving(item);
+                    setEditingId(null);
+                    setItemError(null);
+                  };
+                  const actions = [
+                    { label: "Modifier les étiquettes et la note", Icon: Pencil, run: startEdit },
+                    { label: "Suivre les positions", Icon: TrendingUp, run: () => void sendItem(item, "tracking") },
+                    { label: "Rédiger un contenu", Icon: PenLine, run: () => void sendItem(item, "writing") },
+                    { label: "Ajouter au blog (Superviseur)", Icon: Sparkles, run: () => void sendItem(item, "supervisor_blog") },
+                    { label: "Retirer de la liste", Icon: Trash2, run: askRemove },
+                  ];
+                  return (
+                    <Fragment key={item.id}>
                       <TableRow>
-                        <TableCell colSpan={LIST_COLUMNS.length}>
-                          <ItemEditor
-                            item={item}
-                            saving={busy}
-                            error={itemError}
-                            onSave={(input) => void saveItem(item, input)}
-                            onCancel={() => {
-                              setEditingId(null);
-                              setItemError(null);
-                            }}
-                          />
+                        <TableCell className="min-w-0 px-2 lg:min-w-44">
+                          <span className="break-words font-medium">{item.keyword}</span>
+                        </TableCell>
+                        <TableCell numeric label="Volume" className="px-2">{formatVolume(item.data?.volume ?? null)}</TableCell>
+                        <TableCell label="Difficulté" className="px-2">
+                          <DifficultyBadge value={item.data?.difficulty ?? null} />
+                        </TableCell>
+                        <TableCell label="Intention" className="px-2">
+                          <IntentBadge intent={item.data?.intent ?? null} />
+                        </TableCell>
+                        <TableCell numeric label="CPC" className="px-2">{formatCpcUsd(item.data?.cpc ?? null)}</TableCell>
+                        <TableCell label="Date des chiffres" className="px-2 text-xs whitespace-nowrap text-muted-foreground">{figuresDateLabel(item)}</TableCell>
+                        <TableCell label="Étiquettes et note" className="min-w-0 px-2">
+                          {item.tags.length > 0 && (
+                            <ul aria-label="Étiquettes" className="flex flex-wrap gap-1">
+                              {item.tags.map((tag) => (
+                                <li key={tag}>
+                                  <Badge variant="secondary">{tag}</Badge>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {item.note && <p className="mt-1 max-w-56 break-words text-xs text-muted-foreground">{item.note}</p>}
+                          {item.tags.length === 0 && !item.note && <span className="text-muted-foreground">—</span>}
+                        </TableCell>
+                        <TableCell className="px-2 max-md:justify-end!">
+                          <div className="flex justify-end">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" disabled={busy} aria-label={`Actions pour ${item.keyword}`} />}>
+                                <Ellipsis aria-hidden />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-64">
+                                {actions.map(({ label, Icon, run }) => (
+                                  <DropdownMenuItem key={label} onClick={run} className="pointer-coarse:min-h-11">
+                                    <Icon aria-hidden />
+                                    {label}
+                                  </DropdownMenuItem>
+                                ))}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
                         </TableCell>
                       </TableRow>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </TableBody>
-        </Table>
+                      {editingId === item.id && (
+                        <TableRow>
+                          <TableCell colSpan={LIST_COLUMNS.length}>
+                            <ItemEditor
+                              item={item}
+                              saving={busy}
+                              error={itemError}
+                              onSave={(input) => void saveItem(item, input)}
+                              onCancel={() => {
+                                setEditingId(null);
+                                setItemError(null);
+                              }}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </TableBody>
+          </Table>
+        </>
       )}
       <ConfirmDialog
         destructive

@@ -251,33 +251,28 @@ export function IdeasFiltersView(props: IdeasFiltersViewProps) {
 
   return (
     <section aria-label="Filtres des idées" className={cn("rounded-xl border border-border bg-card", className)}>
-      <div className="flex flex-wrap items-center justify-between gap-2 p-3 lg:hidden">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
         <Button type="button" variant="outline" onClick={props.onToggleOpen} aria-expanded={open} aria-controls={panelId}>
           <SlidersHorizontal aria-hidden />
           Filtres ({activeCount})
           {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
         </Button>
-        <p className="text-xs text-muted-foreground">Affinez par volume, difficulté, intention, coût ou mots.</p>
+        <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
+          {activeCount === 0 ? "Aucun actif : volume, difficulté, intention, coût ou mots." : activeCount === 1 ? "1 actif" : `${activeCount} actifs`}
+        </p>
+        {open || activeCount > 0 ? (
+          <Button type="button" variant="ghost" size="sm" onClick={props.onReset} disabled={activeCount === 0 && !hasErrors}>
+            Réinitialiser
+          </Button>
+        ) : null}
       </div>
 
       <form
         id={panelId}
         onSubmit={handleSubmit}
         noValidate
-        className={cn("space-y-4 border-t border-border p-3 lg:block lg:border-t-0 lg:p-4", open ? "block" : "hidden")}
+        className={cn("space-y-4 border-t border-border p-3 lg:p-4", open ? "block" : "hidden")}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">
-            Filtres{" "}
-            <span role="status" className="font-normal text-muted-foreground">
-              {activeCount === 0 ? "· aucun actif" : activeCount === 1 ? "· 1 actif" : `· ${activeCount} actifs`}
-            </span>
-          </h3>
-          <Button type="button" variant="ghost" size="sm" onClick={props.onReset} disabled={activeCount === 0 && !hasErrors}>
-            Réinitialiser
-          </Button>
-        </div>
-
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <RangeGroup
             uid={uid}
@@ -451,7 +446,8 @@ export function IdeasFilters({ value, onChange, className }: { value: KeywordFil
   const [form, setForm] = useState<IdeasFilterForm>(() => filterToForm(value));
   const [drafts, setDrafts] = useState<Drafts>(EMPTY_DRAFTS);
   const [errors, setErrors] = useState<IdeasFilterErrors>({});
-  const [open, setOpen] = useState(false);
+  // Replié par défaut ; ouvert d'emblée si un filtre est déjà appliqué à l'arrivée.
+  const [open, setOpen] = useState(() => countActiveFilters(value) > 0);
   const [seen, setSeen] = useState(() => filterSignature(value));
 
   // Resynchronisation quand le filtre change depuis l'extérieur (ajustement pendant le rendu, sans effet).

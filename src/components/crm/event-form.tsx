@@ -1,9 +1,10 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { DIALOG_BODY, DIALOG_FORM, DIALOG_SHELL } from "@/components/crm/event-ui";
+import { eventFormErrors, validateControls } from "@/components/crm/form-validity";
 import { Field, fromLocalInput, toLocalInput } from "@/components/crm/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,6 +30,11 @@ interface FormState {
   description: string;
   targetNote: string;
 }
+
+const invalidProps = (k: string, message: string | undefined) => ({
+  "aria-invalid": message ? (true as const) : undefined,
+  "aria-describedby": message ? `ev-${k}-error` : undefined,
+});
 
 const fromEvent = (e: EventDto): FormState => ({
   title: e.title,
@@ -62,7 +68,7 @@ export function EventFormDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className={`${DIALOG_SHELL} sm:max-w-2xl`}>
         {open && <EventForm key={event?.id ?? "new"} event={event} campaignId={campaignId} onClose={() => onOpenChange(false)} onSaved={onSaved} />}
       </DialogContent>
     </Dialog>
@@ -89,17 +95,19 @@ function EventForm({ event, campaignId, onClose, onSaved }: { event?: EventDto; 
     id: `ev-${k}`,
     value: f[k],
     onChange: (e: { target: { value: string } }) => set(k, e.target.value as never),
-    "aria-invalid": errors[k] ? true : undefined,
-    "aria-describedby": errors[k] ? `ev-${k}-error` : undefined,
+    ...invalidProps(k, errors[k]),
   });
   const productId = f.productId || activeProducts[0]?.id || "";
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!f.startsAt) {
-      setErrors({ startsAt: "Indiquez la date et l'heure de début." });
-      document.getElementById("ev-startsAt")?.focus();
-      return toast.error("Indique la date et l'heure de début.");
+    // La validité se lit sur les éléments : une saisie à moitié faite a une valeur vide et ne passe pas par onChange.
+    const controls = Array.from(e.currentTarget.elements) as HTMLInputElement[];
+    const { errors: found, firstId } = validateControls(controls, "ev-", eventFormErrors(f, productId));
+    setErrors(found);
+    if (firstId) {
+      document.getElementById(firstId)?.focus();
+      return;
     }
     setBusy(true);
     try {
@@ -130,93 +138,118 @@ function EventForm({ event, campaignId, onClose, onSaved }: { event?: EventDto; 
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form onSubmit={submit} noValidate className={DIALOG_FORM}>
       <DialogHeader>
         <DialogTitle>{event ? "Modifier l'événement" : "Nouvel événement"}</DialogTitle>
         <DialogDescription>Un événement présente un produit ou un service, dans un lieu, à une date. Les invités se choisissent ensuite dans le CRM.</DialogDescription>
       </DialogHeader>
 
-      <Field label="Titre *" htmlFor="ev-title">
-        <Input {...text("title")} required autoFocus maxLength={160} placeholder="Présentation ImmoTopia — Abidjan Plateau" />
-      </Field>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field
-          label="Produit ou service présenté *"
-          htmlFor="ev-productId"
-          hint={
-            activeProducts.length === 0 && !products.isPending ? (
-              <>
-                Aucun produit pour l&apos;instant : <Link href="/crm/products" className="underline">crée-en un d&apos;abord</Link>.
-              </>
-            ) : undefined
-          }
-        >
-          <NativeSelect id="ev-productId" value={productId} onChange={(e) => set("productId", e.target.value)} required>
-            {activeProducts.length === 0 && <option value="">—</option>}
-            {activeProducts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Field label="Campagne" htmlFor="ev-campaignId">
-          <NativeSelect id="ev-campaignId" value={f.campaignId} onChange={(e) => set("campaignId", e.target.value)}>
-            <option value="">Aucune</option>
-            {(campaigns.data?.campaigns ?? [])
-              .filter((c) => c.status !== "ARCHIVED" || c.id === f.campaignId)
-              .map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
+      <div className={DIALOG_BODY}>
+        <Section title="Quoi">
+          <Field label="Titre *" htmlFor="ev-title" error={errors.title} className="sm:col-span-2">
+            <Input {...text("title")} required autoFocus maxLength={160} placeholder="Présentation ImmoTopia — Abidjan Plateau" />
+          </Field>
+          <Field
+            label="Produit ou service présenté *"
+            htmlFor="ev-productId"
+            error={errors.productId}
+            hint={
+              activeProducts.length === 0 && !products.isPending ? (
+                <>
+                  Aucun produit pour l&apos;instant : <Link href="/crm/products" className="underline">créez-en un d&apos;abord</Link>.
+                </>
+              ) : undefined
+            }
+          >
+            <NativeSelect
+              id="ev-productId"
+              value={productId}
+              onChange={(e) => set("productId", e.target.value)}
+              required
+              {...invalidProps("productId", errors.productId)}
+            >
+              {activeProducts.length === 0 && <option value="">—</option>}
+              {activeProducts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
                 </option>
               ))}
-          </NativeSelect>
-        </Field>
-        <Field label="Lieu *" htmlFor="ev-venueName" hint="Nom de l'hôtel et de la salle">
-          <Input {...text("venueName")} required maxLength={160} placeholder="Hôtel Ivoire — salle Akwaba" />
-        </Field>
-        <Field label="Ville" htmlFor="ev-city">
-          <Input {...text("city")} maxLength={80} placeholder="Abidjan" />
-        </Field>
-        <Field label="Adresse" htmlFor="ev-venueAddress" className="sm:col-span-2">
-          <Input {...text("venueAddress")} maxLength={300} />
-        </Field>
-        <Field label="Début *" htmlFor="ev-startsAt" error={errors.startsAt}>
-          <Input {...text("startsAt")} type="datetime-local" required />
-        </Field>
-        <Field label="Fin" htmlFor="ev-endsAt">
-          <Input {...text("endsAt")} type="datetime-local" />
-        </Field>
-        <Field label="Places" htmlFor="ev-capacity" hint="Accompagnants compris. Vide = illimité.">
-          <Input {...text("capacity")} type="number" min={1} inputMode="numeric" />
-        </Field>
-        <Field label="État" htmlFor="ev-status">
-          <NativeSelect id="ev-status" value={f.status} onChange={(e) => set("status", e.target.value as EventStatusKey)}>
-            {EVENT_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {EVENT_STATUS_LABEL[s]}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-      </div>
+            </NativeSelect>
+          </Field>
+          <Field label="Campagne" htmlFor="ev-campaignId" error={errors.campaignId}>
+            <NativeSelect id="ev-campaignId" {...invalidProps("campaignId", errors.campaignId)} value={f.campaignId} onChange={(e) => set("campaignId", e.target.value)}>
+              <option value="">Aucune</option>
+              {(campaigns.data?.campaigns ?? [])
+                .filter((c) => c.status !== "ARCHIVED" || c.id === f.campaignId)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+            </NativeSelect>
+          </Field>
+        </Section>
 
-      <Field label="À qui s'adresse l'événement ?" htmlFor="ev-targetNote" hint="Une phrase : « Promoteurs et agences immobilières d'Abidjan »">
-        <Input {...text("targetNote")} maxLength={500} />
-      </Field>
-      <Field label="Description" htmlFor="ev-description" hint="Programme, intervenants. Visible par l'invité sur la page de réponse.">
-        <Textarea {...text("description")} rows={3} maxLength={5000} />
-      </Field>
+        <Section title="Quand">
+          <Field label="Début *" htmlFor="ev-startsAt" error={errors.startsAt}>
+            <Input {...text("startsAt")} type="datetime-local" max="9999-12-31T23:59" required />
+          </Field>
+          <Field label="Fin" htmlFor="ev-endsAt" error={errors.endsAt}>
+            <Input {...text("endsAt")} type="datetime-local" max="9999-12-31T23:59" />
+          </Field>
+        </Section>
+
+        <Section title="Où">
+          <Field label="Lieu *" htmlFor="ev-venueName" error={errors.venueName} hint="Nom de l'hôtel et de la salle">
+            <Input {...text("venueName")} required maxLength={160} placeholder="Hôtel Ivoire — salle Akwaba" />
+          </Field>
+          <Field label="Ville" htmlFor="ev-city" error={errors.city}>
+            <Input {...text("city")} maxLength={80} placeholder="Abidjan" />
+          </Field>
+          <Field label="Adresse" htmlFor="ev-venueAddress" error={errors.venueAddress} className="sm:col-span-2">
+            <Input {...text("venueAddress")} maxLength={300} />
+          </Field>
+        </Section>
+
+        <Section title="Invités et informations">
+          <Field label="Places" htmlFor="ev-capacity" error={errors.capacity} hint="Accompagnants compris. Vide = illimité.">
+            <Input {...text("capacity")} type="number" min={1} max={100000} inputMode="numeric" />
+          </Field>
+          <Field label="État" htmlFor="ev-status" error={errors.status}>
+            <NativeSelect id="ev-status" {...invalidProps("status", errors.status)} value={f.status} onChange={(e) => set("status", e.target.value as EventStatusKey)}>
+              {EVENT_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {EVENT_STATUS_LABEL[s]}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field label="À qui s'adresse l'événement ?" htmlFor="ev-targetNote" error={errors.targetNote} hint="Une phrase : « Promoteurs et agences immobilières d'Abidjan »" className="sm:col-span-2">
+            <Input {...text("targetNote")} maxLength={500} />
+          </Field>
+          <Field label="Description" htmlFor="ev-description" error={errors.description} hint="Programme, intervenants. Visible par l'invité sur la page de réponse." className="sm:col-span-2">
+            <Textarea {...text("description")} rows={3} maxLength={5000} />
+          </Field>
+        </Section>
+      </div>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Annuler
         </Button>
-        <Button type="submit" disabled={busy || !f.title.trim() || !f.venueName.trim() || !productId}>
-          {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {event ? "Enregistrer" : "Créer l'événement"}
+        <Button type="submit" loading={busy}>
+          {event ? "Enregistrer" : "Créer l'événement"}
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="min-w-0 border-t border-border pt-3 first:border-t-0 first:pt-0">
+      <legend className="type-card-title float-left mb-3 w-full">{title}</legend>
+      <div className="clear-both grid gap-3 sm:grid-cols-2">{children}</div>
+    </fieldset>
   );
 }

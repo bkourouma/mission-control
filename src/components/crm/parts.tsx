@@ -3,136 +3,159 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { funnelSegments } from "@/components/crm/crm-format";
+import { Badge } from "@/components/ui/badge";
+import { FieldError } from "@/components/ui/field-error";
 import { Label } from "@/components/ui/label";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageShell } from "@/components/ui/page-shell";
+import { ScrollRow } from "@/components/ui/scroll-row";
+import { StatCard } from "@/components/ui/stat-card";
 import { GUEST_STATUS_LABEL, STATUS_LABEL, type ContactStatusKey, type GuestStatusKey } from "@/lib/crm/core";
 import type { GuestCounts } from "@/lib/crm/core";
 import { cn } from "@/lib/utils";
 
+export { PageHeader };
+export { plannedDate } from "@/components/crm/crm-format";
+
+/** Onglets communs au CRM et aux événements : la même navigation sur tous les écrans de la section. */
+export const CRM_TABS: { href: string; label: string; exact?: boolean }[] = [
+  { href: "/crm", label: "Vue d'ensemble", exact: true },
+  { href: "/crm/demandes", label: "Demandes des sites" },
+  { href: "/crm/contacts", label: "Prospects" },
+  { href: "/crm/products", label: "Produits & Services" },
+  { href: "/events", label: "Événements", exact: true },
+  { href: "/events/campaigns", label: "Campagnes" },
+];
+
 /** Bandeau de sous-navigation d'une section (CRM, Événements). L'onglet actif suit l'adresse. */
-export function SectionTabs({ items, label }: { items: { href: string; label: string; exact?: boolean }[]; label: string }) {
+export function SectionTabs({ items = CRM_TABS, label }: { items?: { href: string; label: string; exact?: boolean }[]; label: string }) {
   const pathname = usePathname();
   const active = (i: { href: string; exact?: boolean }) => (i.exact ? pathname === i.href : pathname === i.href || pathname.startsWith(`${i.href}/`));
   return (
-    <nav aria-label={label} className="flex gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1">
-      {items.map((i) => (
-        <Link
-          key={i.href}
-          href={i.href}
-          aria-current={active(i) ? "page" : undefined}
-          className={cn("shrink-0 rounded-md px-3 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5", active(i) && "bg-card font-medium text-foreground shadow-sm")}
-        >
-          {i.label}
-        </Link>
-      ))}
+    <nav aria-label={label} className="min-w-0 rounded-lg bg-surface-sunken p-1">
+      <ScrollRow contentClassName="gap-1">
+        {items.map((i) => (
+          <Link
+            key={i.href}
+            href={i.href}
+            aria-current={active(i) ? "page" : undefined}
+            className={cn(
+              "inline-flex min-h-8 shrink-0 items-center rounded-md px-3 text-sm whitespace-nowrap text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
+              active(i) && "bg-card font-medium text-foreground shadow-xs",
+            )}
+          >
+            {i.label}
+          </Link>
+        ))}
+      </ScrollRow>
     </nav>
   );
 }
 
 /** Conteneur de page commun aux écrans du CRM et des événements. */
 export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
-  return <div className={cn("mx-auto space-y-6 p-4 md:p-8", wide ? "max-w-7xl" : "max-w-5xl")}>{children}</div>;
-}
-
-export function PageHeader({ icon, title, subtitle, actions }: { icon?: ReactNode; title: string; subtitle?: ReactNode; actions?: ReactNode }) {
-  return (
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          {icon}
-          {title}
-        </h1>
-        {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
-      </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-    </header>
-  );
+  return <PageShell size={wide ? "wide" : "default"}>{children}</PageShell>;
 }
 
 const CONTACT_STATUS_STYLE: Record<ContactStatusKey, string> = {
-  NEW: "bg-muted text-muted-foreground",
-  CONTACTED: "bg-chart-2/15 text-foreground",
-  QUALIFIED: "bg-primary/15 text-primary",
+  NEW: "bg-secondary text-secondary-foreground",
+  CONTACTED: "bg-info/15 text-info",
+  QUALIFIED: "bg-primary/12 text-primary",
   PROPOSAL: "bg-chart-3/15 text-foreground",
-  NEGOTIATION: "bg-high/15 text-high",
-  WON: "bg-ok/15 text-ok",
+  NEGOTIATION: "bg-warning/15 text-warning",
+  WON: "bg-success/15 text-success",
   LOST: "bg-urgent/10 text-urgent",
 };
 export const CONTACT_STATUS_DOT: Record<ContactStatusKey, string> = {
-  NEW: "bg-muted-foreground/50",
-  CONTACTED: "bg-chart-2",
+  NEW: "bg-muted-foreground",
+  CONTACTED: "bg-info",
   QUALIFIED: "bg-primary",
   PROPOSAL: "bg-chart-3",
-  NEGOTIATION: "bg-high",
-  WON: "bg-ok",
+  NEGOTIATION: "bg-warning",
+  WON: "bg-success",
   LOST: "bg-urgent",
 };
 
 export function StatusBadge({ status, className }: { status: ContactStatusKey; className?: string }) {
-  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", CONTACT_STATUS_STYLE[status], className)}>{STATUS_LABEL[status]}</span>;
+  return (
+    <Badge variant="secondary" className={cn(CONTACT_STATUS_STYLE[status], className)}>
+      {STATUS_LABEL[status]}
+    </Badge>
+  );
 }
 
 const GUEST_STYLE: Record<GuestStatusKey, string> = {
-  TARGETED: "bg-muted text-muted-foreground",
-  INVITED: "bg-chart-2/15 text-foreground",
-  ACCEPTED: "bg-ok/15 text-ok",
-  MAYBE: "bg-high/15 text-high",
+  TARGETED: "bg-secondary text-secondary-foreground",
+  INVITED: "bg-info/15 text-info",
+  ACCEPTED: "bg-success/15 text-success",
+  MAYBE: "bg-warning/15 text-warning",
   DECLINED: "bg-urgent/10 text-urgent",
-  ATTENDED: "bg-primary/20 text-primary",
+  ATTENDED: "bg-primary/12 text-primary",
   NO_SHOW: "bg-urgent/10 text-urgent",
 };
 export function GuestBadge({ status, className }: { status: GuestStatusKey; className?: string }) {
-  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap", GUEST_STYLE[status], className)}>{GUEST_STATUS_LABEL[status]}</span>;
+  return (
+    <Badge variant="secondary" className={cn(GUEST_STYLE[status], className)}>
+      {GUEST_STATUS_LABEL[status]}
+    </Badge>
+  );
 }
 
 /** Libellé + champ, relié pour les lecteurs d'écran. `hint` = aide sous le champ, `error` = message d'erreur du champ (id : `${htmlFor}-error`). */
 export function Field({ label, htmlFor, hint, error, children, className }: { label: string; htmlFor: string; hint?: ReactNode; error?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div className={cn("min-w-0 space-y-1.5", className)}>
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
-      {error ? (
-        <p id={`${htmlFor}-error`} role="alert" className="text-xs font-medium text-urgent">
-          {error}
-        </p>
-      ) : (
-        hint && <p className="text-xs text-muted-foreground">{hint}</p>
-      )}
+      {error ? <FieldError id={`${htmlFor}-error`}>{error}</FieldError> : hint && <p className="type-caption text-muted-foreground">{hint}</p>}
     </div>
   );
 }
 
-/** Chiffre clé : valeur en grand, libellé dessous. */
-export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "ok" | "warn" | "bad" }) {
+/** Chiffre clé (carte du socle), avec une teinte facultative sur la valeur. */
+export function Stat({ label, value, hint, tone, href, help, loading }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "ok" | "warn" | "bad"; href?: string; help?: string; loading?: boolean }) {
   return (
-    <div className="rounded-xl border border-border bg-card p-3">
-      <p className={cn("text-2xl font-semibold tabular-nums", tone === "ok" && "text-ok", tone === "warn" && "text-high", tone === "bad" && "text-urgent")}>{value}</p>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      {hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>}
-    </div>
+    <StatCard
+      label={label}
+      value={<span className={cn(tone === "ok" && "text-success", tone === "warn" && "text-warning", tone === "bad" && "text-urgent")}>{value}</span>}
+      hint={hint}
+      href={href}
+      help={help}
+      loading={loading}
+    />
   );
 }
 
-/** Barre d'entonnoir d'un événement : invités → confirmés → présents. */
-export function FunnelBar({ counts }: { counts: GuestCounts }) {
+const FUNNEL_COLOR = {
+  att: "bg-primary",
+  acc: "bg-success",
+  may: "bg-warning",
+  inv: "bg-info",
+  dec: "bg-urgent",
+  tar: "bg-muted-foreground/40",
+} as const;
+
+/** Barre d'entonnoir d'un événement : invités → confirmés → présents. `legend` écrit les effectifs sous la barre. */
+export function FunnelBar({ counts, legend }: { counts: GuestCounts; legend?: boolean }) {
   const total = Math.max(counts.total, 1);
-  const seg: { key: string; n: number; cls: string; label: string }[] = [
-    { key: "att", n: counts.attended, cls: "bg-primary", label: "présents" },
-    { key: "acc", n: counts.accepted, cls: "bg-ok", label: "confirmés" },
-    { key: "may", n: counts.maybe, cls: "bg-high", label: "peut-être" },
-    { key: "inv", n: counts.invited, cls: "bg-chart-2", label: "sans réponse" },
-    { key: "dec", n: counts.declined + counts.noShow, cls: "bg-urgent/70", label: "déclinés ou absents" },
-    { key: "tar", n: counts.targeted, cls: "bg-muted-foreground/30", label: "à inviter" },
-  ];
+  const seg = funnelSegments(counts);
+  const summary = seg.map((s) => `${s.n} ${s.label}`).join(", ") || "Aucun invité";
   return (
-    <div
-      className="flex h-2 overflow-hidden rounded-full bg-muted"
-      role="img"
-      aria-label={seg
-        .filter((s) => s.n)
-        .map((s) => `${s.n} ${s.label}`)
-        .join(", ") || "Aucun invité"}
-    >
-      {seg.map((s) => s.n > 0 && <div key={s.key} className={s.cls} style={{ width: `${(s.n / total) * 100}%` }} title={`${s.n} ${s.label}`} />)}
+    <div className="min-w-0 space-y-2">
+      <div className="flex h-2 gap-px overflow-hidden rounded-full bg-muted" role="img" aria-label={summary}>
+        {seg.map((s) => <div key={s.key} className={FUNNEL_COLOR[s.key]} style={{ width: `${(s.n / total) * 100}%` }} title={`${s.n} ${s.label}`} />)}
+      </div>
+      {legend && counts.total > 0 && (
+        <ul aria-hidden className="type-caption flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+          {seg.map((s) => (
+            <li key={s.key} className="flex items-center gap-1.5">
+              <span className={cn("size-2 rounded-full", FUNNEL_COLOR[s.key])} />
+              <span className="tabular-nums">{s.n}</span> {s.label}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

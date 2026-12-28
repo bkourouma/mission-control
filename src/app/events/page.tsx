@@ -5,6 +5,9 @@ export const metadata: Metadata = {
   title: "Événements & Présentations",
 };
 
-export default function EventsPage() {
-  return <EventsListView />;
+export default async function EventsPage({ searchParams }: PageProps<"/events">) {
+  // « Voir les événements » d'une campagne arrive avec ?campaignId=…
+  const { campaignId } = await searchParams;
+  const id = typeof campaignId === "string" ? campaignId : "";
+  return <EventsListView key={id} initialCampaignId={id} />;
 }

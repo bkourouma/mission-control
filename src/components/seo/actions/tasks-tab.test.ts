@@ -46,7 +46,7 @@ describe("TaskCard", () => {
     const h = html(createElement(TaskCard, { task: base, today: "2026-10-20" }));
     expect(h).toContain("En retard de 5 jours");
     expect(h).toContain("border-urgent/60");
-    expect(h).toContain("bg-urgent/10");
+    expect(h).toContain("bg-urgent/5");
     expect(h).toContain('data-overdue="true"');
   });
   it("affiche type, priorité, statut, échéance, responsable, origine, page et mot-clé", () => {

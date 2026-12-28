@@ -67,12 +67,6 @@
   --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Voir « Filet de compatibilité » plus bas. L'espace --text-color-* ne touche que les classes text-*. */
-  --text-color-amber-500: var(--compat-text-amber-500);
-  --text-color-amber-600: var(--compat-text-amber-600);
-  --text-color-emerald-600: var(--compat-text-emerald-600);
-  --text-color-blue-500: var(--compat-text-blue-500);
-  --text-color-purple-500: var(--compat-text-purple-500);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -190,44 +184,6 @@
   --selection: oklch(0.75 0.125 267 / 32%);
   --scrollbar-thumb: oklch(0.9 0.03 265 / 28%);
   --browser-chrome: #0c0f16;
-}
-
-/* ── Filet de compatibilité du thème clair (à supprimer une fois les fichiers migrés vers text-warning, text-success…) ──
-   Des écrans écrits pour le seul thème sombre posent des textes clairs en dur (text-amber-300, text-sky-300…), illisibles
-   sur fond clair. En clair uniquement, on fait pointer ces nuances vers des teintes foncées. Les nuances 200 et 300 ne
-   servent dans l'application qu'à du texte (sky-400 aussi) ; les autres 400 et les 500 servent aussi aux aplats (bg-lime-400, bg-amber-500/10), donc
-   on ne redéfinit pas leur couleur : seules les classes text-* passent par --compat-text-* (voir @theme). */
-:root:not(.dark) {
-  --color-amber-200: var(--high);
-  --color-amber-300: var(--high);
-  --color-emerald-200: var(--color-emerald-800);
-  --color-red-200: var(--color-red-800);
-  --color-orange-300: var(--color-orange-800);
-  --color-yellow-300: var(--color-yellow-800);
-  --color-lime-300: var(--color-lime-800);
-  --color-emerald-300: var(--color-emerald-800);
-  --color-cyan-300: var(--color-cyan-800);
-  --color-sky-300: var(--color-sky-800);
-  --color-indigo-300: var(--color-indigo-800);
-  --color-violet-300: var(--color-violet-800);
-  --color-fuchsia-300: var(--color-fuchsia-800);
-  --color-pink-300: var(--color-pink-800);
-  --color-rose-300: var(--color-rose-800);
-  --color-red-300: var(--color-red-800);
-  --color-slate-300: var(--color-slate-800);
-  --color-sky-400: var(--color-sky-800);
-  --compat-text-amber-500: var(--high);
-  --compat-text-amber-600: var(--high);
-  --compat-text-emerald-600: var(--color-emerald-800);
-  --compat-text-blue-500: var(--color-blue-700);
-  --compat-text-purple-500: var(--color-purple-700);
-}
-.dark {
-  --compat-text-amber-500: var(--color-amber-500);
-  --compat-text-amber-600: var(--color-amber-600);
-  --compat-text-emerald-600: var(--color-emerald-600);
-  --compat-text-blue-500: var(--color-blue-500);
-  --compat-text-purple-500: var(--color-purple-500);
 }
 
 /* Échelle typographique fixe (rem). La couleur reste au choix de l'appelant (ex. type-caption text-muted-foreground). */

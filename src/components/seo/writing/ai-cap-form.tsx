@@ -85,13 +85,13 @@ export function AiCapForm({
             }}
             aria-invalid={error ? true : undefined}
             aria-describedby={messageId}
-            className="w-36 tabular-nums pointer-coarse:h-10"
+            className="w-36 tabular-nums"
           />
           <span aria-hidden className="text-sm text-muted-foreground">
             $ par mois
           </span>
         </div>
-        <Button type="submit" disabled={busy || unchanged} className="pointer-coarse:h-10">
+        <Button type="submit" disabled={busy || unchanged}>
           {busy ? "Enregistrement…" : "Enregistrer"}
         </Button>
       </div>

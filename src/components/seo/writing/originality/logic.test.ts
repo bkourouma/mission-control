@@ -25,7 +25,7 @@ describe("niveaux", () => {
   });
   it("classes", () => {
     expect(levelClasses("good").badge).toBe("border-ok/40 bg-ok/10 text-ok");
-    expect(levelClasses("watch").bar).toBe("bg-amber-500");
+    expect(levelClasses("watch").bar).toBe("bg-warning");
     expect(levelClasses("low").text).toBe("text-destructive");
   });
 });

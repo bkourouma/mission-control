@@ -22,7 +22,7 @@ function SectionError() {
       <p className="min-w-0 text-pretty">
         <span className="font-medium">Impossible de charger cette section</span>
         <span className="text-muted-foreground">
-          . Rechargez la page (F5) dans un instant ; si le problème continue, consultez les journaux du serveur.
+          . Rechargez la page dans un instant.
         </span>
       </p>
     </div>

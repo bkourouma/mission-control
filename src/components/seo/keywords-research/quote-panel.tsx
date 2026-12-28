@@ -1,3 +1,4 @@
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { capReachedMessage } from "@/lib/seo/keywords-research/cost";
 import { cn } from "@/lib/utils";
@@ -47,9 +48,9 @@ export function QuotePanel({
   return (
     <section aria-label="Coût de la recherche" className={cn("min-w-0 space-y-3 rounded-xl border border-border bg-card p-4", className)}>
       {notice && (
-        <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm text-amber-300">
+        <Alert variant="warning" className="p-3">
           {notice}
-        </p>
+        </Alert>
       )}
       {fromCache ? (
         <p className="text-sm text-foreground">
@@ -84,14 +85,14 @@ export function QuotePanel({
         </p>
         <div aria-hidden="true" className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
           <div className="h-full bg-primary" style={{ width: `${spentPct}%` }} />
-          {!fromCache && <div className="h-full bg-amber-500" style={{ width: `${estimatePct}%` }} />}
+          {!fromCache && <div className="h-full bg-warning" style={{ width: `${estimatePct}%` }} />}
         </div>
       </div>
 
       {exceedsCap && (
-        <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm text-amber-300">
+        <Alert variant="warning" className="p-3">
           {capReachedMessage({ spentUsd, estimateUsd: estimate.usd, capUsd })}
-        </p>
+        </Alert>
       )}
 
       <div className="flex flex-wrap items-center gap-2">

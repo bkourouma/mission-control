@@ -1,17 +1,13 @@
 "use client";
 
-import { AlertTriangle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 
 export default function SeoKeywordsError({ retry }: { error: Error & { digest?: string }; retry: () => void }) {
   return (
-    <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-urgent/40 bg-urgent/5 px-6 py-12 text-center">
-      <AlertTriangle className="size-6 text-urgent" aria-hidden />
-      <h2 className="text-base font-semibold">L&apos;écran Recherche de mots-clés n&apos;a pas pu être chargé</h2>
-      <p className="max-w-md text-sm text-muted-foreground">Une erreur est survenue en lisant les données. Réessayez dans un instant ; si le problème persiste, consultez les journaux du serveur.</p>
-      <Button type="button" variant="outline" onClick={() => retry()}>
-        Réessayer
-      </Button>
-    </div>
+    <ErrorState
+      title="L’écran Recherche de mots-clés n’a pas pu être chargé"
+      description="La lecture des données a échoué. Réessayez dans un instant ; rien n’a été lancé ni facturé."
+      onRetry={() => retry()}
+    />
   );
 }

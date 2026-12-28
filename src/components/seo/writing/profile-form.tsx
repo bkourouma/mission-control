@@ -7,6 +7,8 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "sonner";
 import { Textarea } from "@/components/ui/textarea";
 import { PROFILE_LIMITS, TONE_LEVELS, type SiteWritingProfile } from "@/lib/seo/writing/types";
 import { cn } from "@/lib/utils";
@@ -134,6 +136,7 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
       setForm(profileToForm(stored));
       setErrors({});
       setSavedAt(new Date());
+      toast.success("Fiche du site enregistrée");
     } catch (error) {
       if (!isAbortError(error)) setSaveError(error);
     } finally {
@@ -150,8 +153,9 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
   const describedBy = (field: keyof ProfileFormValues, extra?: string) => [errors[field] ? `${ids}-${field}-error` : null, extra].filter(Boolean).join(" ") || undefined;
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="w-full min-w-0 max-w-3xl space-y-4">
       <SectionHeader
+        as="h2"
         title="Fiche du site"
         description="Ce que l'IA doit savoir de votre site pour écrire des textes qui lui ressemblent."
       />
@@ -173,9 +177,11 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
       )}
 
       {state.phase === "loading" && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Chargement de la fiche…
-        </p>
+        <div role="status" aria-busy="true" className="space-y-3">
+          <span className="sr-only">Chargement de la fiche…</span>
+          <Skeleton className="h-48 w-full rounded-xl" />
+          <Skeleton className="h-64 w-full rounded-xl" />
+        </div>
       )}
 
       {form && saved && (
@@ -289,10 +295,10 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
                   autoComplete="off"
                   aria-describedby={describedBy("avoidWords", `${ids}-avoid-help`)}
                   aria-invalid={!!errors.avoidWords}
-                  className="pointer-coarse:h-10"
+
                 />
                 {avoidNotice && (
-                  <p role="alert" className="text-xs text-amber-500">
+                  <p role="alert" className="text-xs text-warning">
                     {avoidNotice}
                   </p>
                 )}
@@ -328,7 +334,7 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
                   placeholder="Ex. : Awa Koné"
                   aria-invalid={!!errors.authorName}
                   aria-describedby={describedBy("authorName")}
-                  className="pointer-coarse:h-10"
+
                 />
                 <Counter form={form} field="authorName" />
                 {fieldError("authorName")}
@@ -357,7 +363,7 @@ export function ProfileForm({ context, api }: { context: WritingScreenContext; a
             <Button type="submit" disabled={!dirty || saving}>
               {saving && <Loader2 className="animate-spin" aria-hidden />} {saving ? "Enregistrement…" : "Enregistrer"}
             </Button>
-            {dirty && !saving && <span className="text-sm text-amber-500">Modifications non enregistrées</span>}
+            {dirty && !saving && <span className="text-sm text-warning">Modifications non enregistrées</span>}
             <p role="status" aria-live="polite" className="text-sm text-ok">
               {savedAt && !dirty ? `✓ ${savedMessage(savedAt)}` : ""}
             </p>

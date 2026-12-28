@@ -191,7 +191,7 @@ export function AddToListForm(props: AddToListFormProps) {
       {props.error !== null && <ErrorView error={props.error} siteId={props.siteId} />}
 
       {result !== null && (
-        <p role="status" className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
+        <p role="status" className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm">
           <span aria-hidden>✓ </span>
           {result}
         </p>

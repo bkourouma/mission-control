@@ -8,7 +8,9 @@ import { EmptyState } from "@/components/seo/ui/empty-state";
 import { formatCount, formatPercent } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
+import { PageShell } from "@/components/ui/page-shell";
 import { prisma } from "@/lib/db";
 import { parseBingPeriod, relativeChange } from "@/lib/seo/bing/logic";
 import { getBingSiteView } from "@/lib/seo/bing/read";
@@ -19,6 +21,8 @@ export const metadata: Metadata = { title: "Bing Webmaster" };
 export const dynamic = "force-dynamic";
 
 const fmtDateTime = (iso: string) => new Date(iso).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Abidjan" });
+
+const CARD = "min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4";
 
 export default async function SeoBingPage({ params, searchParams }: PageProps<"/seo/[siteId]/bing">) {
   const [{ siteId }, search] = await Promise.all([params, searchParams]);
@@ -33,37 +37,38 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
   const header = (
     <SectionHeader
       title="Bing Webmaster"
-      description={`Ce que Bing affiche pour ${v.domain} : clics, impressions, pages indexées, exploration et conseils d'optimisation. Collecte automatique une fois par jour.`}
+      description={`Comment ${v.domain} apparaît sur Bing, le moteur de Microsoft (utilisé aussi par Copilot) : visites, pages connues et points à corriger. Les chiffres se mettent à jour seuls chaque jour.`}
       actions={v.configured && !v.archived ? <BingSyncButton siteId={siteId} /> : undefined}
     />
   );
   const errorBanner =
     state.status === "error" && state.error ? (
-      <p role="alert" className="rounded-lg border border-urgent/40 bg-urgent/5 px-3 py-2 text-sm">
-        <span className="font-medium">La dernière collecte a échoué :</span> {state.error}
-      </p>
+      <Alert variant="error" title="La dernière collecte a échoué">
+        {state.error}
+      </Alert>
     ) : null;
   const shell = (children: React.ReactNode) => (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
+    <PageShell size="wide">
       {header}
       {lastLine ? <p className="-mt-3 text-xs text-muted-foreground">{lastLine}</p> : null}
       {errorBanner}
       {children}
-    </div>
+    </PageShell>
   );
 
   const optimisation = (
     <Panel title="Optimisation pour Bing" description="Ce qui freine votre visibilité sur Bing (et Copilot), du plus urgent au simple conseil. Recalculé à chaque collecte.">
       <BingAdviceList advice={v.advice} />
       <div className="grid gap-3 text-sm sm:grid-cols-3">
-        <div className="rounded-lg border border-border p-3">
+        <div className="rounded-xl border border-border bg-card p-3">
           <p className="font-medium">IndexNow</p>
+          <p className="text-xs text-muted-foreground">Un signal envoyé à Bing dès qu&apos;une page change, pour qu&apos;il la relise vite.</p>
           <p className="text-muted-foreground">{v.indexNowConfigured ? "Activé : Bing est prévenu des pages publiées." : "Non activé."}</p>
           <Link href={`/seo/${encodeURIComponent(siteId)}/robots`} className={cn(buttonVariants({ variant: "link", size: "sm" }), "h-auto px-0")}>
             {v.indexNowConfigured ? "Envoyer des pages" : "Configurer"}
           </Link>
         </div>
-        <div className="rounded-lg border border-border p-3">
+        <div className="rounded-xl border border-border bg-card p-3">
           <p className="font-medium">Sitemaps connus de Bing</p>
           {v.feeds.length === 0 ? (
             <p className="text-muted-foreground">Aucun.</p>
@@ -78,7 +83,7 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
             </ul>
           )}
         </div>
-        <div className="rounded-lg border border-border p-3">
+        <div className="rounded-xl border border-border bg-card p-3">
           <p className="font-medium">Soumission d&apos;URL à Bing</p>
           <p className="text-muted-foreground">
             {v.quota.daily !== null ? `${formatCount(v.quota.daily)} URL encore soumettables aujourd'hui${v.quota.monthly !== null ? `, ${formatCount(v.quota.monthly)} ce mois-ci` : ""}.` : "Quota inconnu."}
@@ -92,12 +97,17 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
     return shell(
       <EmptyState
         icon={KeyRound}
-        title="La clé d'API Bing Webmaster Tools n'est pas configurée"
+        title="Bing Webmaster Tools n'est pas encore relié"
         description={
           <>
-            Dans Bing Webmaster Tools, ouvrez <strong>Paramètres → Accès API → Clé API</strong>, générez la clé, puis ajoutez-la sur le serveur dans le fichier <code>.env</code> :{" "}
-            <code>BING_WEBMASTER_API_KEY=…</code> et redémarrez l&apos;application. Une seule clé suffit pour tous les sites du compte.
+            Dans Bing Webmaster Tools, ouvrez <strong>Paramètres → Accès API → Clé API</strong> et générez la clé, puis transmettez-la à la personne qui administre le tableau de bord. Une seule clé
+            suffit pour tous les sites du compte.
           </>
+        }
+        action={
+          <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener noreferrer" className={buttonVariants()}>
+            Ouvrir Bing Webmaster Tools
+          </a>
         }
       />,
     );
@@ -187,12 +197,15 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
       {optimisation}
 
       {v.period ? (
-        <Panel title="Tendance" description="Clics, impressions et CTR Bing jour par jour.">
-          <BingTrafficTrend series={v.series} previous={v.previousSeries} />
+        <Panel title="Tendance" description="Clics, impressions et CTR (part des affichages suivis d'un clic) jour par jour.">
+          <div className={CARD}>
+            <BingTrafficTrend series={v.series} previous={v.previousSeries} />
+          </div>
         </Panel>
       ) : null}
 
-      <Panel title="Exploration et index" description="Comment Bingbot parcourt le site sur les 6 derniers mois.">
+      <Panel title="Exploration et index" description="Comment le robot de Bing visite le site depuis 6 mois, et combien de pages il garde en mémoire (l'index).">
+        <div className={CARD}>
         <BingCrawlTrend days={v.crawlSeries} />
         {crawl ? (
           <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
@@ -214,6 +227,7 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
           </dl>
         ) : null}
         <p className="text-xs text-muted-foreground">Chiffres du dernier jour relevé par Bing.</p>
+        </div>
       </Panel>
 
       <Panel title="Adresses en erreur" description="Pages pour lesquelles Bing signale un problème. Corrigez d'abord celles qui reçoivent le plus de liens.">

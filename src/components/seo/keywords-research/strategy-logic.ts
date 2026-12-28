@@ -21,6 +21,7 @@ import {
   type StrategyPageRole,
   type StrategyTopic,
 } from "@/lib/seo/keywords-research/types";
+import { plainMessage } from "@/components/seo/ai-visibility/masked-message";
 
 // ─────────────────────────────────────────────────────────────
 // Saisie des mots-clés de départ
@@ -123,7 +124,7 @@ export function describeStrategyStatus(strategy: Pick<ContentStrategyDto, "statu
     case "DONE":
       return { status: "DONE", label, tone: "ok", message: "Terminée", inProgress: false, showResult: strategy.result !== null, canRetry: false };
     case "FAILED": {
-      const reason = strategy.error?.trim() || FAILED_FALLBACK;
+      const reason = plainMessage(strategy.error?.trim()) ?? FAILED_FALLBACK;
       return { status: "FAILED", label, tone: "error", message: `Échouée : ${reason}`, inProgress: false, showResult: false, canRetry: true };
     }
   }

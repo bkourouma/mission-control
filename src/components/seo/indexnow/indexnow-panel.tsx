@@ -3,18 +3,35 @@
 import { Check, Copy, Info, KeyRound, Loader2, RefreshCw, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { EmptyState, SectionHeader } from "@/components/seo/ui";
+import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { IndexNowSendResult, IndexNowStateDto, IndexNowSubmissionDto, IndexNowVerifyResult } from "@/lib/seo/indexnow/types";
 import { cn } from "@/lib/utils";
+import { logHidden, readableMessage } from "@/components/seo/backlinks/hidden-message";
 
-const REMINDER = "IndexNow prévient Bing et les moteurs partenaires (Yandex, Seznam, Naver…), pas Google. Pour Google, le sitemap et Search Console restent la voie normale.";
+const REMINDER = "Cela prévient Bing et ses partenaires (Yandex, Seznam, Naver…), pas Google. Pour Google, rien à faire ici : il se sert du plan de votre site (sitemap) et de la Search Console.";
+
+export const REGENERATE_KEY_CONFIRM = {
+  title: "Régénérer la clé ?",
+  description: "L'ancien fichier de clé publié sur votre site ne sera plus valable : il faudra publier le nouveau.",
+  confirmLabel: "Oui, régénérer",
+};
+export const DELETE_KEY_CONFIRM = {
+  title: "Supprimer la clé ?",
+  description: "Vous ne pourrez plus signaler de pages à Bing tant qu'une nouvelle clé n'aura pas été créée et publiée sur votre site.",
+  confirmLabel: "Oui, supprimer",
+};
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { cache: "no-store", ...init });
-  } catch {
+  } catch (err) {
+    logHidden("indexnow", err);
     throw new Error("Le tableau de bord est injoignable. Vérifiez votre connexion et réessayez.");
   }
   let data: unknown = null;
@@ -24,8 +41,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
     /* corps vide ou illisible */
   }
   if (!res.ok) {
-    const message = data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string" ? (data as { error: string }).error : `Erreur ${res.status}.`;
-    throw new Error(message);
+    const message = data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string" ? (data as { error: string }).error : "";
+    throw new Error(readableMessage("indexnow", res.status, message));
   }
   return data as T;
 }
@@ -34,6 +51,36 @@ const DATE = new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "
 function formatWhen(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—" : DATE.format(d);
+}
+
+type RunKeyAction = <T>(kind: "key" | "delete", fn: () => Promise<T>, onDone: (result: T) => void) => unknown;
+
+/** Régénérer et supprimer la clé : le bouton ouvre seulement la confirmation, seule la confirmation appelle l'API. */
+export function KeyDangerActions({ base, disabled, regenerating, run, onState }: { base: string; disabled: boolean; regenerating: boolean; run: RunKeyAction; onState: (state: IndexNowStateDto) => void }) {
+  return (
+    <>
+      <ConfirmDialog
+        trigger={
+          <Button type="button" variant="outline" disabled={disabled}>
+            {regenerating ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw aria-hidden />} Régénérer la clé
+          </Button>
+        }
+        {...REGENERATE_KEY_CONFIRM}
+        destructive
+        onConfirm={() => void run("key", () => call<IndexNowStateDto>(`${base}/cle`, { method: "POST" }), onState)}
+      />
+      <ConfirmDialog
+        trigger={
+          <Button type="button" variant="ghost" disabled={disabled}>
+            <Trash2 aria-hidden /> Supprimer la clé
+          </Button>
+        }
+        {...DELETE_KEY_CONFIRM}
+        destructive
+        onConfirm={() => void run("delete", () => call<IndexNowStateDto>(`${base}/cle`, { method: "DELETE" }), onState)}
+      />
+    </>
+  );
 }
 
 /** Lignes de la zone de saisie → adresses (une par ligne, lignes vides ignorées). */
@@ -69,30 +116,16 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 function Notice({ tone, children }: { tone: "ok" | "warn" | "error"; children: React.ReactNode }) {
   return (
-    <p
-      role={tone === "error" ? "alert" : "status"}
-      className={cn("rounded-md p-3 text-sm", tone === "ok" && "bg-muted", tone === "warn" && "bg-muted", tone === "error" && "bg-destructive/10 text-destructive")}
-    >
+    <Alert variant={tone === "ok" ? "success" : tone === "warn" ? "warning" : "error"} role={tone === "error" ? "alert" : "status"}>
       {children}
-    </p>
+    </Alert>
   );
 }
 
-/** Confirmation en ligne avant de régénérer la clé (même motif que « Supprimer la clé ? ») : l'ancien fichier publié devient faux. */
-export function RegenerateKeyConfirm({ busy, onConfirm, onCancel }: { busy: boolean; onConfirm: () => void; onCancel: () => void }) {
-  return (
-    <div role="group" aria-label="Confirmer la régénération de la clé" className="flex basis-full flex-wrap items-center gap-2 rounded-md bg-muted p-3 text-sm">
-      <p className="min-w-0 basis-full text-pretty">
-        <span className="font-medium">Régénérer la clé ?</span> L&apos;ancien fichier de clé publié sur votre site ne sera plus valable : il faudra publier le nouveau.
-      </p>
-      <Button type="button" variant="destructive" disabled={busy} onClick={onConfirm}>
-        Oui, régénérer
-      </Button>
-      <Button type="button" variant="outline" onClick={onCancel}>
-        Annuler
-      </Button>
-    </div>
-  );
+/** Résultat d'un envoi ; en cas d'échec, le code de réponse est écrit (une info-bulle est inaccessible au tactile). */
+export function submissionLabel({ ok, httpStatus }: Pick<IndexNowSubmissionDto, "ok" | "httpStatus">): string {
+  if (ok) return "Accepté";
+  return httpStatus !== null ? `Refusé (code ${httpStatus})` : "Sans réponse";
 }
 
 function HistoryRow({ row }: { row: IndexNowSubmissionDto }) {
@@ -102,16 +135,15 @@ function HistoryRow({ row }: { row: IndexNowSubmissionDto }) {
       <span>
         {row.urlCount} adresse{row.urlCount > 1 ? "s" : ""}
       </span>
-      <span className={cn("font-medium", !row.ok && "text-destructive")} title={row.urlsSample.join("\n") || undefined}>
-        {row.ok ? "Accepté" : "Refusé"}
-        {row.httpStatus !== null ? ` (${row.httpStatus})` : " (sans réponse)"}
+      <span className={cn("font-medium", row.ok ? "text-success" : "text-destructive")} title={row.urlsSample.join("\n") || undefined}>
+        {submissionLabel(row)}
       </span>
       {row.error && <span className="basis-full text-xs text-muted-foreground">{row.error}</span>}
     </li>
   );
 }
 
-/** Section « IndexNow » : clé du site, fichier à déposer, vérification, envoi d'adresses et historique. Charge ses propres données. */
+/** Section « Signaler à Bing » (IndexNow) : clé du site, fichier à déposer, vérification, envoi d'adresses et historique. Charge ses propres données. */
 export function IndexNowPanel({ siteId }: { siteId: string }) {
   const uid = useId();
   const base = `/api/seo/${encodeURIComponent(siteId)}/indexnow`;
@@ -122,8 +154,6 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
   const [verify, setVerify] = useState<IndexNowVerifyResult | null>(null);
   const [sent, setSent] = useState<IndexNowSendResult | null>(null);
   const [text, setText] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -155,7 +185,13 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
     }
   }
 
-  const header = <SectionHeader title="IndexNow" description="Prévenez les moteurs de recherche partenaires dès qu'une page est publiée ou modifiée." />;
+  const header = (
+    <SectionHeader
+      as="h2"
+      title="Signaler à Bing les pages modifiées"
+      description="Quand vous publiez ou corrigez une page, prévenez Bing pour qu'il vienne la relire plus vite, sans attendre son prochain passage. Ce service s'appelle IndexNow."
+    />
+  );
 
   if (loadError)
     return (
@@ -163,7 +199,7 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
         {header}
         <EmptyState
           tone="error"
-          title="IndexNow n'a pas pu être chargé"
+          title="Le signalement à Bing n'a pas pu être chargé"
           description={loadError}
           action={
             <Button type="button" variant="outline" onClick={() => { setLoadError(null); setReloadTick((n) => n + 1); }}>
@@ -178,9 +214,10 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
     return (
       <section aria-busy="true" className="space-y-3">
         {header}
-        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> Chargement d&apos;IndexNow…
-        </p>
+        <div role="status" aria-label="Chargement du signalement à Bing" className="space-y-3">
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <Skeleton className="h-32 w-full rounded-xl" />
+        </div>
       </section>
     );
 
@@ -193,7 +230,7 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
 
       <p className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3 text-sm">
         <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-        <span className="min-w-0 text-pretty font-medium">{REMINDER}</span>
+        <span className="min-w-0 text-pretty">{REMINDER}</span>
       </p>
 
       {readOnly && <Notice tone="warn">Ce site est archivé : la clé et les envois ne sont plus modifiables.</Notice>}
@@ -205,13 +242,16 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
         </h3>
         {!state.key ? (
           <div className="mt-2 space-y-3">
-            <p className="text-sm text-muted-foreground">Aucune clé n&apos;est créée. La clé prouve aux moteurs que vous êtes bien le propriétaire du site.</p>
+            <p className="text-sm text-muted-foreground">Pour commencer, créez une clé : une suite de caractères qui prouve à Bing que le site est bien le vôtre.</p>
             <Button type="button" disabled={readOnly || busy !== null} onClick={() => void run("key", () => call<IndexNowStateDto>(`${base}/cle`, { method: "POST" }), (r) => { setState(r); setVerify(null); })}>
               {busy === "key" ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <KeyRound aria-hidden />} Créer la clé
             </Button>
           </div>
         ) : (
           <div className="mt-2 space-y-4">
+            <p className="text-sm text-muted-foreground">
+              À faire une seule fois, avec la personne qui administre votre site, puis cliquez sur « Vérifier le fichier ».
+            </p>
             <ol className="list-decimal space-y-3 pl-5 text-sm">
               <li>
                 Créez à la racine de votre site un fichier nommé :
@@ -239,53 +279,7 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
               <Button type="button" disabled={readOnly || busy !== null} onClick={() => void run("verify", () => call<IndexNowVerifyResult>(`${base}/verification`, { method: "POST" }), setVerify)}>
                 {busy === "verify" ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <ShieldCheck aria-hidden />} Vérifier le fichier
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={readOnly || busy !== null || confirmRegenerate}
-                onClick={() => {
-                  setConfirmDelete(false);
-                  setConfirmRegenerate(true);
-                }}
-              >
-                {busy === "key" ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw aria-hidden />} Régénérer la clé
-              </Button>
-              {!confirmDelete ? (
-                <Button type="button" variant="ghost" disabled={readOnly || busy !== null} onClick={() => {
-                  setConfirmRegenerate(false);
-                  setConfirmDelete(true);
-                }}>
-                  <Trash2 aria-hidden /> Supprimer la clé
-                </Button>
-              ) : (
-                <span className="inline-flex flex-wrap items-center gap-2 text-sm">
-                  Supprimer la clé ?
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={busy !== null}
-                    onClick={() => {
-                      setConfirmDelete(false);
-                      void run("delete", () => call<IndexNowStateDto>(`${base}/cle`, { method: "DELETE" }), (r) => { setState(r); setVerify(null); });
-                    }}
-                  >
-                    Oui, supprimer
-                  </Button>
-                  <Button type="button" variant="outline" onClick={() => setConfirmDelete(false)}>
-                    Annuler
-                  </Button>
-                </span>
-              )}
-              {confirmRegenerate && (
-                <RegenerateKeyConfirm
-                  busy={busy !== null}
-                  onCancel={() => setConfirmRegenerate(false)}
-                  onConfirm={() => {
-                    setConfirmRegenerate(false);
-                    void run("key", () => call<IndexNowStateDto>(`${base}/cle`, { method: "POST" }), (res) => { setState(res); setVerify(null); });
-                  }}
-                />
-              )}
+              <KeyDangerActions base={base} disabled={readOnly || busy !== null} regenerating={busy === "key"} run={run} onState={(next) => { setState(next); setVerify(null); }} />
             </div>
             <p className="text-xs text-muted-foreground">Régénérer la clé invalide l&apos;ancienne : il faudra remplacer le fichier sur le site.</p>
             {verify && <Notice tone={verify.status === "ok" ? "ok" : verify.status === "different" ? "warn" : "error"}>{verify.message}</Notice>}
@@ -296,7 +290,7 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
       {state.key && (
         <div className="rounded-xl border border-border bg-card p-4">
           <h3 className="flex items-center gap-2 text-base font-semibold">
-            <Send className="size-4" aria-hidden /> Envoyer des adresses
+            <Send className="size-4" aria-hidden /> Pages à signaler
           </h3>
           <form
             className="mt-2 space-y-3"
@@ -305,13 +299,14 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
               if (urls.length === 0) return;
               void run("send", () => call<IndexNowSendResult>(`${base}/envoi`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ urls }) }), (r) => {
                 setSent(r);
+                if (r.ok) toast.success("Pages signalées à Bing");
                 if (r.ok) setText("");
                 setReloadTick((n) => n + 1);
               });
             }}
           >
             <label htmlFor={`${uid}-urls`} className="text-sm font-medium">
-              Une adresse par ligne ({state.maxUrlsPerSend} au plus)
+              Collez les adresses des pages nouvelles ou modifiées, une par ligne ({state.maxUrlsPerSend} au plus)
             </label>
             <Textarea
               id={`${uid}-urls`}
@@ -324,7 +319,7 @@ export function IndexNowPanel({ siteId }: { siteId: string }) {
               spellCheck={false}
             />
             <p id={`${uid}-hint`} className="text-xs text-muted-foreground">
-              Seules les pages de {state.domain} (avec ou sans www) sont acceptées. Réponse de l&apos;API à confirmer au premier envoi réel.
+              Seules les pages de {state.domain} (avec ou sans www) sont acceptées.
             </p>
             <Button type="submit" disabled={readOnly || busy !== null || urls.length === 0}>
               {busy === "send" ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Send aria-hidden />} Envoyer{urls.length > 0 ? ` (${urls.length})` : ""}

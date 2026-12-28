@@ -19,6 +19,7 @@ import type {
 import { effectiveSentiment } from "@/lib/seo/ai-visibility/brand-insights";
 import { MAX_PROMPTS_PER_SITE, type MentionKind, type Sentiment } from "@/lib/seo/ai-visibility/types";
 import { formatDollars } from "../writing/ai-settings-logic";
+import { GENERIC_MESSAGE, plainMessage, questionWording } from "./masked-message";
 
 export { formatDollars };
 
@@ -69,7 +70,9 @@ export function failureReason(error: string | null | undefined): string | null {
   const text = (error ?? "").trim();
   if (!text) return null;
   if (/indisponible chez le fournisseur|HTTP 404/i.test(text)) return "modèle indisponible chez le fournisseur";
-  const clean = text.replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+  const plain = plainMessage(text) ?? "";
+  if (plain === GENERIC_MESSAGE) return null;
+  const clean = plain.replace(/\s+/g, " ").replace(/[.\s]+$/, "");
   return clean.length > FAILURE_REASON_MAX ? `${clean.slice(0, FAILURE_REASON_MAX - 1)}…` : clean;
 }
 
@@ -176,7 +179,7 @@ export function isPartialRun(run: { state: string } | null | undefined): boolean
   return !!run && run.state !== "DONE";
 }
 
-export const PARTIAL_RUN_SENTENCE = "Seuls les couples (invite × modèle) obtenus comptent dans ce score. Reprenez le relevé pour le compléter.";
+export const PARTIAL_RUN_SENTENCE = "Seuls les couples (question × modèle) obtenus comptent dans ce score. Reprenez le relevé pour le compléter.";
 
 /** Devis de reprise : « Réponses manquantes : 5 · coût estimé au plus 0,14 $ » ; null si rien à afficher. */
 export function resumeQuoteLabel(run: { total: number; succeeded: number; resumeEstimateUsd: number | null }): string | null {
@@ -255,7 +258,7 @@ export interface MatrixView {
 export const DEFAULT_MATRIX_VIEW: MatrixView = { query: "", status: "all", sentiment: "all", textMention: "all", sort: "prompt", direction: "asc", hideInactive: false };
 
 export const MATRIX_STATUS_OPTIONS: { value: MatrixStatusFilter; label: string }[] = [
-  { value: "all", label: "Toutes les invites" },
+  { value: "all", label: "Toutes les questions" },
   { value: "cited", label: "Avec au moins une citation" },
   { value: "not_cited", label: "Avec au moins une réponse sans citation" },
   { value: "failed", label: "Avec un échec" },
@@ -336,8 +339,8 @@ export function activePromptCount(prompts: Pick<VisibilityPromptDto, "active">[]
 /** Peut-on demander le devis d'un relevé ? Site actif, IA configurée, au moins une invite active, pas de relevé en cours. */
 export function canStartRun(overview: Pick<VisibilityOverviewDto, "site" | "ai" | "activeRun"> & { prompts: Pick<VisibilityPromptDto, "active">[] }): Gate {
   if (overview.site.archived) return no("Ce site est archivé : aucun relevé ne peut être lancé.");
-  if (!overview.ai.configured) return no(overview.ai.message || "L'IA n'est pas configurée : ajoutez la clé OpenRouter pour lancer un relevé.");
-  if (activePromptCount(overview.prompts) < 1) return no("Ajoutez au moins une invite active avant de lancer un relevé.");
+  if (!overview.ai.configured) return no(plainMessage(overview.ai.message) || "L'IA n'est pas configurée sur cette application : demandez à la personne qui l'a installée de l'activer pour lancer un relevé.");
+  if (activePromptCount(overview.prompts) < 1) return no("Ajoutez au moins une question active avant de lancer un relevé.");
   if (overview.activeRun?.state === "RUNNING") return no("Un relevé est déjà en cours.");
   return OK;
 }
@@ -347,12 +350,12 @@ export function canResumeRun(overview: Pick<VisibilityOverviewDto, "site" | "ai"
   const run = overview.activeRun;
   if (!run || run.state === "RUNNING" || !run.resumable) return no("Aucun relevé à reprendre.");
   if (overview.site.archived) return no("Ce site est archivé : le relevé ne peut pas être repris.");
-  if (!overview.ai.configured) return no(overview.ai.message || "L'IA n'est pas configurée : ajoutez la clé OpenRouter pour reprendre le relevé.");
+  if (!overview.ai.configured) return no(plainMessage(overview.ai.message) || "L'IA n'est pas configurée sur cette application : demandez à la personne qui l'a installée de l'activer pour reprendre le relevé.");
   return OK;
 }
 
 export function canAddPrompt(count: number, max: number = MAX_PROMPTS_PER_SITE): Gate {
-  return count >= max ? no(`Limite atteinte : ${max} invites au plus par site. Supprimez-en une pour en ajouter.`) : OK;
+  return count >= max ? no(`Limite atteinte : ${max} questions au plus par site. Supprimez-en une pour en ajouter.`) : OK;
 }
 
 export function promptCounterLabel(count: number, max: number = MAX_PROMPTS_PER_SITE): string {
@@ -369,10 +372,10 @@ export type PromptInputResult = { ok: true; text: string } | { ok: false; messag
  */
 export function validatePromptInput(raw: string, existing: Pick<VisibilityPromptDto, "id" | "text">[] = [], ignoreId?: string): PromptInputResult {
   const parsed = promptTextSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Texte d'invite invalide." };
+  if (!parsed.success) return { ok: false, message: questionWording(parsed.error.issues[0]?.message ?? "Texte de question invalide.") };
   const key = promptKey(parsed.data);
   if (existing.some((p) => p.id !== ignoreId && promptKey(p.text) === key)) {
-    return { ok: false, message: "Cette invite existe déjà." };
+    return { ok: false, message: "Cette question existe déjà." };
   }
   return { ok: true, text: parsed.data };
 }
@@ -424,7 +427,7 @@ export function modelLabelOf(models: Pick<VisibilityModelDto, "id" | "label">[],
 export function importSummary(result: Pick<ImportPromptsResult, "added" | "skippedDuplicates" | "skippedNoRoom">): string {
   const parts: string[] = [];
   const { added, skippedDuplicates: dup, skippedNoRoom: room } = result;
-  parts.push(added === 0 ? "Aucune invite ajoutée" : `${added} invite${added > 1 ? "s" : ""} ajoutée${added > 1 ? "s" : ""}`);
+  parts.push(added === 0 ? "Aucune question ajoutée" : `${added} question${added > 1 ? "s" : ""} ajoutée${added > 1 ? "s" : ""}`);
   if (dup > 0) parts.push(`${dup} doublon${dup > 1 ? "s" : ""} ignoré${dup > 1 ? "s" : ""}`);
   if (room > 0) parts.push(`${room} ignorée${room > 1 ? "s" : ""} faute de place`);
   return `${parts.join(", ")}.`;

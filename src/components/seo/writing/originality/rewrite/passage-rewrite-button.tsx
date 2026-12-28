@@ -24,7 +24,7 @@ export function PassageRewriteButton({ passage, number }: { passage: CopiedPassa
         aria-label={`Réécrire le passage n° ${number}`}
         aria-describedby={disabled ? reasonId : undefined}
         onClick={() => rewrite.ask(passage)}
-        className="pointer-coarse:min-h-10"
+
       >
         Réécrire
       </Button>

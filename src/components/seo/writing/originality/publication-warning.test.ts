@@ -35,12 +35,12 @@ describe("publicationWarning", () => {
 });
 
 describe("rendu", () => {
-  it("PublicationWarningView : note, score, ton ambre sans rouge", () => {
+  it("PublicationWarningView : note, score, ton « à surveiller » sans rouge", () => {
     const w = publicationWarning(makeRun({}, { score: 42 }), UTC)!;
     const h = norm(renderToStaticMarkup(createElement(PublicationWarningView, { warning: w })));
     expect(h).toContain('role="note"');
     expect(h).toContain("42/100");
-    expect(h).toContain("amber-500");
+    expect(h).toContain("border-warning/40");
     expect(h).not.toContain("destructive");
     expect(h).not.toContain("disabled");
   });

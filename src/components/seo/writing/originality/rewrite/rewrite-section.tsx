@@ -24,7 +24,7 @@ export function RewriteQuoteCard({
   onCancel: () => void;
 }) {
   const notices = notice ? (
-    <p role="status" className="break-words rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-500">
+    <p role="status" className="break-words rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
       {notice}
     </p>
   ) : null;
@@ -35,7 +35,7 @@ export function RewriteQuoteCard({
         <p role="status" className="rounded-lg border border-border bg-card px-3 py-2.5 text-sm text-muted-foreground">
           Calcul du devis…
         </p>
-        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:min-h-10">
+        <Button type="button" variant="outline" onClick={onCancel}>
           Annuler
         </Button>
       </div>
@@ -46,10 +46,10 @@ export function RewriteQuoteCard({
       {notices}
       <p className="break-words">{rewriteQuoteText(quote)}</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={onConfirm} className="pointer-coarse:min-h-10">
+        <Button type="button" onClick={onConfirm}>
           {rewriteConfirmLabel(quote)}
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:min-h-10">
+        <Button type="button" variant="outline" onClick={onCancel}>
           Annuler
         </Button>
       </div>
@@ -108,7 +108,7 @@ function ReviewCard({
         </TextBlock>
         {proposal.note && <p className="break-words text-xs text-muted-foreground">{proposal.note}</p>}
         {proposal.stillCopied && (
-          <p role="status" className="break-words rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-500">
+          <p role="status" className="break-words rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
             Cette proposition reprend encore au moins 8 mots consécutifs de la source : retouchez-la après l&apos;avoir acceptée, ou refusez-la.
           </p>
         )}
@@ -119,10 +119,10 @@ function ReviewCard({
         )}
         {pending ? (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={onAccept} disabled={applyDisabled} aria-label={`Accepter la proposition du passage ${label}`} className="pointer-coarse:min-h-10">
+            <Button type="button" size="sm" onClick={onAccept} disabled={applyDisabled} aria-label={`Accepter la proposition du passage ${label}`}>
               <Check aria-hidden /> Accepter
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={onReject} aria-label={`Refuser la proposition du passage ${label}`} className="pointer-coarse:min-h-10">
+            <Button type="button" size="sm" variant="outline" onClick={onReject} aria-label={`Refuser la proposition du passage ${label}`}>
               <X aria-hidden /> Refuser
             </Button>
           </div>
@@ -186,9 +186,9 @@ export function RewriteReview({
           ))}
         </ul>
       )}
-      {missing && <p role="status" className="break-words text-sm text-amber-500">{missing}</p>}
+      {missing && <p role="status" className="break-words text-sm text-warning">{missing}</p>}
       <p className="break-words text-xs text-muted-foreground">{rewriteCostText(costUsd)}</p>
-      <Button type="button" variant="outline" onClick={onClose} className="pointer-coarse:min-h-10">
+      <Button type="button" variant="outline" onClick={onClose}>
         Fermer
       </Button>
     </section>
@@ -260,7 +260,7 @@ export function RewriteSection({ report }: { report?: OriginalityReport }) {
           disabled={disabled}
           aria-describedby={disabled ? reasonId : undefined}
           onClick={() => rewrite.ask("all")}
-          className="pointer-coarse:min-h-10"
+
         >
           {globalRewriteLabel(data)}
         </Button>

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Download, FileText, Loader2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Download, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ExportFormat, WritingApi } from "./api-types";
@@ -33,18 +33,27 @@ export interface ExportMenuProps {
   originalityApi?: Pick<OriginalityApi, "getOriginality">;
   /** Change quand l'originalité a pu changer (analyse, enregistrement) : recharge l'avertissement. */
   originalityRefreshKey?: unknown;
+  /** Action rangée dans le volet « Exporter », avant les formats (ouverture du Markdown). */
+  extraAction?: ReactNode;
 }
 
 const FORMATS: readonly ExportFormat[] = ["docx", "pdf", "md", "html"];
 
-/** Boutons d'export du document (Word, HTML) : télécharge le fichier renvoyé par l'accès aux données. */
-export function ExportMenu({ api, documentId, disabled, className, siteId, unsaved = false, originalityApi, originalityRefreshKey }: ExportMenuProps) {
+/**
+ * Bouton « Exporter » et son volet (Word, PDF, Markdown, HTML, rapport d'originalité) : télécharge le fichier renvoyé par
+ * l'accès aux données. La racine est en `display: contents` : le bouton s'aligne dans la barre du parent (flex-wrap),
+ * le volet, les états, les avertissements et WordPress passent à la ligne.
+ */
+export function ExportMenu({ api, documentId, disabled, className, siteId, unsaved = false, originalityApi, originalityRefreshKey, extraAction }: ExportMenuProps) {
   const warning = useOriginalityWarning(originalityApi, documentId, originalityRefreshKey);
   const [busy, setBusy] = useState<ExportFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [runInfo, setRunInfo] = useState<PdfRunInfo | "loading">("loading");
   const mounted = useRef(true);
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -102,43 +111,62 @@ export function ExportMenu({ api, documentId, disabled, className, siteId, unsav
   };
 
   return (
-    <div className={cn("min-w-0 max-w-full space-y-2", className)}>
-      <div role="group" aria-label="Exporter le document" className="flex min-w-0 flex-wrap gap-2">
-        {FORMATS.map((format) => (
-          <Button key={format} type="button" variant="outline" disabled={disabled || busy !== null || pdfBusy} onClick={() => run(format)}>
-            {busy === format ? <Loader2 className="animate-spin" aria-hidden /> : format === "docx" || format === "pdf" ? <FileText aria-hidden /> : <Download aria-hidden />}
-            {EXPORT_FORMAT_LABELS[format]}
-          </Button>
-        ))}
-        {siteId && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled || busy !== null || pdfBusy}
-            aria-disabled={pdfState.disabled || undefined}
-            aria-describedby={pdfState.reason || pdfState.notice ? pdfReasonId : undefined}
-            className={cn(pdfState.disabled && "cursor-not-allowed opacity-60")}
-            onClick={runPdf}
-          >
-            {pdfBusy ? <Loader2 className="animate-spin" aria-hidden /> : <FileText aria-hidden />}
-            {PDF_ENTRY_LABEL}
-          </Button>
-        )}
+    <div className={cn("contents", className)}>
+      <Button ref={triggerRef} type="button" variant="outline" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
+        {busy || pdfBusy ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}
+        Exporter
+        <ChevronDown className={cn("transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
+      </Button>
+      <div
+        id={panelId}
+        hidden={!open}
+        className="min-w-0 basis-full"
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          setOpen(false);
+          triggerRef.current?.focus();
+        }}
+      >
+        <div className="space-y-2 rounded-lg border border-border bg-card p-2">
+          <div role="group" aria-label="Exporter le document" className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap">
+            {extraAction}
+            {FORMATS.map((format) => (
+              <Button key={format} type="button" variant="outline" className="justify-start" disabled={disabled || busy !== null || pdfBusy} onClick={() => run(format)}>
+                {busy === format ? <Loader2 className="animate-spin" aria-hidden /> : format === "docx" || format === "pdf" ? <FileText aria-hidden /> : <Download aria-hidden />}
+                {EXPORT_FORMAT_LABELS[format]}
+              </Button>
+            ))}
+            {siteId && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled || busy !== null || pdfBusy}
+                aria-disabled={pdfState.disabled || undefined}
+                aria-describedby={pdfState.reason || pdfState.notice ? pdfReasonId : undefined}
+                className={cn("justify-start", pdfState.disabled && "cursor-not-allowed opacity-60")}
+                onClick={runPdf}
+              >
+                {pdfBusy ? <Loader2 className="animate-spin" aria-hidden /> : <FileText aria-hidden />}
+                {PDF_ENTRY_LABEL}
+              </Button>
+            )}
+          </div>
+          {siteId && (pdfState.reason || pdfState.notice) && (
+            <p id={pdfReasonId} className="text-xs text-muted-foreground">
+              {pdfState.reason ?? pdfState.notice}
+            </p>
+          )}
+        </div>
       </div>
-      {siteId && (pdfState.reason || pdfState.notice) && (
-        <p id={pdfReasonId} className="text-xs text-muted-foreground">
-          {pdfState.reason ?? pdfState.notice}
-        </p>
-      )}
-      <div role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
+      <div role="status" aria-live="polite" className={cn(busy || pdfBusy ? "basis-full text-xs text-muted-foreground" : "sr-only")}>
         {busy ? "Préparation du fichier…" : pdfBusy ? PDF_BUSY_MESSAGE : null}
       </div>
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="basis-full text-sm text-destructive">
           {error}
         </p>
       )}
-      {warning && <PublicationWarningView warning={warning} />}
+      {warning && <PublicationWarningView warning={warning} className="basis-full" />}
       {siteId && (
         <WordPressPublish
           siteId={siteId}
@@ -147,6 +175,7 @@ export function ExportMenu({ api, documentId, disabled, className, siteId, unsav
           unsaved={unsaved}
           busy={Boolean(disabled) && !unsaved}
           notice={warning ? <PublicationWarningView warning={warning} /> : undefined}
+          className="basis-full"
         />
       )}
     </div>

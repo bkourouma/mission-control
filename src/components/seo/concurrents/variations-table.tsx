@@ -21,12 +21,13 @@ const TONE: Record<VariationKind, string> = {
 function ChangeBadge({ row }: { row: VariationRow }) {
   const Icon = row.kind === "gained" || row.kind === "up" ? ArrowUpRight : row.kind === "lost" || row.kind === "down" ? ArrowDownRight : Minus;
   const text = row.kind === "gained" ? "Gagné" : row.kind === "lost" ? "Perdu" : formatRankChange(row.change);
+  const places = Math.abs(row.change ?? 0);
   return (
     <span className={cn("inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums", TONE[row.kind])}>
       <Icon className="size-3.5 shrink-0" aria-hidden />
       <span aria-hidden>{text}</span>
       <span className="sr-only">
-        {row.kind === "gained" || row.kind === "lost" ? KIND_SYMBOL[row.kind] : `${KIND_SYMBOL[row.kind]} de ${formatPosition(Math.abs(row.change ?? 0), 0)} place(s)`}
+        {row.kind === "gained" || row.kind === "lost" ? KIND_SYMBOL[row.kind] : `${KIND_SYMBOL[row.kind]} de ${formatPosition(places, 0)} ${places > 1 ? "places" : "place"}`}
       </span>
     </span>
   );
@@ -91,6 +92,7 @@ export function VariationsTable({ rows, depth, fileName }: { rows: VariationRow[
 
   return (
     <DataTable
+      stickyFirstColumn
       columns={columns}
       rows={rows}
       getRowId={(r) => r.keywordId}

@@ -171,7 +171,7 @@ export function VersionsPanel({ api, documentId, refreshKey, onRestored, classNa
                     aria-pressed={selected}
                     onClick={() => select(version.id)}
                     className={cn(
-                      "block w-full min-w-0 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10",
+                      "block w-full min-w-0 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11",
                       selected ? "border-primary bg-primary/10" : "border-border bg-card",
                     )}
                   >
@@ -209,7 +209,7 @@ export function VersionsPanel({ api, documentId, refreshKey, onRestored, classNa
           )}
 
           {confirming ? (
-            <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5">
+            <div className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-2.5">
               <p className="text-sm">{RESTORE_CONFIRMATION}</p>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" onClick={restore} disabled={restoring}>

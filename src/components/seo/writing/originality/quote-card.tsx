@@ -3,7 +3,8 @@
 import { useId } from "react";
 import type { OriginalityQuoteView } from "./overview";
 import { Button } from "@/components/ui/button";
-import { quoteBlockMessage, quoteSummary } from "./logic";
+import { readableMessage } from "../service-error";
+import { originalityService, quoteBlockMessage, quoteSummary } from "./logic";
 
 export const PARAPHRASE_OPTION_LABEL = "Chercher aussi les reformulations";
 export const PARAPHRASE_OPTION_HELP =
@@ -14,7 +15,7 @@ export function ParaphraseOption({ checked, onChange, disabled }: { checked: boo
   const helpId = useId();
   return (
     <div className="min-w-0 space-y-0.5">
-      <label className="flex min-w-0 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-10">
+      <label className="flex min-w-0 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={checked}
@@ -79,17 +80,17 @@ export function QuoteCard({
         </p>
       )}
       {option}
-      {quote.message && !blocked && <p className="break-words text-muted-foreground">{quote.message}</p>}
+      {quote.message && !blocked && <p className="break-words text-muted-foreground">{readableMessage(quote.message, originalityService(quote.message))}</p>}
       {blocked && (
-        <p role="alert" className="break-words rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-500">
+        <p role="alert" className="break-words rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-warning">
           {blocked}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={onConfirm} disabled={running || blocked !== null} className="pointer-coarse:min-h-10">
+        <Button type="button" onClick={onConfirm} disabled={running || blocked !== null}>
           {running ? "Analyse en cours…" : `Lancer l'analyse (coût : ${summary.costLabel})`}
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel} disabled={running} className="pointer-coarse:min-h-10">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={running}>
           Annuler
         </Button>
       </div>
@@ -123,7 +124,7 @@ export function RunButton({
         onClick={onAsk}
         disabled={disabled}
         aria-describedby={showReason ? reasonId : undefined}
-        className="pointer-coarse:min-h-10"
+
       >
         {hasReport ? "Relancer l'analyse" : "Analyser l'originalité"}
       </Button>

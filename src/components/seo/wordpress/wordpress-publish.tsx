@@ -91,7 +91,7 @@ export interface PublishFormProps {
 }
 
 const checkRow =
-  "flex min-h-8 items-center gap-2 rounded-md px-1 text-sm pointer-coarse:min-h-10 has-[:disabled]:opacity-50";
+  "flex min-h-8 items-center gap-2 rounded-md px-1 text-sm pointer-coarse:min-h-11 has-[:disabled]:opacity-50";
 const checkInput = "size-4 shrink-0 accent-primary pointer-coarse:size-5";
 
 /** Contenu du dialogue d'envoi (sans accès réseau). */
@@ -109,7 +109,7 @@ export function PublishForm(p: PublishFormProps) {
     >
       <div className="space-y-1.5">
         <Label htmlFor="wp-title">Titre</Label>
-        <Input id="wp-title" type="text" value={p.title} readOnly className="pointer-coarse:h-10" />
+        <Input id="wp-title" type="text" value={p.title} readOnly />
       </div>
 
       <p className="break-words text-xs text-muted-foreground" data-testid="wp-slug">
@@ -190,7 +190,7 @@ export function PublishForm(p: PublishFormProps) {
             disabled={p.busy}
             autoComplete="off"
             onChange={(e) => p.onChange({ newTagsText: e.target.value })}
-            className="pointer-coarse:h-10"
+
           />
         </div>
       </fieldset>
@@ -237,7 +237,7 @@ export function PublishForm(p: PublishFormProps) {
           )}
           {hint && <p className="break-words text-muted-foreground">{hint}</p>}
           {p.error.code === "POST_GONE" && (
-            <Button type="button" variant="outline" disabled={p.busy} onClick={p.onSubmitNew} className="pointer-coarse:h-10">
+            <Button type="button" variant="outline" disabled={p.busy} onClick={p.onSubmitNew}>
               Envoyer comme nouvel article
             </Button>
           )}
@@ -249,10 +249,10 @@ export function PublishForm(p: PublishFormProps) {
       </p>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={p.busy} onClick={p.onCancel} className="pointer-coarse:h-10">
+        <Button type="button" variant="outline" disabled={p.busy} onClick={p.onCancel}>
           Annuler
         </Button>
-        <Button type="submit" disabled={p.busy} className="pointer-coarse:h-10">
+        <Button type="submit" disabled={p.busy}>
           {p.busy && <Loader2 className="animate-spin" aria-hidden />}
           Envoyer
         </Button>
@@ -413,7 +413,7 @@ export function WordPressPublish({
 
   return (
     <div className={cn("min-w-0 max-w-full space-y-2", className)}>
-      <Button type="button" variant="outline" disabled={!gate.ok} onClick={openDialog} className="pointer-coarse:h-10">
+      <Button type="button" variant="outline" disabled={!gate.ok} onClick={openDialog}>
         <Send aria-hidden />
         {publishButtonLabel(state)}
       </Button>

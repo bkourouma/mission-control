@@ -15,18 +15,18 @@ const DISABLED = / disabled=""/;
 
 describe("DifficultyBadge", () => {
   const cases: [number, string, string][] = [
-    [0, "Très facile", "text-ok"],
-    [14, "Très facile", "text-ok"],
-    [15, "Facile", "text-lime-300"],
-    [29, "Facile", "text-lime-300"],
-    [30, "Abordable", "text-yellow-300"],
-    [49, "Abordable", "text-yellow-300"],
-    [50, "Difficile", "text-orange-300"],
-    [69, "Difficile", "text-orange-300"],
-    [70, "Très difficile", "text-red-300"],
-    [84, "Très difficile", "text-red-300"],
-    [85, "Extrême", "text-fuchsia-300"],
-    [100, "Extrême", "text-fuchsia-300"],
+    [0, "Très facile", "text-success"],
+    [14, "Très facile", "text-success"],
+    [15, "Facile", "text-success"],
+    [29, "Facile", "text-success"],
+    [30, "Abordable", "text-info"],
+    [49, "Abordable", "text-info"],
+    [50, "Difficile", "text-warning"],
+    [69, "Difficile", "text-warning"],
+    [70, "Très difficile", "text-urgent"],
+    [84, "Très difficile", "text-urgent"],
+    [85, "Extrême", 'border-urgent"'],
+    [100, "Extrême", 'border-urgent"'],
   ];
   it.each(cases)("KD %i : %s", (kd, label, tone) => {
     const h = html(createElement(DifficultyBadge, { value: kd }));

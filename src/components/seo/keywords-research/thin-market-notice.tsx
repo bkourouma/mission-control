@@ -1,6 +1,7 @@
-import { Globe2, Info } from "lucide-react";
+import { Globe2 } from "lucide-react";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { IdeasFetched } from "./api-types";
 import { ideasCountLabel, resultOriginLabel, widenedVolumesLabel, type WideningOffer } from "./ideas-screen-logic";
@@ -28,24 +29,22 @@ export function ThinMarketNotice({
   siteId: string;
 }) {
   return (
-    <section aria-label="Peu de données de recherche" className="min-w-0 space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-      <p className="flex min-w-0 items-start gap-2 text-sm font-medium">
-        <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-        <span className="min-w-0">{offer.title}</span>
-      </p>
-      <p className="max-w-prose text-sm text-muted-foreground">{offer.detail}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={busy} aria-busy={busy || undefined} onClick={onWiden}>
-          <Globe2 aria-hidden />
-          {offer.buttonLabel}
-        </Button>
-        {busy && (
-          <span role="status" className="text-xs text-muted-foreground">
-            Recherche élargie en cours…
-          </span>
-        )}
-      </div>
-      {error !== null && error !== undefined && !isAbortError(error) && <ServiceNotice error={error} service="labs" siteId={siteId} />}
+    <section aria-label="Peu de données de recherche" className="min-w-0">
+      <Alert variant="warning" role="none" title={offer.title}>
+        <p className="max-w-prose text-muted-foreground">{offer.detail}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={busy} aria-busy={busy || undefined} onClick={onWiden} className="h-auto min-h-7 max-w-full whitespace-normal">
+            <Globe2 aria-hidden />
+            {offer.buttonLabel}
+          </Button>
+          {busy && (
+            <span role="status" className="text-xs text-muted-foreground">
+              Recherche élargie en cours…
+            </span>
+          )}
+        </div>
+        {error !== null && error !== undefined && !isAbortError(error) && <ServiceNotice error={error} service="labs" siteId={siteId} className="mt-2" />}
+      </Alert>
     </section>
   );
 }

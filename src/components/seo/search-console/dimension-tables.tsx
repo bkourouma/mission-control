@@ -193,7 +193,7 @@ export function DimensionTable({
       <label htmlFor={`${filterId}-text`} className="sr-only">
         Texte à {filterMode === "contains" ? "contenir" : "exclure"}
       </label>
-      <Input id={`${filterId}-text`} value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder="Texte…" className="w-40 pointer-coarse:h-10" />
+      <Input id={`${filterId}-text`} value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder="Texte…" className="w-40" />
     </div>
   ) : undefined;
   return (
@@ -205,6 +205,7 @@ export function DimensionTable({
       ) : null}
       <DataTable
         key={dimension}
+        stickyFirstColumn
         columns={columns}
         rows={rows}
         toolbar={toolbar}

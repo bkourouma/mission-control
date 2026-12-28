@@ -10,6 +10,7 @@ import { DemoBanner } from "@/components/seo/writing/demo-banner";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { marketName } from "@/lib/seo/keywords-research/reference-market";
 import { IDEA_MODES, type IdeaMode, type KeywordFilter, type KeywordSearchParams } from "@/lib/seo/keywords-research/types";
@@ -180,6 +181,7 @@ export function IdeasScreen({
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Idées de mots-clés"
         description="Partez d’un mot-clé et trouvez des idées proches, des questions ou des suggestions, regroupées par thème et filtrables."
       />
@@ -238,21 +240,20 @@ export function IdeasScreen({
           </div>
 
           {!result && !(forThisMode && busy) && !(forThisMode && (state.phase === "confirm" || (state.phase === "error" && !isAbortError(state.error)))) && (
-            <section aria-label={`Mode ${modeInfo.label}`} className="min-w-0 space-y-3 rounded-xl border border-dashed border-border p-4 sm:p-6">
-              {search ? (
-                <>
-                  <p className="text-sm text-muted-foreground">
-                    Pas encore de résultat dans ce mode pour « {search.seed} ».
-                  </p>
+            <EmptyState
+              bordered
+              headingLevel={3}
+              title={search ? `Pas encore de résultat dans ce mode pour « ${search.seed} ».` : `Mode ${modeInfo.label} : trouvez de nouveaux mots-clés`}
+              description={search ? undefined : "Saisissez un mot de départ ci-dessus, puis lancez la recherche : le coût vous est indiqué avant tout appel payant."}
+              action={
+                search ? (
                   <Button type="button" disabled={busy} onClick={() => searchInMode(mode)}>
                     <Search aria-hidden />
                     Chercher en mode {modeInfo.label}
                   </Button>
-                </>
-              ) : (
-                <p className="text-sm text-muted-foreground">Saisissez un mot de départ ci-dessus, puis lancez la recherche : le coût vous est indiqué avant tout appel payant.</p>
-              )}
-            </section>
+                ) : undefined
+              }
+            />
           )}
 
           {result && (

@@ -29,7 +29,7 @@ export function AuthorityChart({ siteId, series, distributions }: { siteId: stri
       <SectionHeader
         as="h2"
         title="Évolution de l'autorité"
-        description={`${AUTHORITY_LABEL}. L'historique des mois passés vient de DataForSEO ; les relevés suivent à partir du premier.`}
+        description={`${AUTHORITY_LABEL} : la force de votre site sur 100. Plus la courbe monte, mieux c'est. Les mois passés viennent de DataForSEO.`}
         actions={<ExportButton siteId={siteId} type="evolution" label="Exporter l'évolution" />}
       />
       <span id={`${summaryId}-t`} className="sr-only">
@@ -46,7 +46,7 @@ export function AuthorityChart({ siteId, series, distributions }: { siteId: stri
         </p>
       ) : (
         <div aria-describedby={summaryId} role="group" aria-label="Courbe d'évolution de l'autorité">
-          <TrendChart series={trend} formatValue={(v) => `${Math.round(v)} / 100`} height={220} showPrevious={false} stepLabel="par relevé" emptyLabel="Aucune donnée d'autorité." />
+          <TrendChart series={trend} formatValue={(v) => String(Math.round(v))} height={220} showPrevious={false} stepLabel="par relevé" emptyLabel="Aucune donnée d'autorité." />
         </div>
       )}
     </section>

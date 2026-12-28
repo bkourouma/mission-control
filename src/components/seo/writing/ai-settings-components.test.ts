@@ -38,7 +38,11 @@ describe("AiSettingsSection", () => {
   it("clé non configurée : consigne affichée, plafond toujours modifiable", () => {
     const h = section(OFF, SPEND);
     expect(h).toContain("Non configurée.");
-    expect(h).toContain("OPENROUTER_API_KEY");
+    expect(h).toContain("Transmettez ce message à la personne qui administre le tableau de bord");
+    expect(h).toContain("le service d&#x27;IA n&#x27;est pas connecté");
+    expect(h).not.toContain("OPENROUTER");
+    expect(h).not.toContain(".env");
+    expect(h).not.toContain("Détails pour la personne");
     expect(h).toContain("Enregistrer");
     expect(h).not.toMatch(/<input[^>]* disabled[=> /]/);
   });

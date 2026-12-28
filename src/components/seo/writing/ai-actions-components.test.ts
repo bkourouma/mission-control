@@ -25,6 +25,14 @@ describe("SelectionCommandBar", () => {
     expect(h).not.toContain("Votre question");
     expect(h).toContain("L&#x27;IA peut se tromper");
   });
+  it("replié par défaut : bouton d'en-tête, ligne d'aide, contenu monté mais caché, même avec une sélection", () => {
+    for (const h of [bar(null), bar(SEL)]) {
+      expect(h).toMatch(/<button[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>).)*Assistant IA/s);
+      expect(h).toMatch(/<div id="[^"]+" hidden="">/);
+      expect(h).toContain("Consigne");
+    }
+    expect(bar(null)).toContain("Sélectionnez un passage pour le reformuler, le développer ou poser une question");
+  });
   it("avec sélection : longueur, consigne facultative, pas de champ question", () => {
     const h = bar(SEL);
     expect(h).toContain("Passage sélectionné : 128 caractères");

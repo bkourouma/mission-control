@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { VisibilityMatrixRow, VisibilityRunDto } from "@/lib/seo/ai-visibility/api-types";
 import { MAX_PROMPTS_PER_SITE } from "@/lib/seo/ai-visibility/types";
 import {
@@ -168,7 +168,7 @@ describe("règles des boutons", () => {
     expect(canStartRun({ ...base, site: { ...base.site, archived: true } }).reason).toContain("archivé");
     expect(canStartRun({ ...base, ai: { configured: false, message: null } }).reason).toContain("n'est pas configurée");
     expect(canStartRun({ ...base, ai: { configured: false, message: "Clé absente." } }).reason).toBe("Clé absente.");
-    expect(canStartRun({ ...base, prompts: [{ active: false }] }).reason).toContain("au moins une invite active");
+    expect(canStartRun({ ...base, prompts: [{ active: false }] }).reason).toContain("au moins une question active");
     expect(canStartRun({ ...base, activeRun: run({ state: "RUNNING" }) }).reason).toContain("déjà en cours");
   });
   it("reprendre : seulement un relevé interrompu et reprenable", () => {
@@ -187,8 +187,8 @@ describe("règles des boutons", () => {
     expect(promptCounterLabel(8)).toBe("8/50");
   });
   it("résumé d'un import", () => {
-    expect(importSummary({ added: 3, skippedDuplicates: 1, skippedNoRoom: 0 })).toBe("3 invites ajoutées, 1 doublon ignoré.");
-    expect(importSummary({ added: 0, skippedDuplicates: 0, skippedNoRoom: 2 })).toBe("Aucune invite ajoutée, 2 ignorées faute de place.");
+    expect(importSummary({ added: 3, skippedDuplicates: 1, skippedNoRoom: 0 })).toBe("3 questions ajoutées, 1 doublon ignoré.");
+    expect(importSummary({ added: 0, skippedDuplicates: 0, skippedNoRoom: 2 })).toBe("Aucune question ajoutée, 2 ignorées faute de place.");
   });
 });
 
@@ -203,7 +203,7 @@ describe("saisie d'une invite", () => {
   });
   it("refuse un doublon (accents et ponctuation ignorés) sauf l'invite modifiée elle-même", () => {
     const existing = [{ id: "p1", text: "Quelle agence SEO choisir à Abidjan ?" }];
-    expect(validatePromptInput("quelle agence seo choisir a abidjan", existing)).toEqual({ ok: false, message: "Cette invite existe déjà." });
+    expect(validatePromptInput("quelle agence seo choisir a abidjan", existing)).toEqual({ ok: false, message: "Cette question existe déjà." });
     expect(validatePromptInput("quelle agence seo choisir a abidjan", existing, "p1").ok).toBe(true);
   });
 });
@@ -292,5 +292,8 @@ describe("message d'une cellule en échec", () => {
     expect(cellShortText(cell("x".repeat(300))).length).toBeLessThan(110);
     expect(cellShortText(cell(null))).toBe("Échec");
     expect(cellShortText(cell(undefined))).toBe("Échec");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(cellShortText(cell("Réponse inattendue du fournisseur d'IA (statut 422). Détail du fournisseur : Anthropic returned an error"))).toBe("Échec");
+    warn.mockRestore();
   });
 });

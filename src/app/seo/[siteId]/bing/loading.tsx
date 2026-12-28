@@ -1,9 +1,10 @@
 import { KpiCard } from "@/components/seo/ui/kpi-card";
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6" aria-busy="true">
+    <PageShell size="wide" aria-busy="true">
       <div className="space-y-2">
         <Skeleton className="h-7 w-44" />
         <Skeleton className="h-4 w-72 max-w-full" />
@@ -16,6 +17,6 @@ export default function Loading() {
       </div>
       <Skeleton className="h-80 w-full rounded-xl" />
       <Skeleton className="h-96 w-full rounded-xl" />
-    </div>
+    </PageShell>
   );
 }

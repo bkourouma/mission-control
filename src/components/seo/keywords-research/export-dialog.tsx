@@ -20,6 +20,7 @@ import {
   type ExportScope,
   type IdeasExportBase,
 } from "./ideas-actions-logic";
+import { masked, plainMessage } from "@/components/seo/ai-visibility/masked-message";
 
 /** Déclenche le téléchargement d'un fichier dans le navigateur (lien temporaire, adresse libérée aussitôt après). */
 export function downloadBlob(blob: Blob, fileName: string): void {
@@ -167,7 +168,7 @@ export function ExportForm(props: ExportFormProps) {
         </p>
       )}
       {props.done && (
-        <p role="status" className="rounded-lg border border-ok/40 bg-ok/10 px-3 py-2 text-sm">
+        <p role="status" className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm">
           <span aria-hidden>✓ </span>
           {props.done}
         </p>
@@ -226,7 +227,10 @@ function ExportDialogOpen({
       downloadBlob(file.blob, name);
       setDone(`Fichier « ${name} » téléchargé.${file.truncated ? " Il a été limité à 50 000 lignes : affinez les filtres pour obtenir le reste." : ""}`);
     } catch (e) {
-      if (!isAbortError(e)) setError(e instanceof Error && e.message.trim() ? e.message : "L’export a échoué. Réessayez dans un instant.");
+      if (!isAbortError(e)) {
+        const message = e instanceof Error ? e.message.trim() : "";
+        setError(message && !/^Erreur \d{3}$/.test(message) ? (plainMessage(message) ?? message) : masked(e, "L’export a échoué. Réessayez dans un instant."));
+      }
     } finally {
       setBusy(false);
     }

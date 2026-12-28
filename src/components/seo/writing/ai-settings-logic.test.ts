@@ -84,7 +84,7 @@ describe("niveaux", () => {
   });
   it("donne une couleur de barre par niveau", () => {
     expect(levelBarClass("reached")).toBe("bg-destructive");
-    expect(levelBarClass("warning")).toBe("bg-amber-500");
+    expect(levelBarClass("warning")).toBe("bg-warning");
     expect(levelBarClass("ok")).toBe("bg-primary");
   });
   it("décrit la progression pour les lecteurs d'écran", () => {

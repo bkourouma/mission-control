@@ -30,8 +30,7 @@ export function AiSettingsSection({ siteId, state, spend, className }: { siteId:
                 <strong className="font-medium">Non configurée.</strong>
               </p>
               <p className="text-muted-foreground">
-                Pour l&apos;activer, ajoutez la variable <code className="font-mono text-foreground">OPENROUTER_API_KEY</code> dans le fichier{" "}
-                <code className="font-mono text-foreground">.env</code> du serveur, puis redémarrez l&apos;application.
+                Les rédactions et analyses par l&apos;IA sont désactivées. Transmettez ce message à la personne qui administre le tableau de bord : « le service d&apos;IA n&apos;est pas connecté ».
               </p>
             </div>
           </div>

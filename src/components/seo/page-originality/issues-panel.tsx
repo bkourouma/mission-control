@@ -10,13 +10,12 @@ import {
   ExternalLink,
   FileEdit,
   RotateCcw,
-  Sparkles,
   XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { ScrollRow } from "@/components/ui/scroll-row";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   buildOriginalityIssues,
   CATEGORY_COLORS,
@@ -24,6 +23,7 @@ import {
 } from "@/lib/seo/page-originality/triage";
 import type { PageOriginalityItem } from "@/lib/seo/page-originality/types";
 import { cn } from "@/lib/utils";
+import { duplicateHref } from "./logic";
 
 interface IssuesPanelProps {
   siteId: string;
@@ -98,65 +98,30 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
 
   return (
     <section aria-labelledby={`${uid}-title`} className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-4">
-      {/* En-tête */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <h2 id={`${uid}-title`} className="text-base font-semibold">
-              Alertes & Triage des problèmes d&apos;originalité
-            </h2>
-            <Badge variant="outline" className="border-primary/40 bg-primary/10 text-primary">
-              <Sparkles className="mr-1 size-3" /> Assisté par l&apos;IA
-            </Badge>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            L&apos;IA identifie les causes réelles des notes faibles et écarte automatiquement les faux positifs (URLs miroirs, erreurs sitemap, gabarits) pour prioriser vos actions.
-          </p>
-        </div>
+      <div className="space-y-1">
+        <h2 id={`${uid}-title`} className="text-base font-semibold">
+          Que corriger en premier
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Les pages à problème, les plus urgentes d&apos;abord. Les faux problèmes (adresse en double, page introuvable, menus répétés) sont écartés automatiquement.
+        </p>
       </div>
 
-      {/* Onglets de filtrage */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
-        <Button
-          type="button"
-          size="sm"
-          variant={tab === "all" ? "default" : "outline"}
-          onClick={() => setTab("all")}
-          className="h-8 text-xs"
-        >
-          Tous ({counts.all})
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={tab === "pending" ? "default" : "outline"}
-          onClick={() => setTab("pending")}
-          className={cn(
-            "h-8 text-xs",
-            counts.pending > 0 && tab !== "pending" && "border-amber-500/40 text-amber-500"
-          )}
-        >
-          <AlertTriangle className="mr-1 size-3" /> À traiter ({counts.pending})
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={tab === "dismissed" ? "default" : "outline"}
-          onClick={() => setTab("dismissed")}
-          className="h-8 text-xs text-muted-foreground"
-        >
-          <Bot className="mr-1 size-3" /> Écartés par l&apos;IA ({counts.dismissed})
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant={tab === "fixed" ? "default" : "outline"}
-          onClick={() => setTab("fixed")}
-          className="h-8 text-xs text-muted-foreground"
-        >
-          <CheckCircle2 className="mr-1 size-3" /> Résolus ({counts.fixed})
-        </Button>
-      </div>
+      <ScrollRow contentClassName="gap-2 items-center lg:w-0 lg:flex-wrap">
+        {(
+          [
+            { value: "all", label: "Tous", count: counts.all, Icon: null },
+            { value: "pending", label: "À traiter", count: counts.pending, Icon: AlertTriangle },
+            { value: "dismissed", label: "Écartés automatiquement", count: counts.dismissed, Icon: Bot },
+            { value: "fixed", label: "Résolus", count: counts.fixed, Icon: CheckCircle2 },
+          ] as const
+        ).map((t) => (
+          <Button key={t.value} type="button" size="sm" variant={tab === t.value ? "secondary" : "outline"} aria-pressed={tab === t.value} onClick={() => setTab(t.value)} className="shrink-0">
+            {t.Icon && <t.Icon aria-hidden />}
+            {t.label} ({t.count})
+          </Button>
+        ))}
+      </ScrollRow>
 
       {/* Liste des anomalies */}
       <div className="space-y-3">
@@ -168,6 +133,8 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
           filteredIssues.map((issue) => {
             const isExpanded = !!expandedFixes[issue.id];
             const catColors = CATEGORY_COLORS[issue.category];
+            // Le lien fourni par le diagnostic ne contient pas le site : on le reconstruit vers le document de l'éditeur.
+            const editorHref = issue.fixActionHref && issue.primaryDuplicate ? duplicateHref(siteId, issue.primaryDuplicate)?.href : undefined;
 
             return (
               <article
@@ -175,9 +142,9 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                 className={cn(
                   "relative space-y-3 rounded-lg border p-3.5 transition-colors",
                   issue.status === "FIXED"
-                    ? "border-ok/30 bg-ok/5"
+                    ? "border-success/30 bg-success/5"
                     : issue.status === "DISMISSED"
-                      ? "border-border/60 bg-muted/30 opacity-80"
+                      ? "border-border bg-muted/30"
                       : "border-border bg-background"
                 )}
               >
@@ -190,29 +157,29 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                       </span>
 
                       {issue.status === "PENDING" && (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-500">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-warning">
                           <AlertTriangle className="size-3" /> Action requise
                         </span>
                       )}
                       {issue.status === "DISMISSED" && (
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                          <Bot className="size-3" /> Écarté par l&apos;IA (non bloquant)
+                          <Bot className="size-3" /> Écarté automatiquement (non bloquant)
                         </span>
                       )}
                       {issue.status === "FIXED" && (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-ok">
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-success">
                           <CheckCircle2 className="size-3" /> Résolu
                         </span>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {issue.title && <span className="text-sm font-semibold">{issue.title}</span>}
+                      {issue.title && <h3 className="text-sm font-semibold">{issue.title}</h3>}
                       <a
                         href={issue.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 break-all text-xs text-primary hover:underline"
+                        className="inline-flex min-w-0 items-center gap-1 break-all text-xs text-primary hover:underline pointer-coarse:min-h-11"
                       >
                         {issue.url}
                         <ExternalLink className="size-3 shrink-0" aria-hidden />
@@ -242,7 +209,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                   <div className="flex items-start gap-1.5">
                     <Bot className="mt-0.5 size-3.5 shrink-0 text-primary" />
                     <p className="text-foreground/90 leading-relaxed">
-                      <strong className="font-medium text-foreground">Diagnostic IA :</strong> {issue.aiDiagnosis}
+                      <strong className="font-medium text-foreground">Ce qui se passe :</strong> {issue.aiDiagnosis}
                     </p>
                   </div>
                 </div>
@@ -253,7 +220,7 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                     <button
                       type="button"
                       onClick={() => toggleExpand(issue.id)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-11"
                     >
                       {isExpanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                       {isExpanded ? "Masquer la solution" : "Voir le correctif proposé"}
@@ -261,12 +228,9 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
 
                     {/* Actions de statut */}
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {issue.fixActionHref && (
-                        <Link
-                          href={issue.fixActionHref}
-                          className="inline-flex h-7 pointer-coarse:h-10 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2.5 text-xs font-medium text-primary hover:bg-primary/20"
-                        >
-                          <FileEdit className="size-3" />
+                      {editorHref && (
+                        <Link href={editorHref} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+                          <FileEdit aria-hidden />
                           {issue.fixActionLabel ?? "Ouvrir dans l'éditeur"}
                         </Link>
                       )}
@@ -278,18 +242,18 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                             size="sm"
                             variant="ghost"
                             onClick={() => updateStatus(issue.id, "DISMISSED")}
-                            className="h-7 pointer-coarse:h-10 text-xs text-muted-foreground hover:text-foreground"
+                            className="text-muted-foreground"
                           >
-                            <XCircle className="mr-1 size-3" /> Écarter
+                            <XCircle aria-hidden /> Écarter
                           </Button>
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             onClick={() => updateStatus(issue.id, "FIXED")}
-                            className="h-7 pointer-coarse:h-10 text-xs text-ok hover:bg-ok/10"
+                            className="text-success"
                           >
-                            <CheckCircle2 className="mr-1 size-3" /> Marquer résolu
+                            <CheckCircle2 aria-hidden /> Marquer résolu
                           </Button>
                         </>
                       )}
@@ -300,9 +264,9 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                           size="sm"
                           variant="ghost"
                           onClick={() => updateStatus(issue.id, "PENDING")}
-                          className="h-7 pointer-coarse:h-10 text-xs text-muted-foreground hover:text-foreground"
+                          className="text-muted-foreground"
                         >
-                          <RotateCcw className="mr-1 size-3" /> Rétablir
+                          <RotateCcw aria-hidden /> Rétablir
                         </Button>
                       )}
                     </div>
@@ -316,21 +280,18 @@ export function OriginalityIssuesPanel({ siteId, items }: IssuesPanelProps) {
                       <p className="text-muted-foreground">{issue.suggestedFix}</p>
 
                       {issue.fixSnippet && (
-                        <div className="relative mt-2">
-                          <pre className="overflow-x-auto rounded border border-border bg-muted/80 p-2 font-mono text-[11px] text-foreground">
+                        <details>
+                          <summary className="flex min-h-11 cursor-pointer items-center rounded-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            Détails techniques (à transmettre à la personne qui gère le site)
+                          </summary>
+                          <pre className="overflow-x-auto rounded border border-border bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap break-all text-foreground">
                             <code>{issue.fixSnippet}</code>
                           </pre>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => copyCode(issue.id, issue.fixSnippet!)}
-                            className="absolute right-1 top-1 h-6 pointer-coarse:h-9 px-1.5 text-[10px]"
-                          >
-                            <Copy className="mr-1 size-2.5" />
+                          <Button type="button" size="sm" variant="secondary" onClick={() => copyCode(issue.id, issue.fixSnippet!)} className="mt-2">
+                            <Copy aria-hidden />
                             {copiedId === issue.id ? "Copié !" : "Copier"}
                           </Button>
-                        </div>
+                        </details>
                       )}
                     </div>
                   )}

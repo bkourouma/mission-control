@@ -1,5 +1,6 @@
 "use client";
 
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { Download } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,8 @@ export function CannibalTable({ siteId, rows }: { siteId: string; rows: Cannibal
   );
   return (
     <DataTable
+      stickyFirstColumn
+        className={STICKY_ACTION}
       columns={columns}
       rows={rows}
       getRowId={(r) => r.query}
@@ -91,7 +94,7 @@ export function CannibalTable({ siteId, rows }: { siteId: string; rows: Cannibal
       caption="Requêtes disputées par plusieurs pages"
       emptyLabel={cannibalEmptyText()}
       toolbar={
-        <Button type="button" variant="outline" size="sm" onClick={() => exportCsv(rows)} disabled={rows.length === 0} className="ml-auto pointer-coarse:h-10">
+        <Button type="button" variant="outline" size="sm" onClick={() => exportCsv(rows)} disabled={rows.length === 0} className="ml-auto">
           <Download aria-hidden /> Exporter en CSV
         </Button>
       }

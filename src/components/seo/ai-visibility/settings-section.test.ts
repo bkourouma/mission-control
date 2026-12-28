@@ -7,20 +7,20 @@ const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticM
 const models = ["perplexity/sonar", "openai/gpt-4o-mini-search-preview"];
 
 describe("AiVisibilitySettingsView", () => {
-  it("clé présente : modèles, libellés, variable, invites, coût et lien", () => {
+  it("clé présente : modèles, libellés, invites, coût et lien", () => {
     const h = html(createElement(AiVisibilitySettingsView, { siteId: "s1", models, ai: { configured: true, message: null }, activePrompts: 4 }));
-    for (const t of ["Visibilité IA", "jamais lancé automatiquement", "Perplexity Sonar", "perplexity/sonar", "SEO_AI_VISIBILITY_MODELS", "Clé OpenRouter présente", "4</strong> invites actives", "au plus", 'href="/seo/s1/visibilite-ia"']) {
+    for (const t of ["Visibilité IA", "jamais lancé automatiquement", "Perplexity Sonar", "Service d&#x27;IA activé", "4</strong> questions actives", "au plus", 'href="/seo/s1/visibilite-ia"']) {
       expect(h).toContain(t);
     }
   });
   it("clé absente : message affiché", () => {
     const h = html(createElement(AiVisibilitySettingsView, { siteId: "s1", models, ai: { configured: false, message: "Pas de clé." }, activePrompts: 0 }));
-    expect(h).toContain("Clé OpenRouter absente");
+    expect(h).toContain("Service d&#x27;IA non activé");
     expect(h).toContain("Pas de clé.");
-    expect(h).toContain("Aucune invite active");
+    expect(h).toContain("Aucune question active");
   });
   it("coût : pluriels", () => {
-    expect(describeFullRunCost(1, ["perplexity/sonar"])).toContain("1 invite × 1 modèle, soit 1 appel");
+    expect(describeFullRunCost(1, ["perplexity/sonar"])).toContain("1 question × 1 modèle, soit 1 appel");
   });
 });
 

@@ -17,7 +17,7 @@ const ITEMS: Array<TabItem<Dim>> = [
 function MoverList({ title, movers, dimension, tone }: { title: string; movers: GscMover[]; dimension: Dim; tone: "good" | "bad" }) {
   const Icon = tone === "good" ? ArrowUpRight : ArrowDownRight;
   return (
-    <section className="min-w-0 rounded-xl border border-border bg-card p-3" aria-label={title}>
+    <section className="min-w-0 rounded-xl border border-border bg-card p-3 sm:p-4" aria-label={title}>
       <h3 className="mb-2 flex items-center gap-1.5 text-sm font-medium">
         <Icon className={cn("size-4", tone === "good" ? "text-ok" : "text-urgent")} aria-hidden />
         {title}

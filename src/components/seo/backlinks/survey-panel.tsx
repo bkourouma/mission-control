@@ -4,6 +4,7 @@
 import { Loader2, Play } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { formatCount } from "@/components/seo/ui/format";
 import { formatUsd } from "@/lib/seo/backlinks/cost";
 import type { LaunchBody, SurveyQuote } from "@/lib/seo/backlinks/types";
@@ -62,7 +63,7 @@ export function SurveyPanel({
                 {l.cached ? ` · en cache depuis le ${formatDay(l.cachedAt)}` : ""}
               </p>
             </div>
-            <p className={cn("shrink-0 tabular-nums", l.cached ? "text-ok" : "text-foreground")}>{l.cached ? "Gratuit (en cache)" : formatUsd(l.estimateUsd)}</p>
+            <p className={cn("shrink-0 tabular-nums", l.cached ? "text-success" : "text-foreground")}>{l.cached ? "Gratuit (en cache)" : formatUsd(l.estimateUsd)}</p>
           </li>
         ))}
         <li className="flex items-baseline justify-between gap-3 bg-muted/40 px-3 py-2 font-medium">
@@ -73,21 +74,14 @@ export function SurveyPanel({
       <p className="text-xs text-muted-foreground">Reste du plafond mensuel : {formatUsd(shown.remainingUsd)}.</p>
 
       <div className="flex items-start gap-2">
-        <input
-          id={checkId}
-          type="checkbox"
-          checked={actualiser}
-          disabled={launching}
-          onChange={(e) => setActualiser(e.target.checked)}
-          className="mt-0.5 size-4 shrink-0 accent-primary focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:size-5"
-        />
+        <Checkbox id={checkId} checked={actualiser} disabled={launching} onCheckedChange={(v) => setActualiser(v === true)} className="mt-0.5" />
         <label htmlFor={checkId} className="text-sm">
           Forcer l’actualisation (ignorer le cache de 30 jours)
           <span className="block text-xs text-muted-foreground">Toutes les lignes sont alors facturées au prix plein.</span>
         </label>
       </div>
 
-      <p role="status" className={cn("text-sm", state.reason ? "text-high" : "text-muted-foreground")}>
+      <p role="status" className={cn("text-sm", state.reason ? "text-warning" : "text-muted-foreground")}>
         {state.note}
       </p>
 
@@ -95,16 +89,16 @@ export function SurveyPanel({
         <div role="alertdialog" aria-label="Confirmation du coût" className="space-y-3 rounded-lg border border-primary/40 bg-primary/5 p-3">
           <p className="text-sm font-medium">{confirmationText({ free: pending.free, maxCostUsd: pending.maxCostUsd }, pending.actualiser)}</p>
           <div className="flex flex-col gap-2 min-[480px]:flex-row">
-            <Button type="button" onClick={confirm} disabled={launching} className="pointer-coarse:min-h-10">
+            <Button type="button" onClick={confirm} disabled={launching}>
               {pending.free ? "Confirmer (sans coût)" : `Confirmer (${formatUsd(pending.maxCostUsd)})`}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setPending(null)} className="pointer-coarse:min-h-10">
+            <Button type="button" variant="outline" onClick={() => setPending(null)}>
               Annuler
             </Button>
           </div>
         </div>
       ) : (
-        <Button type="button" onClick={ask} disabled={state.disabled} className="w-full min-[480px]:w-auto pointer-coarse:min-h-10">
+        <Button type="button" onClick={ask} disabled={state.disabled} className="w-full min-[480px]:w-auto">
           {launching ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
           {state.buttonLabel}
         </Button>

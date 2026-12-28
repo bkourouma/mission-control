@@ -14,6 +14,7 @@ import { parseConcurrentsParams, type ConcurrentView } from "@/components/seo/co
 import { ConcurrentsTabsNav } from "@/components/seo/concurrents/tabs-nav";
 import { VariationsView } from "@/components/seo/concurrents/variations-view";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { PageShell } from "@/components/ui/page-shell";
 import { isDataForSeoConfigured } from "@/lib/dataforseo/config";
 import { isCompetitorHistoryAutoEnabled, loadCompetitorHistory } from "@/lib/seo/competitors-history";
 import { loadCompetitorNewPages } from "@/lib/seo/competitors-pages";
@@ -23,6 +24,17 @@ import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 export const metadata: Metadata = { title: "Concurrents" };
 // Les relevés changent chaque semaine : jamais de mise en cache de la page.
 export const dynamic = "force-dynamic";
+
+/** Une phrase par vue : ce qu'elle montre et quoi en faire. */
+const VIEW_HELP: Record<ConcurrentView, string> = {
+  comparaison: "Qui est le plus visible sur vos mots-clés suivis ? Comparez, puis regardez « Écart de mots-clés » pour trouver quoi travailler.",
+  decouverte: "Les sites qui occupent vos résultats Google sans que vous les suiviez encore. Ajoutez les vrais concurrents à votre liste.",
+  variations: "Les mots-clés gagnés, perdus, montés ou descendus. Commencez par les pertes.",
+  domaine: "La fiche d'un site : ses pages et ses mots-clés les plus forts. L'analyse est payante, le coût s'affiche avant de lancer.",
+  ecart: "Les mots-clés où vos concurrents apparaissent et pas vous : autant d'idées de pages. Le coût s'affiche avant de lancer.",
+  historique: "L'évolution mois après mois de votre site et de vos concurrents.",
+  pages: "Ce que vos concurrents viennent de publier, pour ne pas vous laisser distancer.",
+};
 
 export default async function SeoCompetitorsPage({ params, searchParams }: PageProps<"/seo/[siteId]/concurrents">) {
   const [{ siteId }, search] = await Promise.all([params, searchParams]);
@@ -70,11 +82,14 @@ export default async function SeoCompetitorsPage({ params, searchParams }: PageP
     );
 
   return (
-    <div className="min-w-0 space-y-5 p-4 md:p-6">
+    <PageShell size="wide" className="gap-5 md:gap-5">
       <SectionHeader title="Concurrents" description={`Comparez ${site.domain} aux sites qui occupent les mêmes résultats Google.`} />
-      <ConcurrentsTabsNav siteId={siteId} state={state} />
+      <div className="min-w-0 space-y-2">
+        <ConcurrentsTabsNav siteId={siteId} state={state} />
+        <p className="text-sm text-pretty text-muted-foreground">{VIEW_HELP[state.vue]}</p>
+      </div>
       <ConcurrentsControls siteId={siteId} state={state} context={context} variationsDomain={variationsDomain} />
       {content}
-    </div>
+    </PageShell>
   );
 }

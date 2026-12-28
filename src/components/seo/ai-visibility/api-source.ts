@@ -13,6 +13,8 @@ import type {
   VisibilityResultDetailDto,
   VisibilityRunDto,
 } from "@/lib/seo/ai-visibility/api-types";
+import { messageNature } from "@/components/seo/writing/message-nature";
+import { masked, plainMessage, statusMessage } from "./masked-message";
 
 export class VisibilityApiError extends Error {
   constructor(
@@ -122,12 +124,18 @@ export const isRunRunning = (e: unknown): boolean => isApiError(e) && e.status =
 
 /** Message français à afficher pour une erreur (jamais de détail technique brut). */
 export function describeVisibilityError(e: unknown): string {
-  if (isCapReached(e)) return "Le plafond mensuel d'IA est atteint. Vous pouvez l'ajuster dans Paramètres › IA.";
-  if (isNotConfigured(e)) return "L'IA n'est pas configurée : ajoutez la clé OpenRouter pour lancer un relevé.";
+  const nature = isApiError(e) ? messageNature(e.message) : "unknown";
+  // Un 402 est aussi le crédit épuisé chez le fournisseur : relever le plafond n'y changerait rien.
+  if (isApiError(e) && isCapReached(e) && nature !== "credit") return "Le plafond mensuel d'IA est atteint. Vous pouvez l'ajuster dans Paramètres › IA.";
+  // Un 503 sans code ni explication vient d'un intermédiaire : il ne dit pas que l'IA n'est pas configurée.
+  if (isApiError(e) && isNotConfigured(e) && (e.code === "not_configured" || nature === "config")) return masked(e, "L'IA n'est pas configurée sur cette application : demandez à la personne qui l'a installée de l'activer.");
   if (isCostChanged(e)) return "Le coût estimé a changé. Relisez le devis puis confirmez à nouveau.";
   if (isSiteArchived(e)) return "Ce site est archivé : cette action n'est plus possible.";
   if (isRunNotRunning(e)) return "Ce relevé n'est plus en cours : il ne peut pas être annulé.";
   if (isRunRunning(e)) return "Un relevé est déjà en cours pour ce site.";
-  if (isApiError(e)) return e.message;
-  return "Une erreur inattendue est survenue. Réessayez dans un instant.";
+  if (isApiError(e)) {
+    if (!/^Erreur \d{3}$/.test(e.message)) return plainMessage(e.message) ?? "";
+    return masked(e, statusMessage(e.status, "Le serveur a rencontré une panne passagère. Réessayez dans un instant."));
+  }
+  return masked(e, "Une erreur inattendue est survenue. Réessayez dans un instant.");
 }

@@ -71,7 +71,7 @@ describe("case à cocher « reformulations »", () => {
     const id = /aria-describedby="([^"]+)"/.exec(h)?.[1];
     expect(id).toBeTruthy();
     expect(h).toContain(`id="${id}"`);
-    expect(h).toContain("pointer-coarse:min-h-10");
+    expect(h).toContain("pointer-coarse:min-h-11");
   });
   it("QuoteCard : case désactivée pendant le calcul et l'analyse, absente si non fournie", () => {
     const loading = html(createElement(QuoteCard, { quote: null, loading: true, running: false, onConfirm: noop, onCancel: noop, withParaphrase: false, onWithParaphraseChange: noop }));
@@ -107,7 +107,7 @@ describe("ParaphraseList", () => {
     expect(h).toContain("Confiance 82 %");
     expect(h).toContain("Confiance de 82 pour cent");
     expect(h).toContain("<button");
-    expect(h).toContain("pointer-coarse:min-h-10");
+    expect(h).toContain("pointer-coarse:min-h-11");
     expect(h).toContain("18 phrases examinées par l&#x27;IA · coût 0,004 $");
     expect(h).not.toContain("Aucune reformulation");
     expect(h).not.toContain('role="status"');
@@ -132,7 +132,7 @@ describe("ParaphraseList", () => {
   it("indisponible : avis prudent avec le message, analyse exacte conservée, pas de ligne d'info", () => {
     const h = render(report({ paraphrases: [], paraphraseAnalysis: makeParaphraseAnalysis({ checked: false, pairsJudged: 0, costUsd: 0, message: "L'IA n'est pas configurée." }) }));
     expect(h).toContain('role="status"');
-    expect(h).toContain("text-amber-500");
+    expect(h).toContain("text-warning");
     expect(h).toContain("L&#x27;IA n&#x27;est pas configurée.");
     expect(h).toContain("L&#x27;analyse exacte est conservée.");
     expect(h).not.toContain("Aucune reformulation probable repérée.");

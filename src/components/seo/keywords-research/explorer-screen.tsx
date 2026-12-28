@@ -9,6 +9,7 @@ import { DemoBanner } from "@/components/seo/writing/demo-banner";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { estimateKeywordCardCost } from "@/lib/seo/keywords-research/cost";
 import type { HandoffTarget, KeywordSearchParams } from "@/lib/seo/keywords-research/types";
@@ -144,7 +145,7 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
 
   return (
     <div className="min-w-0 space-y-4">
-      <SectionHeader title="Explorer un mot-clé" description="Obtenez la fiche d’un mot-clé : volume de recherche, difficulté, tendance et dix premiers résultats de Google." />
+      <SectionHeader as="h2" title="Explorer un mot-clé" description="Obtenez la fiche d’un mot-clé : volume de recherche, difficulté, tendance et dix premiers résultats de Google." />
 
       {keywords.demo && <DemoBanner what="Les chiffres affichés sont fictifs : aucune recherche réelle n’est faite et rien n’est facturé." />}
 
@@ -167,14 +168,9 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
                   <ul aria-labelledby="explorer-recents" className="flex min-w-0 flex-wrap gap-1.5">
                     {recents.map((keyword) => (
                       <li key={keyword} className="min-w-0">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => searchKeyword(keyword)}
-                          className="max-w-full truncate rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 disabled:opacity-50 pointer-coarse:min-h-10"
-                        >
-                          {keyword}
-                        </button>
+                        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => searchKeyword(keyword)} className="max-w-full rounded-full">
+                          <span className="truncate">{keyword}</span>
+                        </Button>
                       </li>
                     ))}
                   </ul>
@@ -239,25 +235,22 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
         )}
 
         {state.phase === "idle" && !card && (
-          <section aria-label="Pour commencer" className="min-w-0 space-y-3 rounded-xl border border-dashed border-border p-4 sm:p-6">
-            <h2 className="text-base font-semibold">Quel mot-clé voulez-vous explorer ?</h2>
-            <p className="max-w-prose text-sm text-muted-foreground">
-              Saisissez un mot-clé ci-dessus pour découvrir combien de personnes le recherchent, s’il est facile à positionner et qui occupe aujourd’hui le haut de la page de Google. {siteExamples ? "Vous pouvez aussi essayer une requête de votre site :" : "Vous pouvez aussi essayer :"}
-            </p>
-            <ul className="flex min-w-0 flex-wrap gap-2">
+          <EmptyState
+            bordered
+            headingLevel={3}
+            title="Quel mot-clé voulez-vous explorer ?"
+            description={`Saisissez un mot-clé ci-dessus pour découvrir combien de personnes le recherchent, s’il est facile à positionner et qui occupe aujourd’hui le haut de la page de Google. ${siteExamples ? "Vous pouvez aussi essayer une requête de votre site :" : "Vous pouvez aussi essayer :"}`}
+          >
+            <ul className="flex min-w-0 max-w-full flex-wrap justify-center gap-2 pt-1">
               {examples.map((example) => (
-                <li key={example} className="min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => searchKeyword(example)}
-                    className="max-w-full truncate rounded-full border border-border bg-card px-3 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
-                  >
-                    {example}
-                  </button>
+                <li key={example} className="min-w-0 max-w-full">
+                  <Button type="button" variant="outline" onClick={() => searchKeyword(example)} className="max-w-full rounded-full">
+                    <span className="truncate">{example}</span>
+                  </Button>
                 </li>
               ))}
             </ul>
-          </section>
+          </EmptyState>
         )}
 
         {card && (
@@ -277,7 +270,7 @@ export function ExplorerScreen({ context, api, initialQuery }: { context: Keywor
               <KeywordOverviewCards overview={card.overview} fromCache={card.fromCache} />
 
               <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-border pt-3">
-                <Link href={ideasHref(context.siteId, card.overview.query)} className={cn(buttonVariants({ variant: "default" }))}>
+                <Link href={ideasHref(context.siteId, card.overview.query)} className={cn(buttonVariants({ variant: "outline" }))}>
                   <Lightbulb aria-hidden />
                   Voir les idées
                 </Link>

@@ -1,4 +1,6 @@
-import { ChevronRight, ExternalLink, Info, PenLine, Sparkles, TrendingUp } from "lucide-react";
+import { ChevronRight, ExternalLink, PenLine, Sparkles, TrendingUp } from "lucide-react";
+import { InfoTip } from "@/components/seo/ui/info-tip";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { HANDOFF_TARGET_LABELS, type ContentStrategyResult, type HandoffTarget } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
@@ -50,9 +52,12 @@ function TopicCard({ card, onHandoff, busy }: { card: TopicCardData; onHandoff?:
 
       <section
         aria-label={`${card.roleLabel} du sujet ${card.label}`}
-        className={cn("min-w-0 space-y-2 rounded-lg border p-3", card.role === "pillar" ? "border-primary/40 bg-primary/5" : "border-border bg-muted/30")}
+        className={cn("relative min-w-0 space-y-2 rounded-lg p-3", card.role === "pillar" ? "bg-primary/5" : "bg-surface-sunken")}
       >
-        <p className={cn("text-xs font-medium uppercase tracking-wide", card.role === "pillar" ? "text-primary" : "text-muted-foreground")}>{card.roleLabel}</p>
+        <div className="flex items-center gap-1">
+          <p className={cn("text-xs font-medium uppercase tracking-wide", card.role === "pillar" ? "text-primary" : "text-muted-foreground")}>{card.roleLabel}</p>
+          {card.role === "pillar" && <InfoTip label={card.roleLabel} text="La page principale d’un grand sujet : elle le traite en entier et renvoie vers les sous-pages." />}
+        </div>
         <p className="break-words text-sm font-semibold">{pillar.keyword}</p>
         <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="tabular-nums">{volumeText(pillar.volume)}</span>
@@ -116,7 +121,7 @@ function TopicCard({ card, onHandoff, busy }: { card: TopicCardData; onHandoff?:
 
       {onHandoff && (
         <div className="mt-auto flex flex-wrap gap-2">
-          <Button type="button" size="sm" disabled={busy} onClick={() => onHandoff("writing", pillar.keyword)}>
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => onHandoff("writing", pillar.keyword)}>
             <PenLine aria-hidden />
             {card.writeLabel}
             <span className="sr-only"> « {pillar.keyword} »</span>
@@ -177,10 +182,11 @@ export function TopicMap({
   return (
     <div className={cn("min-w-0 space-y-4", className)}>
       {legacy && (
-        <p role="note" className="flex min-w-0 items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-          <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span className="min-w-0">{LEGACY_STRATEGY_NOTICE}</span>
-        </p>
+        <div role="note">
+          <Alert variant="warning" role="none" className="p-3">
+            {LEGACY_STRATEGY_NOTICE}
+          </Alert>
+        </div>
       )}
       <p className="text-xs text-muted-foreground">{groupingRuleText(result)}</p>
 

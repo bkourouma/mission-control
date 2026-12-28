@@ -189,7 +189,7 @@ describe("AddToListForm", () => {
   it("erreur 409 lisible, 402 via l'encart de service", () => {
     expect(render({ error: new ApiError(409, "Une liste porte déjà ce nom.") })).toContain("Une liste porte déjà ce nom");
     const h = render({ error: new ApiError(402, "Plafond atteint.") });
-    expect(h).toContain("Plafond DataForSEO atteint");
+    expect(h).toContain("Plafond de dépense des recherches atteint");
     expect(h).toContain('role="alert"');
   });
 

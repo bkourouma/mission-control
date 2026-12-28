@@ -48,7 +48,7 @@ import {
   type WordCountField,
 } from "./brief-logic";
 import type { WritingApi } from "./api-types";
-import { isAbortError } from "./service-error";
+import { isAbortError, readableMessage } from "./service-error";
 import { ServiceNotice } from "./service-notice";
 import { topicColorFor } from "./topic-colors";
 
@@ -107,7 +107,7 @@ interface SectionProps {
 function SectionShell({ title, summary, defaultOpen, children }: { title: string; summary?: string; defaultOpen?: boolean; children: ReactNode }) {
   return (
     <details open={defaultOpen} className="group min-w-0 rounded-lg border border-border bg-card">
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
         <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
         <span className="min-w-0 flex-1">{title}</span>
         {summary && <span className="shrink-0 text-xs font-normal text-muted-foreground">{summary}</span>}
@@ -172,7 +172,7 @@ function EditableText({
             setDraft(null);
           }
         }}
-        className="pointer-coarse:h-10"
+
       />
       <FieldError id={errorId} message={error} />
     </div>
@@ -224,7 +224,7 @@ function AddField({
                 submit();
               }
             }}
-            className="pointer-coarse:h-10"
+
           />
         </div>
         {children}
@@ -296,7 +296,7 @@ function LengthSection({ brief, apply, errors, clearError }: SectionProps) {
                   setDrafts((d) => ({ ...d, [field]: undefined }));
                   clearError(`wc-${field}`);
                 }}
-                className="pointer-coarse:h-10"
+
               />
             </div>
           );
@@ -308,7 +308,7 @@ function LengthSection({ brief, apply, errors, clearError }: SectionProps) {
       <p className="text-xs text-muted-foreground">Nombre de mots de l&apos;article, du plus court au plus long. La cible doit rester entre les deux.</p>
       {brief.reading?.prudentWordCount && (
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
           <span>
             Fourchette prudente : trop peu de pages du top 10 traitent le mot-clé pour en mesurer la longueur.
             {brief.reading.wordCountFromOutline ? ` La cible suit le plan proposé (environ ${WORDS_PER_OUTLINE_ITEM} mots par intertitre).` : ""}
@@ -377,7 +377,7 @@ function TermsSection({ brief, apply, errors, clearError }: SectionProps) {
                         apply(key, updateTerm(brief, index, { occurrences: n }));
                       }}
                       onBlur={() => clearError(key)}
-                      className="h-7 w-16 px-1.5 text-sm pointer-coarse:h-10"
+                      className="h-7 w-16 px-1.5 text-sm"
                     />
                   </label>
                 </div>
@@ -415,7 +415,7 @@ function TermsSection({ brief, apply, errors, clearError }: SectionProps) {
             <label htmlFor={occId} className="mb-0.5 block text-xs text-muted-foreground">
               Occurrences
             </label>
-            <Input id={occId} type="number" inputMode="numeric" min={0} value={occurrences} onChange={(e) => setOccurrences(e.target.value)} className="w-16 pointer-coarse:h-10" />
+            <Input id={occId} type="number" inputMode="numeric" min={0} value={occurrences} onChange={(e) => setOccurrences(e.target.value)} className="w-16" />
           </div>
         </div>
       </AddField>
@@ -631,7 +631,7 @@ function ToneSection({ brief, apply, errors }: SectionProps) {
                 />
                 <label
                   htmlFor={id}
-                  className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-sm hover:bg-muted peer-checked:border-primary peer-checked:bg-primary/10 peer-checked:font-medium peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50 pointer-coarse:min-h-10"
+                  className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-sm hover:bg-muted peer-checked:border-primary peer-checked:bg-primary/10 peer-checked:font-medium peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50 pointer-coarse:min-h-11"
                 >
                   <span className="tabular-nums text-xs text-muted-foreground">{tone.id}</span>
                   <span className="min-w-0 flex-1 break-words">{tone.label}</span>
@@ -739,8 +739,8 @@ function QuoteBox({ quote, notice, onConfirm, onCancel }: { quote: BriefQuoteVie
     <div className="min-w-0 rounded-md border border-border bg-muted/30 p-3" role="group" aria-label="Devis du brief">
       <h3 className="text-sm font-semibold">Devis du brief</h3>
       {notice && (
-        <p role="alert" className="mt-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+        <p role="alert" className="mt-2 flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           <span className="min-w-0 break-words">{notice}</span>
         </p>
       )}
@@ -755,14 +755,14 @@ function QuoteBox({ quote, notice, onConfirm, onCancel }: { quote: BriefQuoteVie
       {quote.block && (
         <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{quote.block.message}</span>
+          <span>{readableMessage(quote.block.message, "ai")}</span>
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" onClick={onConfirm} disabled={quote.block !== null} className="pointer-coarse:h-10">
+        <Button type="button" onClick={onConfirm} disabled={quote.block !== null}>
           {briefQuoteConfirmLabel(quote)}
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:h-10">
+        <Button type="button" variant="outline" onClick={onCancel}>
           Annuler
         </Button>
       </div>
@@ -777,10 +777,10 @@ function DemoQuoteBox({ onConfirm, onCancel }: { onConfirm: () => void; onCancel
       <h3 className="text-sm font-semibold">Devis du brief</h3>
       <p className="mt-2 text-sm text-muted-foreground">Démonstration : aucun appel payant.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" onClick={onConfirm} className="pointer-coarse:h-10">
+        <Button type="button" onClick={onConfirm}>
           Confirmer et lancer
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:h-10">
+        <Button type="button" variant="outline" onClick={onCancel}>
           Annuler
         </Button>
       </div>
@@ -851,7 +851,7 @@ export function BriefPanel({
           )}
         </div>
         <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" aria-hidden />
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
           <span>Cette action lit les 10 premiers résultats de Google et utilise l&apos;IA : un coût s&apos;applique. Le devis s&apos;affiche avant tout lancement.</span>
         </p>
         <div role="status" aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
@@ -863,8 +863,8 @@ export function BriefPanel({
         {buildError !== undefined && buildError !== null && !isAbortError(buildError) && <ServiceNotice error={buildError} service="ai" siteId={siteId} />}
         {failedReading && !building && <FailedBuildReading reading={failedReading} />}
         {warning && (
-          <p role="note" className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-sm">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
+          <p role="note" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
             <span className="min-w-0 break-words">{warning}</span>
           </p>
         )}

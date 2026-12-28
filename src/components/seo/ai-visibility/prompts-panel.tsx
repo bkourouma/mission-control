@@ -114,15 +114,15 @@ export function PromptsPanel({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 id={`${uid}-title`} className="flex items-center gap-1 text-base font-semibold">
-            Invites
+            Questions
             <InfoTip
-              label="invites"
-              text="Une invite est une question que vos clients pourraient poser à un assistant d'IA (par exemple « Quelle agence SEO choisir à Abidjan ? »). Chaque relevé pose toutes les invites actives à chaque modèle. Une invite désactivée est conservée mais n'est plus posée."
+              label="questions"
+              text="Ce sont les questions que vos clients pourraient poser à un assistant d'IA (par exemple « Quelle agence SEO choisir à Abidjan ? »). Chaque relevé pose toutes les questions actives à chaque modèle. Une question désactivée est conservée mais n'est plus posée."
             />
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">Les questions posées aux modèles d&apos;IA pour voir s&apos;ils citent votre site.</p>
         </div>
-        <p className="text-sm tabular-nums text-muted-foreground" aria-label={`${prompts.length} invites sur ${maxPrompts} au maximum`}>
+        <p className="text-sm tabular-nums text-muted-foreground" aria-label={`${prompts.length} questions sur ${maxPrompts} au maximum`}>
           {promptCounterLabel(prompts.length, maxPrompts)}
         </p>
       </div>
@@ -139,7 +139,7 @@ export function PromptsPanel({
       )}
 
       {prompts.length === 0 ? (
-        <p className="mt-3 rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">Aucune invite pour le moment. Ajoutez une question que vos clients pourraient poser à un assistant d&apos;IA.</p>
+        <p className="mt-3 rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">Aucune question pour le moment. Ajoutez une question que vos clients pourraient poser à un assistant d&apos;IA.</p>
       ) : (
         <ul className="mt-3 divide-y divide-border rounded-md border border-border">
           {prompts.map((p) => {
@@ -152,11 +152,10 @@ export function PromptsPanel({
                   {editing ? (
                     <div>
                       <label htmlFor={`${uid}-edit-${p.id}`} className="sr-only">
-                        Texte de l&apos;invite
+                        Texte de la question
                       </label>
                       <Input
                         id={`${uid}-edit-${p.id}`}
-                        className="pointer-coarse:h-10"
                         value={editText}
                         maxLength={MAX_PROMPT_LENGTH + 50}
                         aria-invalid={editError ? true : undefined}
@@ -177,7 +176,7 @@ export function PromptsPanel({
                       </label>
                       <Input
                         id={`${uid}-edit-persona-${p.id}`}
-                        className="mt-1 pointer-coarse:h-10"
+                        className="mt-1"
                         value={editPersona}
                         placeholder="Ex. : un responsable de PME à Abidjan"
                         maxLength={MAX_PERSONA_LENGTH + 30}
@@ -204,12 +203,12 @@ export function PromptsPanel({
                   {p.persona && <p className="mt-0.5 break-words text-xs text-muted-foreground">Profil de l&apos;internaute : {p.persona}</p>}
                   {confirming && (
                     <div role="alert" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm">
-                      <p>Supprimer cette invite et ses réponses ? Cette action est définitive.</p>
+                      <p>Supprimer cette question et ses réponses ? Cette action est définitive.</p>
                       <div className="mt-2 flex flex-wrap gap-2">
-                        <Button type="button" variant="destructive" size="sm" className="pointer-coarse:h-10" disabled={working} onClick={() => remove(p.id)}>
+                        <Button type="button" variant="destructive" size="sm" disabled={working} onClick={() => remove(p.id)}>
                           Oui, supprimer
                         </Button>
-                        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={() => setConfirmId(null)}>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setConfirmId(null)}>
                           Annuler
                         </Button>
                       </div>
@@ -220,10 +219,10 @@ export function PromptsPanel({
                   <div className="flex shrink-0 flex-wrap gap-1.5">
                     {editing ? (
                       <>
-                        <Button type="button" size="sm" className="pointer-coarse:h-10" disabled={working} onClick={() => saveEdit(p.id)}>
+                        <Button type="button" size="sm" variant="secondary" disabled={working} onClick={() => saveEdit(p.id)}>
                           Enregistrer
                         </Button>
-                        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={() => setEditingId(null)}>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setEditingId(null)}>
                           Annuler
                         </Button>
                       </>
@@ -232,10 +231,10 @@ export function PromptsPanel({
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm" className="pointer-coarse:h-10"
+                          size="sm"
                           disabled={working}
                           aria-pressed={p.active}
-                          aria-label={`${p.active ? "Désactiver" : "Activer"} l'invite : ${p.text}`}
+                          aria-label={`${p.active ? "Désactiver" : "Activer"} la question : ${p.text}`}
                           onClick={() => toggle(p)}
                         >
                           {p.active ? "Désactiver" : "Activer"}
@@ -243,8 +242,8 @@ export function PromptsPanel({
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm" className="pointer-coarse:h-10"
-                          aria-label={`Modifier l'invite : ${p.text}`}
+                          size="sm"
+                          aria-label={`Modifier la question : ${p.text}`}
                           onClick={() => {
                             setEditingId(p.id);
                             setEditText(p.text);
@@ -255,7 +254,7 @@ export function PromptsPanel({
                         >
                           <Pencil aria-hidden /> Modifier
                         </Button>
-                        <Button type="button" variant="destructive" size="sm" className="pointer-coarse:h-10" aria-label={`Supprimer l'invite : ${p.text}`} onClick={() => setConfirmId(p.id)}>
+                        <Button type="button" variant="destructive" size="sm" aria-label={`Supprimer la question : ${p.text}`} onClick={() => setConfirmId(p.id)}>
                           <Trash2 aria-hidden /> Supprimer
                         </Button>
                       </>
@@ -271,12 +270,11 @@ export function PromptsPanel({
       {!readOnly && (
         <div className="mt-4">
           <label htmlFor={`${uid}-new`} className="text-sm font-medium">
-            Ajouter une invite
+            Ajouter une question
           </label>
           <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
             <Input
               id={`${uid}-new`}
-              className="pointer-coarse:h-10"
               value={draft}
               placeholder="Ex. : Quelle agence SEO choisir à Abidjan ?"
               maxLength={MAX_PROMPT_LENGTH + 50}
@@ -288,7 +286,7 @@ export function PromptsPanel({
                 if (e.key === "Enter") add();
               }}
             />
-            <Button type="button" onClick={add} disabled={!gate.allowed || busy === "add"} className="sm:shrink-0 pointer-coarse:h-10">
+            <Button type="button" variant="secondary" onClick={add} disabled={!gate.allowed || busy === "add"} className="sm:shrink-0">
               <Plus aria-hidden /> Ajouter
             </Button>
           </div>
@@ -297,7 +295,7 @@ export function PromptsPanel({
           </label>
           <Input
             id={`${uid}-persona`}
-            className="mt-1 pointer-coarse:h-10"
+            className="mt-1"
             value={personaDraft}
             placeholder="Ex. : un responsable de PME à Abidjan"
             maxLength={MAX_PERSONA_LENGTH + 30}
@@ -328,7 +326,7 @@ export function PromptsPanel({
             </p>
           )}
           <div className="mt-3">
-            <Button type="button" variant="outline" disabled={!gate.allowed || busy === "import"} onClick={runImport} className="pointer-coarse:h-10">
+            <Button type="button" variant="outline" disabled={!gate.allowed || busy === "import"} onClick={runImport}>
               <Download aria-hidden /> Importer depuis les mots-clés suivis
             </Button>
             <p className="mt-1 text-xs text-muted-foreground">Transforme vos mots-clés suivis en questions, sans créer de doublon.</p>
@@ -343,7 +341,7 @@ export function PromptsPanel({
           />
         </div>
       )}
-      {readOnly && <p className="mt-3 text-sm text-muted-foreground">Ce site est archivé : les invites ne peuvent plus être modifiées.</p>}
+      {readOnly && <p className="mt-3 text-sm text-muted-foreground">Ce site est archivé : les questions ne peuvent plus être modifiées.</p>}
     </section>
   );
 }

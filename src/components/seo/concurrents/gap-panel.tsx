@@ -42,7 +42,7 @@ function CategoryPills({ data, filter, onFilter }: { data: GapData; filter: GapF
   const total = data.rows.length;
   const pill = (active: boolean) =>
     cn(
-      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
       active ? "border-primary bg-primary/15 font-semibold text-foreground" : "border-border text-muted-foreground hover:text-foreground",
     );
   return (
@@ -129,7 +129,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
               const checked = selected.includes(c.domain);
               return (
                 <li key={c.id}>
-                  <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-10">
+                  <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-11">
                     <Checkbox
                       checked={checked}
                       disabled={!checked && atMax}
@@ -147,7 +147,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
               {extras.map((d) => (
                 <li key={d} className="inline-flex items-center gap-1 rounded-full border border-border py-0.5 pr-0.5 pl-3 text-sm">
                   {d}
-                  <Button type="button" variant="ghost" size="icon-sm" aria-label={`Retirer ${d} de la comparaison`} className="pointer-coarse:size-10" onClick={() => apply(toggleDomain(selected, d))}>
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={`Retirer ${d} de la comparaison`} onClick={() => apply(toggleDomain(selected, d))}>
                     <X aria-hidden />
                   </Button>
                 </li>
@@ -175,7 +175,7 @@ export function KeywordGapPanel({ siteId, site, competitors, trackedQueries }: {
                 disabled={atMax}
                 aria-invalid={pickError ? true : undefined}
                 aria-describedby={pickError ? freeErrorId : undefined}
-                className="min-w-0 flex-1 pointer-coarse:h-10"
+                className="min-w-0 flex-1"
               />
               <Button type="submit" variant="outline" disabled={atMax || !free.trim()}>
                 <Plus aria-hidden /> Ajouter

@@ -8,6 +8,7 @@ import type { VisibilityModelDto, VisibilityResultDetailDto } from "@/lib/seo/ai
 import { cn } from "@/lib/utils";
 import { effectiveSentiment } from "@/lib/seo/ai-visibility/brand-insights";
 import { brandRankLabel, formatRunDate, mentionLabel, modelLabelOf, safeHttpUrl, sentimentLabel, sourceRankLabel } from "./logic";
+import { plainMessage } from "./masked-message";
 
 export const ANSWER_WARNING = "Réponse d'un modèle d'IA : à vérifier, elle peut être inexacte.";
 
@@ -46,7 +47,7 @@ export function AnswerDetail({
           </p>
         </div>
         {onClose && (
-          <Button type="button" variant="ghost" size="icon" className="pointer-coarse:size-10" onClick={onClose} aria-label="Fermer le détail de la réponse">
+          <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Fermer le détail de la réponse">
             <X aria-hidden />
           </Button>
         )}
@@ -55,7 +56,7 @@ export function AnswerDetail({
       {failed ? (
         <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>Échec : {result.error || "le modèle n'a pas pu répondre."} Cette réponse ne compte pas dans le score.</span>
+          <span>Échec : {plainMessage(result.error) ?? "le modèle n'a pas pu répondre."} Cette réponse ne compte pas dans le score.</span>
         </p>
       ) : (
         <>
@@ -97,7 +98,7 @@ export function AnswerDetail({
                 type="button"
                 onClick={() => setExpanded((e) => !e)}
                 aria-expanded={expanded}
-                className="mt-1 rounded text-xs text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10"
+                className="mt-1 rounded text-xs text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11"
               >
                 {expanded ? "Réduire l'extrait" : "Afficher tout l'extrait"}
               </button>

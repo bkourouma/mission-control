@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Loader2, RotateCcw } from "lucide-react";
+import { Loader2, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Panel } from "@/components/seo/rank/panel";
@@ -8,10 +8,10 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { DemoBanner } from "@/components/seo/writing/demo-banner";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
+import { Alert, type AlertVariant } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContentStrategyRequest, HandoffTarget } from "@/lib/seo/keywords-research/types";
-import { cn } from "@/lib/utils";
 import { createKeywordsApi } from "./api-source";
 import type { KeywordHandoffResult, KeywordsApi, KeywordsScreenContext, StrategyState } from "./api-types";
 import { formatUsd } from "./keyword-format";
@@ -24,11 +24,7 @@ import { useQuotedRun } from "./use-quoted-run";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const TONE_CLASSES: Record<StrategyTone, string> = {
-  info: "border-border bg-muted/40",
-  ok: "border-ok/40 bg-ok/10",
-  error: "border-destructive/40 bg-destructive/10",
-};
+const TONE_VARIANTS: Record<StrategyTone, AlertVariant> = { info: "info", ok: "success", error: "error" };
 
 /** Retour d'un envoi vers la rédaction ou le suivi : message, lien vers la destination, ou erreur. */
 export function HandoffResult({ message, href, error, siteId }: { message: string | null; href: string | null; error?: unknown; siteId: string }) {
@@ -174,8 +170,9 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Stratégie de contenu"
-        description="Partez de 5 mots-clés au plus : les idées hors sujet sont écartées, les autres regroupées en sujets, avec une page principale (pilier pour les grands sujets) et des sous-pages pour structurer votre contenu."
+        description="Partez de 1 à 5 mots-clés : vous obtenez les pages à écrire, regroupées par sujet, avec la page principale de chacun."
       />
 
       {keywords.demo && <DemoBanner what="La stratégie affichée est fictive : aucun calcul réel n’est fait et rien n’est facturé." />}
@@ -249,42 +246,44 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
 
       {strategy && view && (
         <section aria-label="Stratégie" className="min-w-0 space-y-4">
-          <div role="status" className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-3", TONE_CLASSES[view.tone])}>
-            {view.tone === "info" && <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />}
-            {view.tone === "ok" && <CheckCircle2 className="size-4 shrink-0 text-ok" aria-hidden />}
-            {view.tone === "error" && <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden />}
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="text-sm font-medium">{view.message}</p>
-              <p className="break-words text-xs text-muted-foreground">
-                {strategy.seeds.join(" · ")} — {locationLabel(strategy.locationCode)}, {languageLabel(strategy.languageCode).toLowerCase()}
-                {view.status === "DONE" && strategy.result ? ` — ${resultSummary(strategy.result)}` : ""}
+          <Alert
+            variant={TONE_VARIANTS[view.tone]}
+            role="status"
+            icon={view.tone === "info" ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : undefined}
+            title={view.message}
+            action={
+              view.canRetry ? (
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={resume}>
+                  <RotateCcw aria-hidden />
+                  Reprendre
+                </Button>
+              ) : undefined
+            }
+          >
+            <p className="break-words text-xs text-muted-foreground">
+              {strategy.seeds.join(" · ")} — {locationLabel(strategy.locationCode)}, {languageLabel(strategy.languageCode).toLowerCase()}
+              {view.status === "DONE" && strategy.result ? ` — ${resultSummary(strategy.result)}` : ""}
+            </p>
+            {view.inProgress && progress && <p className="text-xs text-muted-foreground tabular-nums">{progress.label}</p>}
+            {view.status === "DONE" && (
+              <p className="text-xs text-muted-foreground tabular-nums">
+                Coût de cette stratégie : <strong className="font-medium text-foreground">{formatUsd(strategy.costUsd)}</strong>
               </p>
-              {view.inProgress && progress && (
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  {progress.label}
-                </p>
-              )}
-              {view.status === "DONE" && (
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  Coût de cette stratégie : <strong className="font-medium text-foreground">{formatUsd(strategy.costUsd)}</strong>
-                </p>
-              )}
-            </div>
-            {view.canRetry && (
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={resume}>
-                <RotateCcw aria-hidden />
-                Reprendre
-              </Button>
             )}
-          </div>
+          </Alert>
 
           {view.inProgress && timedOut && (
-            <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-              <span className="min-w-0">{POLL_TIMEOUT_MESSAGE}.</span>
-              <Button type="button" variant="outline" size="sm" onClick={resumeWatching}>
-                Reprendre le suivi
-              </Button>
-            </div>
+            <Alert
+              variant="warning"
+              role="status"
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={resumeWatching}>
+                  Reprendre le suivi
+                </Button>
+              }
+            >
+              {POLL_TIMEOUT_MESSAGE}.
+            </Alert>
           )}
           {view.inProgress && pollError !== null && (
             <div className="space-y-2">
@@ -296,8 +295,8 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
           )}
 
           {view.showResult && strategy.result && (
-            <Panel title="Carte des sujets" description="Chaque sujet regroupe des mots-clés proches : écrivez d’abord sa page principale (page pilier pour les sujets d’au moins 3 mots-clés).">
-              <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
+              <SectionHeader as="h2" title="Carte des sujets" description="Chaque sujet regroupe des mots-clés proches : écrivez d’abord sa page principale (page pilier pour les sujets d’au moins 3 mots-clés)." />
                 <div aria-live="polite" className="space-y-2 empty:hidden">
                   {handoff.busy && (
                     <p role="status" className="text-sm text-muted-foreground">
@@ -306,9 +305,8 @@ export function StrategyScreen({ context, api }: { context: KeywordsScreenContex
                   )}
                   <HandoffResult message={handoff.result?.message ?? null} href={handoff.result?.href ?? null} error={handoff.error} siteId={context.siteId} />
                 </div>
-                <TopicMap result={strategy.result} busy={handoff.busy} onHandoff={(to, keyword) => void sendHandoff(to, keyword)} />
-              </div>
-            </Panel>
+              <TopicMap result={strategy.result} busy={handoff.busy} onHandoff={(to, keyword) => void sendHandoff(to, keyword)} />
+            </div>
           )}
         </section>
       )}

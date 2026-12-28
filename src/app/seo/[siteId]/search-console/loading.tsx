@@ -1,21 +1,22 @@
 import { KpiCard } from "@/components/seo/ui/kpi-card";
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6" aria-busy="true">
+    <PageShell size="wide" aria-busy="true">
       <div className="space-y-2">
-        <Skeleton className="h-7 w-44" />
-        <Skeleton className="h-4 w-72 max-w-full" />
+        <Skeleton className="h-8 w-44" />
+        <Skeleton className="h-4 w-96 max-w-full" />
+        <Skeleton className="h-10 w-full max-w-md rounded-lg" />
       </div>
-      <Skeleton className="h-14 w-full rounded-xl" />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {["Clics", "Impressions", "CTR", "Position moyenne"].map((label) => (
-          <KpiCard key={label} label={label} value="" loading />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        {["Clics", "Impressions", "CTR", "Position moyenne", "Part de la marque"].map((label) => (
+          <KpiCard key={label} label={label} value="" loading className="last:col-span-2 lg:last:col-span-1" />
         ))}
       </div>
       <Skeleton className="h-80 w-full rounded-xl" />
       <Skeleton className="h-96 w-full rounded-xl" />
-    </div>
+    </PageShell>
   );
 }

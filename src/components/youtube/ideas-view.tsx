@@ -1,28 +1,25 @@
 "use client";
 
-import { ArrowLeft, ExternalLink, FolderKanban, Lightbulb, Plus, X } from "lucide-react";
-import Link from "next/link";
+import { ExternalLink, FolderKanban, Lightbulb, Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { Notice, Section } from "@/components/youtube/parts";
 import { api } from "@/lib/api-client";
 import { useProjects } from "@/lib/kanban-hooks";
 import { IDEA_SOURCE_LABEL, type IdeaDto } from "@/lib/youtube/dto";
 import { useIdeas, useInvalidateYoutube } from "@/lib/youtube-hooks";
-import { cn } from "@/lib/utils";
-
-const SOURCE_STYLE: Record<IdeaDto["source"], string> = {
-  COMPETITOR: "bg-chart-1/15 text-foreground",
-  SEARCH: "bg-chart-2/15 text-foreground",
-  COMMENT: "bg-chart-3/15 text-foreground",
-  MANUAL: "bg-muted text-muted-foreground",
-};
 
 /** Une idée : sa source, son intérêt (0-100), et les deux décisions possibles — la planifier dans le Kanban ou l'écarter. */
 export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean }) {
@@ -35,7 +32,7 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
   const dismiss = async () => {
     try {
       await api(`/api/youtube/ideas/${idea.id}`, { method: "PATCH", body: { status: idea.status === "DISMISSED" ? "NEW" : "DISMISSED" } });
-      toast.success(idea.status === "DISMISSED" ? "Idée remise dans « À trier »." : "Idée écartée (retrouve-la dans « Écartées »).");
+      toast.success(idea.status === "DISMISSED" ? "Idée remise dans « À trier »." : "Idée écartée (retrouvez-la dans « Écartées »).");
       invalidate();
     } catch (err) {
       toast.error((err as Error).message);
@@ -61,30 +58,31 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
   const active = (projects.data ?? []).filter((p) => p.status === "ACTIVE");
 
   return (
-    <li className="flex flex-wrap items-start gap-3 py-3">
-      <span className="mt-0.5 w-9 shrink-0 text-right text-sm font-semibold tabular-nums" title="Intérêt estimé sur 100">
-        {Math.round(idea.score)}<span className="sr-only"> sur 100</span>
+    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3">
+      <span className="flex w-12 shrink-0 flex-col items-center rounded-lg bg-surface-sunken py-1" title="Intérêt estimé sur 100">
+        <span className="text-base leading-tight font-semibold tabular-nums">{Math.round(idea.score)}</span>
+        <span aria-hidden className="text-[11px] leading-tight text-muted-foreground">/100</span>
+        <span className="sr-only">intérêt sur 100</span>
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium">{idea.title}</p>
-        {!compact && idea.detail && <p className="mt-0.5 text-sm text-muted-foreground">{idea.detail}</p>}
-        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className={cn("rounded px-1.5 py-px", SOURCE_STYLE[idea.source])}>{IDEA_SOURCE_LABEL[idea.source]}</span>
-          {compact && idea.detail && <span className="max-w-xl truncate">{idea.detail}</span>}
+        <p className="text-sm font-medium break-words">{idea.title}</p>
+        {idea.detail && <p className={compact ? "mt-0.5 line-clamp-2 text-xs break-words text-muted-foreground" : "mt-0.5 text-sm break-words text-muted-foreground"}>{idea.detail}</p>}
+        <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Badge variant="secondary">{IDEA_SOURCE_LABEL[idea.source]}</Badge>
+          {idea.cardId && <Badge variant="success">dans le Kanban</Badge>}
           {idea.url && (
-            <a href={idea.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 rounded-sm underline-offset-2 hover:text-foreground hover:underline pointer-coarse:min-h-10 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <a href={idea.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-sm underline-offset-2 hover:text-foreground hover:underline pointer-coarse:min-h-11 pointer-coarse:min-w-11 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
               Voir <ExternalLink className="size-3" aria-hidden />
               <span className="sr-only">(nouvel onglet)</span>
             </a>
           )}
-          {idea.cardId && <span className="text-ok">dans le Kanban</span>}
         </p>
         {picking && (
           <div className="mt-2 flex flex-wrap items-center gap-2" onKeyDown={(e) => e.key === "Escape" && setPicking(false)}>
             <Label htmlFor={`proj-${idea.id}`} className="sr-only">
               Projet
             </Label>
-            <NativeSelect id={`proj-${idea.id}`} value={projectId || active[0]?.id || ""} onChange={(e) => setProjectId(e.target.value)} className="w-56">
+            <NativeSelect id={`proj-${idea.id}`} value={projectId || active[0]?.id || ""} onChange={(e) => setProjectId(e.target.value)} className="w-full sm:w-56">
               {active.length === 0 && <option value="">Aucun projet actif</option>}
               {active.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -92,7 +90,7 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
                 </option>
               ))}
             </NativeSelect>
-            <Button size="sm" onClick={toKanban} disabled={busy || active.length === 0} aria-busy={busy}>
+            <Button size="sm" variant="outline" onClick={toKanban} loading={busy} disabled={active.length === 0}>
               {busy ? "Ajout…" : "Ajouter"}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setPicking(false)}>
@@ -102,13 +100,13 @@ export function IdeaRow({ idea, compact }: { idea: IdeaDto; compact?: boolean })
         )}
       </div>
       {idea.status !== "PLANNED" && !picking && (
-        <div className="flex shrink-0 gap-1">
+        <div className="flex shrink-0 gap-1 max-sm:w-full max-sm:justify-end">
           {idea.status === "NEW" && (
             <Button size="sm" variant="outline" onClick={() => setPicking(true)}>
               <FolderKanban aria-hidden /> Au Kanban
             </Button>
           )}
-          <Button size="icon-sm" variant="ghost" className="pointer-coarse:size-10" onClick={dismiss} aria-label={idea.status === "DISMISSED" ? "Remettre l'idée" : "Écarter l'idée"} title={idea.status === "DISMISSED" ? "Remettre" : "Écarter"}>
+          <Button size="icon-sm" variant="ghost" onClick={dismiss} aria-label={idea.status === "DISMISSED" ? "Remettre l'idée" : "Écarter l'idée"} title={idea.status === "DISMISSED" ? "Remettre" : "Écarter"}>
             {idea.status === "DISMISSED" ? <Plus aria-hidden /> : <X aria-hidden />}
           </Button>
         </div>
@@ -123,90 +121,107 @@ const TABS: { status: IdeaDto["status"]; label: string }[] = [
   { status: "DISMISSED", label: "Écartées" },
 ];
 
+const EMPTY: Record<IdeaDto["status"], { title: string; description: string }> = {
+  NEW: { title: "Rien à trier pour l'instant", description: "De nouvelles idées arrivent à chaque synchronisation. Vous pouvez aussi noter la vôtre." },
+  PLANNED: { title: "Aucune idée planifiée", description: "Envoyez une idée au Kanban pour la retrouver ici." },
+  DISMISSED: { title: "Aucune idée écartée", description: "Les idées que vous écartez restent consultables ici." },
+};
+
 export function IdeasView() {
   const [status, setStatus] = useState<IdeaDto["status"]>("NEW");
   const [source, setSource] = useState<IdeaDto["source"] | "">("");
-  const { data, isPending, error } = useIdeas(status);
+  const [adding, setAdding] = useState(false);
+  const { data, isPending, error, refetch, isFetching } = useIdeas(status);
   const ideas = (data?.ideas ?? []).filter((i) => !source || i.source === source);
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-8">
-      <Link href="/youtube" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" aria-hidden /> YouTube
-      </Link>
-      <header>
-        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-          <Lightbulb className="size-5" aria-hidden /> Idées de vidéos
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Rassemblées automatiquement : vidéos de concurrents qui font ×3 leur normale, recherches YouTube qui t&apos;amènent déjà des vues, questions populaires de tes commentaires. L&apos;intérêt (sur 100) mêle la force du signal et sa fraîcheur.
-        </p>
-      </header>
+    <PageShell size="narrow">
+      <PageHeader
+        title="Idées de vidéos"
+        icon={<Lightbulb />}
+        breadcrumbs={[{ label: "YouTube", href: "/youtube" }, { label: "Idées de vidéos" }]}
+        description="Rassemblées automatiquement : vidéos de concurrents qui font ×3 leur normale, recherches YouTube qui vous amènent déjà des vues, questions populaires de vos commentaires. L'intérêt (sur 100) mêle la force du signal et sa fraîcheur."
+        actions={
+          <Button onClick={() => setAdding(true)}>
+            <Plus aria-hidden /> Ajouter une idée
+          </Button>
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Statut des idées" className="flex gap-1 rounded-lg bg-muted/60 p-1">
-          {TABS.map((t) => (
-            <button
-              key={t.status}
-              type="button"
-              onClick={() => setStatus(t.status)}
-              aria-pressed={t.status === status}
-              className={cn("rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground pointer-coarse:min-h-10 pointer-coarse:py-2.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50", t.status === status && "bg-card font-medium text-foreground shadow-sm")}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <div className="flex items-center gap-2">
-          <Label htmlFor="idea-source" className="text-xs font-normal text-muted-foreground">
-            Source
-          </Label>
-          <NativeSelect id="idea-source" value={source} onChange={(e) => setSource(e.target.value as IdeaDto["source"] | "")} className="w-48">
-            <option value="">Toutes</option>
-            {(Object.keys(IDEA_SOURCE_LABEL) as IdeaDto["source"][]).map((s) => (
-              <option key={s} value={s}>
-                {IDEA_SOURCE_LABEL[s]}
-              </option>
+      <Tabs value={status} onValueChange={(v) => setStatus(v as IdeaDto["status"])} className="gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList aria-label="Statut des idées">
+            {TABS.map((t) => (
+              <TabsTrigger key={t.status} value={t.status} className="px-3">
+                {t.label}
+              </TabsTrigger>
             ))}
-          </NativeSelect>
+          </TabsList>
+          <div className="flex items-center gap-2 max-sm:w-full">
+            <Label htmlFor="idea-source" className="text-muted-foreground">
+              Source
+            </Label>
+            <NativeSelect id="idea-source" value={source} onChange={(e) => setSource(e.target.value as IdeaDto["source"] | "")} className="w-48 max-sm:flex-1">
+              <option value="">Toutes</option>
+              {(Object.keys(IDEA_SOURCE_LABEL) as IdeaDto["source"][]).map((s) => (
+                <option key={s} value={s}>
+                  {IDEA_SOURCE_LABEL[s]}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
         </div>
-      </div>
 
-      <section aria-label="Liste des idées" aria-busy={isPending} className="rounded-xl border border-border bg-card px-4">
-        {isPending ? (
-          <div className="space-y-2 py-4">
-            <Skeleton className="h-12" />
-            <Skeleton className="h-12" />
-          </div>
-        ) : error ? (
-          <div className="py-4">
-            <Notice tone="error">{error.message}</Notice>
-          </div>
-        ) : ideas.length === 0 ? (
-          <p className="py-6 text-sm text-muted-foreground">
-            {source
-              ? "Aucune idée de cette source dans cet onglet. Choisis « Toutes » pour tout voir."
-              : status === "NEW"
-                ? "Rien à trier pour l'instant : de nouvelles idées arrivent à chaque synchronisation."
-                : status === "PLANNED"
-                  ? "Aucune idée planifiée : envoie une idée au Kanban pour la retrouver ici."
-                  : "Aucune idée écartée."}
-          </p>
-        ) : (
-          <ul className="divide-y divide-border/60">
-            {ideas.map((i) => (
-              <IdeaRow key={i.id} idea={i} />
-            ))}
-          </ul>
-        )}
-      </section>
+        <TabsContent value={status}>
+          <section aria-label="Liste des idées" aria-busy={isPending}>
+            {isPending ? (
+              <div className="space-y-2" role="status" aria-label="Chargement des idées">
+                <Skeleton className="h-20 rounded-xl" />
+                <Skeleton className="h-20 rounded-xl" />
+                <Skeleton className="h-20 rounded-xl" />
+              </div>
+            ) : error ? (
+              <ErrorState description={error.message} onRetry={() => refetch()} retrying={isFetching} />
+            ) : ideas.length === 0 ? (
+              source ? (
+                <EmptyState
+                  bordered
+                  icon={<Lightbulb />}
+                  title="Aucune idée de cette source dans cet onglet"
+                  action={
+                    <Button variant="outline" onClick={() => setSource("")}>
+                      Voir toutes les sources
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState bordered icon={<Lightbulb />} title={EMPTY[status].title} description={EMPTY[status].description} />
+              )
+            ) : (
+              <ul className="divide-y divide-border rounded-xl border border-border bg-card px-4 shadow-xs">
+                {ideas.map((i) => (
+                  <IdeaRow key={i.id} idea={i} />
+                ))}
+              </ul>
+            )}
+          </section>
+        </TabsContent>
+      </Tabs>
 
-      <NewIdea />
-    </div>
+      <Dialog open={adding} onOpenChange={setAdding}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Ajouter une idée</DialogTitle>
+            <DialogDescription>Elle rejoint la liste « À trier ».</DialogDescription>
+          </DialogHeader>
+          <NewIdea onAdded={() => setAdding(false)} />
+        </DialogContent>
+      </Dialog>
+    </PageShell>
   );
 }
 
-function NewIdea() {
+function NewIdea({ onAdded }: { onAdded: () => void }) {
   const invalidate = useInvalidateYoutube();
   const [title, setTitle] = useState("");
   const [detail, setDetail] = useState("");
@@ -221,6 +236,7 @@ function NewIdea() {
       setDetail("");
       invalidate();
       toast.success("Idée ajoutée.");
+      onAdded();
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -229,21 +245,21 @@ function NewIdea() {
   };
 
   return (
-    <Section title="Ajouter une idée">
-      <form onSubmit={submit} className="space-y-3">
-        <div className="space-y-1">
-          <Label htmlFor="idea-title">Sujet</Label>
-          <Input id="idea-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-describedby="idea-title-hint" placeholder="Ex. : Je teste 5 agents IA pour répondre à mes clients" />
-          <p id="idea-title-hint" className="text-xs text-muted-foreground">Au moins 3 caractères.</p>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="idea-detail">Notes (facultatif)</Label>
-          <Textarea id="idea-detail" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={2000} rows={3} />
-        </div>
-        <Button type="submit" disabled={busy || title.trim().length < 3}>
-          <Plus aria-hidden /> {busy ? "Ajout…" : "Ajouter"}
-        </Button>
-      </form>
-    </Section>
+    <form onSubmit={submit} className="space-y-3">
+      <div className="space-y-1">
+        <Label htmlFor="idea-title">Sujet</Label>
+        <Input id="idea-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-describedby="idea-title-hint" placeholder="Ex. : Je teste 5 agents IA pour répondre à mes clients" />
+        <p id="idea-title-hint" className="type-caption text-muted-foreground">
+          Au moins 3 caractères.
+        </p>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="idea-detail">Notes (facultatif)</Label>
+        <Textarea id="idea-detail" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={2000} rows={3} />
+      </div>
+      <Button type="submit" loading={busy} disabled={title.trim().length < 3}>
+        {!busy && <Plus aria-hidden />} {busy ? "Ajout…" : "Ajouter"}
+      </Button>
+    </form>
   );
 }

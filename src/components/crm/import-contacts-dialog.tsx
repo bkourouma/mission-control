@@ -1,13 +1,17 @@
 "use client";
 
-import { CheckCircle2, Download, FileUp, Loader2 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { CheckCircle2, Download } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
+import { compte } from "@/components/crm/crm-format";
 import { Field } from "@/components/crm/parts";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
 import { CONTACT_SOURCES, parseContactsCsv, SOURCE_LABEL, type ContactSourceKey, type ImportedContact } from "@/lib/crm/core";
@@ -84,8 +88,7 @@ export function ImportContactsDialog({
 
   const validContacts = (parsed?.rows ?? []).filter((r): r is { line: number; contact: ImportedContact } => r.contact !== null).map((r) => r.contact);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async () => {
     if (validContacts.length === 0) {
       toast.error("Aucun contact valide à importer");
       return;
@@ -103,9 +106,9 @@ export function ImportContactsDialog({
         },
       });
 
-      toast.success(`${res.created} contact(s) importé(s), ${res.duplicates} doublon(s) évité(s)`);
+      toast.success(`${compte(res.created, "contact importé", "contacts importés")}, ${compte(res.duplicates, "doublon évité", "doublons évités")}`);
       if (res.addedToEvent > 0) {
-        toast.info(`${res.addedToEvent} invité(s) ajouté(s) à l'événement`);
+        toast.info(`${compte(res.addedToEvent, "invité ajouté", "invités ajoutés")} à l'événement`);
       }
       invalidate();
       setResult(res);
@@ -118,30 +121,30 @@ export function ImportContactsDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         {result ? (
           <div className="space-y-4">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <CheckCircle2 className="size-5 text-ok" /> Import terminé
+                <CheckCircle2 aria-hidden className="size-5 text-success" /> Import terminé
               </DialogTitle>
               <DialogDescription>Voici le résultat de l&apos;import.</DialogDescription>
             </DialogHeader>
             <ul className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-3 text-sm" role="status">
               <li>
-                <strong className="tabular-nums">{result.created}</strong> prospect(s) créé(s)
+                <strong className="tabular-nums">{result.created}</strong> {result.created > 1 ? "prospects créés" : "prospect créé"}
               </li>
               <li>
-                <strong className="tabular-nums">{result.duplicates}</strong> doublon(s) ignoré(s)
+                <strong className="tabular-nums">{result.duplicates}</strong> {result.duplicates > 1 ? "doublons ignorés" : "doublon ignoré"}
               </li>
               {result.addedToEvent > 0 && (
                 <li>
-                  <strong className="tabular-nums">{result.addedToEvent}</strong> invité(s) ajouté(s) à l&apos;événement
+                  <strong className="tabular-nums">{result.addedToEvent}</strong> {result.addedToEvent > 1 ? "invités ajoutés" : "invité ajouté"} à l&apos;événement
                 </li>
               )}
               {result.invalid.length > 0 && (
                 <li className="text-destructive">
-                  <strong className="tabular-nums">{result.invalid.length}</strong> ligne(s) refusée(s)
+                  <strong className="tabular-nums">{result.invalid.length}</strong> {result.invalid.length > 1 ? "lignes refusées" : "ligne refusée"}
                   <ul className="mt-1 max-h-24 list-disc overflow-y-auto pl-5 text-xs">
                     {result.invalid.map((r) => (
                       <li key={r.line}>
@@ -153,143 +156,151 @@ export function ImportContactsDialog({
               )}
             </ul>
             <DialogFooter>
-              <Button type="button" onClick={() => handleOpenChange(false)} className="pointer-coarse:h-10">
+              <Button type="button" onClick={() => handleOpenChange(false)}>
                 Terminer
               </Button>
             </DialogFooter>
           </div>
         ) : (
-          <form onSubmit={submit} className="space-y-4">
+          // Pas d'import par la touche Entrée : il demande un clic sur son bouton.
+          <form onSubmit={(e) => e.preventDefault()} className="min-w-0 space-y-5">
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <FileUp className="size-5 text-primary" />
-                Importer des prospects (CSV)
-              </DialogTitle>
+              <DialogTitle>Importer des prospects (CSV)</DialogTitle>
               <DialogDescription>
-                Importez des contacts rencontrés lors d&apos;un salon, d&apos;un événement ou exportés d&apos;un autre outil. Étapes : 1) choisissez l&apos;origine, 2) ajoutez votre fichier ou collez les lignes, 3) vérifiez l&apos;aperçu, 4) importez.
+                Ajoutez en une fois des contacts rencontrés lors d&apos;un salon ou exportés d&apos;un autre outil. Rien n&apos;est importé tant que vous n&apos;avez pas cliqué sur « Importer ».
               </DialogDescription>
             </DialogHeader>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Source" htmlFor="imp-source">
-                <NativeSelect id="imp-source" value={source} onChange={(e) => setSource(e.target.value as ContactSourceKey)}>
-                  {CONTACT_SOURCES.map((s) => (
-                    <option key={s} value={s}>
-                      {SOURCE_LABEL[s]}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
-
-              <Field label="Où les avez-vous vus ?" htmlFor="imp-sourceDetail" hint="Ex. « Salon Immo 2026, Hôtel Ivoire »">
-                <Input id="imp-sourceDetail" value={sourceDetail} onChange={(e) => setSourceDetail(e.target.value)} maxLength={300} />
-              </Field>
-
-              <Field label="Étiquettes à ajouter" htmlFor="imp-tags" hint="Séparées par des virgules">
-                <Input id="imp-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="salon, vip, abidjan" />
-              </Field>
-
-              <Field label="Inscrire directement à un événement" htmlFor="imp-eventId">
-                <NativeSelect id="imp-eventId" value={eventId} onChange={(e) => setEventId(e.target.value)}>
-                  <option value="">Aucun événement</option>
-                  {(events.data?.events ?? []).map((ev) => (
-                    <option key={ev.id} value={ev.id}>
-                      {ev.title} ({ev.venueName})
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
-            </div>
-
-            <div>
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor="imp-file" className="text-sm font-medium">
-                  Fichier CSV ou texte copié/collé
-                </label>
-                <Button type="button" variant="ghost" size="sm" onClick={downloadTemplate} className="pointer-coarse:h-10">
+            <section aria-labelledby="imp-step-file" className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="imp-step-file" className="type-card-title">
+                  1. Choisir le fichier ou coller les lignes
+                </h3>
+                <Button type="button" variant="ghost" size="sm" onClick={downloadTemplate}>
                   <Download data-icon="inline-start" /> Télécharger le modèle
                 </Button>
               </div>
-              <p className="mb-2 text-xs text-muted-foreground">
+              <p id="imp-help" className="type-caption text-muted-foreground">
                 La première ligne contient les en-têtes (Prénom, Nom, Email, Téléphone, Société, Fonction, Ville, Pays, Étiquettes, Notes). Seul le prénom ou l&apos;e-mail est indispensable.
               </p>
-              <div className="mb-2 flex items-center gap-2">
-                <Input id="imp-file" type="file" accept=".csv,text/csv" onChange={onFileChange} className="cursor-pointer pointer-coarse:h-10" />
-              </div>
-              {fileName && <p className="mb-2 text-xs text-muted-foreground">Fichier chargé : {fileName}</p>}
+              <Label htmlFor="imp-file">Fichier CSV</Label>
+              <Input id="imp-file" type="file" accept=".csv,text/csv" onChange={onFileChange} aria-describedby="imp-help" className="cursor-pointer" />
+              {fileName && <p className="type-caption text-muted-foreground">Fichier chargé : {fileName}</p>}
+              <Label htmlFor="imp-text">Ou collez les lignes ici</Label>
               <Textarea
                 id="imp-text"
                 aria-label="Contenu CSV à importer"
-                rows={5}
+                rows={4}
                 placeholder="Prénom;Nom;Email;Téléphone;Société;Ville&#10;Awa;Koné;awa@exemple.com;0708091011;Immo SA;Abidjan"
                 value={csvText}
                 onChange={(e) => onTextChange(e.target.value)}
-                className="font-mono text-xs"
+                className="font-mono"
               />
-            </div>
+            </section>
 
-            {parsed && (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-xs" aria-live="polite">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-foreground">Aperçu avant import :</span>
-                  <span className="text-muted-foreground">{validContacts.length} contact(s) prêt(s)</span>
-                </div>
-                <div className="text-muted-foreground">
-                  Colonnes reconnues : <span className="font-mono text-foreground">{parsed.recognized.join(", ") || "aucune"}</span>
-                </div>
-                {parsed.unrecognized.length > 0 && (
-                  <div className="text-muted-foreground">
-                    Colonnes ignorées : <span className="font-mono">{parsed.unrecognized.join(", ")}</span>
-                  </div>
-                )}
-                {validContacts.length > 0 ? (
-                  <div className="overflow-x-auto rounded-md border border-border bg-background">
-                    <table className="w-full text-left text-[11px]">
-                      <caption className="sr-only">Aperçu des premiers contacts</caption>
-                      <thead className="text-muted-foreground">
-                        <tr>
-                          <th scope="col" className="px-2 py-1">Prénom</th>
-                          <th scope="col" className="px-2 py-1">Nom</th>
-                          <th scope="col" className="px-2 py-1">E-mail</th>
-                          <th scope="col" className="px-2 py-1">Téléphone</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {validContacts.slice(0, 5).map((c, i) => (
-                          <tr key={i}>
-                            <td className="px-2 py-1">{c.firstName}</td>
-                            <td className="px-2 py-1">{c.lastName ?? ""}</td>
-                            <td className="px-2 py-1">{c.email ?? ""}</td>
-                            <td className="px-2 py-1">{c.phone ?? ""}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    {validContacts.length > 5 && <p className="px-2 py-1 text-muted-foreground">… et {validContacts.length - 5} autre(s)</p>}
-                  </div>
-                ) : (
-                  <p className="text-destructive">Aucun contact valide détecté. Vérifiez la ligne d&apos;en-têtes et le séparateur (; ou ,).</p>
-                )}
-                {parsed.rows.some((r) => r.error) && (
-                  <div className="max-h-20 overflow-y-auto font-mono text-[11px] text-destructive">
-                    {parsed.rows
-                      .filter((r) => r.error)
-                      .map((r, idx) => (
-                        <div key={idx}>
-                          Ligne {r.line} : {r.error}
-                        </div>
-                      ))}
-                  </div>
-                )}
+            <section aria-labelledby="imp-step-origin" className="space-y-2">
+              <h3 id="imp-step-origin" className="type-card-title">
+                2. Dire d&apos;où ils viennent
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Source" htmlFor="imp-source">
+                  <NativeSelect id="imp-source" value={source} onChange={(e) => setSource(e.target.value as ContactSourceKey)}>
+                    {CONTACT_SOURCES.map((s) => (
+                      <option key={s} value={s}>
+                        {SOURCE_LABEL[s]}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+
+                <Field label="Où les avez-vous vus ?" htmlFor="imp-sourceDetail" hint="Ex. « Salon Immo 2026, Hôtel Ivoire »">
+                  <Input id="imp-sourceDetail" value={sourceDetail} onChange={(e) => setSourceDetail(e.target.value)} maxLength={300} />
+                </Field>
+
+                <Field label="Étiquettes à ajouter" htmlFor="imp-tags" hint="Séparées par des virgules">
+                  <Input id="imp-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="salon, vip, abidjan" />
+                </Field>
+
+                <Field label="Inscrire directement à un événement" htmlFor="imp-eventId">
+                  <NativeSelect id="imp-eventId" value={eventId} onChange={(e) => setEventId(e.target.value)}>
+                    <option value="">Aucun événement</option>
+                    {(events.data?.events ?? []).map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.title} ({ev.venueName})
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
               </div>
-            )}
+            </section>
 
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={busy} className="pointer-coarse:h-10">
+            <section aria-labelledby="imp-step-check" className="space-y-2" aria-live="polite">
+              <h3 id="imp-step-check" className="type-card-title">
+                3. Vérifier, puis importer
+              </h3>
+              {!parsed ? (
+                <p className="type-caption text-muted-foreground">L&apos;aperçu s&apos;affiche ici dès que vous avez choisi un fichier ou collé des lignes.</p>
+              ) : (
+                <>
+                  <p className="type-caption text-muted-foreground">
+                    Colonnes reconnues : <span className="text-foreground">{parsed.recognized.join(", ") || "aucune"}</span>
+                    {parsed.unrecognized.length > 0 && <> · Colonnes ignorées : {parsed.unrecognized.join(", ")}</>}
+                  </p>
+                  {validContacts.length > 0 ? (
+                    <>
+                      <Table mobileCards density="compact">
+                        <TableCaption className="sr-only">Aperçu des premiers contacts</TableCaption>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Prénom</TableHead>
+                            <TableHead>Nom</TableHead>
+                            <TableHead>E-mail</TableHead>
+                            <TableHead>Téléphone</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {validContacts.slice(0, 5).map((c, i) => (
+                            <TableRow key={i}>
+                              <TableCell label="Prénom">{c.firstName}</TableCell>
+                              <TableCell label="Nom">{c.lastName ?? ""}</TableCell>
+                              <TableCell label="E-mail">{c.email ?? ""}</TableCell>
+                              <TableCell label="Téléphone">{c.phone ?? ""}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                      {validContacts.length > 5 && <p className="type-caption text-muted-foreground">… et {compte(validContacts.length - 5, "autre", "autres")}</p>}
+                    </>
+                  ) : (
+                    <Alert variant="error">Aucun contact valide détecté. Vérifiez la ligne d&apos;en-têtes et le séparateur (; ou ,).</Alert>
+                  )}
+                  {parsed.rows.some((r) => r.error) && (
+                    <ul className="type-caption max-h-24 overflow-y-auto text-destructive">
+                      {parsed.rows
+                        .filter((r) => r.error)
+                        .map((r, idx) => (
+                          <li key={idx}>
+                            Ligne {r.line} : {r.error}
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                  {validContacts.length > 0 && (
+                    <Alert variant="info" role="none" title={compte(validContacts.length, "contact prêt", "contacts prêts")}>
+                      Source : {SOURCE_LABEL[source]}
+                      {sourceDetail && ` (${sourceDetail})`}
+                      {tags && ` · Étiquettes : ${tags}`} · Événement : {events.data?.events.find((ev) => ev.id === eventId)?.title ?? (eventId ? "sélectionné" : "aucun")}. Les doublons sont ignorés.
+                    </Alert>
+                  )}
+                </>
+              )}
+            </section>
+
+            <DialogFooter className="sticky -bottom-4 z-10 flex-row justify-end bg-popover max-sm:*:flex-1">
+              <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={busy}>
                 Annuler
               </Button>
-              <Button type="submit" disabled={busy || validContacts.length === 0} className="pointer-coarse:h-10">
-                {busy && <Loader2 className="animate-spin" data-icon="inline-start" />}
+              <Button type="button" onClick={() => void submit()} loading={busy} disabled={validContacts.length === 0}>
                 Importer {validContacts.length > 0 ? `(${validContacts.length})` : ""}
               </Button>
             </DialogFooter>

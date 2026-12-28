@@ -150,7 +150,7 @@ export function LineChart({
           ))}
 
           {markers.map((m) => (
-            <line key={m.index} x1={xAt(m.index)} x2={xAt(m.index)} y1={M.top} y2={M.top + innerH} stroke="var(--high)" strokeWidth={1.5} strokeDasharray="3 3" />
+            <line key={m.index} x1={xAt(m.index)} x2={xAt(m.index)} y1={M.top} y2={M.top + innerH} stroke="var(--warning)" strokeWidth={1.5} strokeDasharray="3 3" />
           ))}
           {hasCompare && <path d={path((p) => p.compare)} fill="none" stroke={CONTEXT} strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" strokeLinecap="round" />}
           <path d={path((p) => p.value)} fill="none" stroke={MAIN} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
@@ -183,7 +183,7 @@ export function LineChart({
                 <span className="text-muted-foreground">{compareLabel}</span>
               </p>
             )}
-            {markers.find((m) => m.index === hover) && <p className="mt-1 text-high">{markers.find((m) => m.index === hover)?.label}</p>}
+            {markers.find((m) => m.index === hover) && <p className="mt-1 text-warning">{markers.find((m) => m.index === hover)?.label}</p>}
           </div>
         )}
 

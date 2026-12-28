@@ -1,38 +1,52 @@
 "use client";
 
-import { Calendar, CheckCircle2, ChevronRight, FileDown, Layers, Mail, MapPin, Plus, Send, Users } from "lucide-react";
+import { CalendarDays, ChevronRight, Clock, MapPin, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { accord } from "@/components/crm/crm-format";
 import { EventFormDialog } from "@/components/crm/event-form";
-import { FunnelBar, Page, PageHeader, SectionTabs } from "@/components/crm/parts";
+import { DateTile, EventStatusBadge } from "@/components/crm/event-ui";
+import { FunnelBar, Page, PageHeader, SectionTabs, pct } from "@/components/crm/parts";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EVENT_STATUS_LABEL, type EventStatusKey } from "@/lib/crm/core";
-import { useCampaigns, useEvents, useProducts } from "@/lib/crm-hooks";
-import { shortDate } from "@/lib/format";
+import { FilterBar } from "@/components/ui/toolbar";
+import type { EventDto } from "@/lib/crm/dto";
+import { useCampaigns, useEvents } from "@/lib/crm-hooks";
+import { fullDate } from "@/lib/format";
 
-export function EventsListView() {
-  const [when, setWhen] = useState<"upcoming" | "past" | "all">("all");
-  const [campaignId, setCampaignId] = useState("");
-  const { data, isPending } = useEvents(when, campaignId || undefined);
+type When = "upcoming" | "past" | "all";
+
+const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+export function EventsListView({ initialCampaignId = "" }: { initialCampaignId?: string }) {
+  const [when, setWhen] = useState<When>("all");
+  const [campaignId, setCampaignId] = useState(initialCampaignId);
+  const [search, setSearch] = useState("");
+  const { data, isPending, isError, isFetching, refetch } = useEvents(when, campaignId || undefined);
   const campaigns = useCampaigns();
   const [formOpen, setFormOpen] = useState(false);
 
-  const tabs = [
-    { href: "/crm", label: "Vue d'ensemble", exact: true },
-    { href: "/crm/contacts", label: "Prospects" },
-    { href: "/crm/products", label: "Produits & Services" },
-    { href: "/events", label: "Événements" },
-    { href: "/events/campaigns", label: "Campagnes" },
-  ];
+  const all = data?.events ?? [];
+  const needle = normalize(search.trim());
+  const events = needle ? all.filter((e) => normalize([e.title, e.venueName, e.city, e.productName, e.campaignName].filter(Boolean).join(" ")).includes(needle)) : all;
+  const filtered = when !== "all" || campaignId !== "" || needle !== "";
+
+  const reset = () => {
+    setWhen("all");
+    setCampaignId("");
+    setSearch("");
+  };
 
   return (
     <Page wide>
       <PageHeader
-        icon={<Calendar className="size-6 text-primary" />}
+        icon={<CalendarDays />}
         title="Événements & Présentations"
-        subtitle="Organise tes événements dans les hôtels, gère le ciblage de prospects, l'envoi des invitations et le pointage le jour J."
+        description="Organisez vos présentations, choisissez les invités, envoyez les invitations et pointez les présents le jour J."
         actions={
           <Button onClick={() => setFormOpen(true)}>
             <Plus data-icon="inline-start" /> Nouvel événement
@@ -40,116 +54,138 @@ export function EventsListView() {
         }
       />
 
-      <SectionTabs items={tabs} label="Navigation Événements" />
+      <SectionTabs label="Navigation Événements" />
 
-      {/* Filtres */}
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect aria-label="Période" value={when} onChange={(e) => setWhen(e.target.value as "upcoming" | "past" | "all")} className="w-auto">
-            <option value="all">Tous les événements</option>
-            <option value="upcoming">À venir uniquement</option>
-            <option value="past">Passés uniquement</option>
-          </NativeSelect>
+      <FilterBar
+        collapsible
+        activeCount={(when !== "all" ? 1 : 0) + (campaignId ? 1 : 0)}
+        search={<Input type="search" aria-label="Rechercher un événement par titre, lieu ou produit" placeholder="Titre, lieu, produit…" value={search} onChange={(e) => setSearch(e.target.value)} />}
+        filters={
+          <>
+            <NativeSelect aria-label="Période" value={when} onChange={(e) => setWhen(e.target.value as When)} className="lg:w-auto">
+              <option value="all">Tous les événements</option>
+              <option value="upcoming">À venir uniquement</option>
+              <option value="past">Passés uniquement</option>
+            </NativeSelect>
+            <NativeSelect aria-label="Campagne" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="lg:w-auto">
+              <option value="">Toutes les campagnes</option>
+              {(campaigns.data?.campaigns ?? []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </>
+        }
+        actions={
+          <p className="type-caption text-muted-foreground" role="status" aria-live="polite">
+            {data ? `${events.length} événement${events.length > 1 ? "s" : ""}` : ""}
+          </p>
+        }
+      />
 
-          <NativeSelect aria-label="Campagne" value={campaignId} onChange={(e) => setCampaignId(e.target.value)} className="w-auto">
-            <option value="">Toutes les campagnes</option>
-            {(campaigns.data?.campaigns ?? []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </NativeSelect>
+      {isPending ? (
+        <div className="space-y-3" role="status" aria-label="Chargement des événements">
+          {[1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-36 w-full rounded-xl" />
+          ))}
         </div>
-
-        <span className="text-muted-foreground" role="status" aria-live="polite">{data?.events.length ?? 0} événement(s)</span>
-      </div>
-
-      {/* Liste des événements */}
-      <div className="space-y-3">
-        {isPending ? (
-          [1, 2, 3].map((i) => <Skeleton key={i} className="h-32 w-full rounded-xl" />)
-        ) : !data?.events || data.events.length === 0 ? (
-          <div className="py-12 text-center text-sm text-muted-foreground space-y-3 rounded-xl border border-border bg-card">
-            <Calendar className="mx-auto size-8 text-muted-foreground/60" />
-            <p>{when === "all" && !campaignId ? "Aucun événement pour l'instant." : "Aucun événement ne correspond à ces filtres. Essayez « Tous les événements »."}</p>
-            <Button variant="outline" size="sm" onClick={() => setFormOpen(true)}>
-              Créer un événement
-            </Button>
-          </div>
+      ) : isError && !data ? (
+        <ErrorState title="Impossible de charger les événements" onRetry={() => void refetch()} retrying={isFetching} />
+      ) : events.length === 0 ? (
+        filtered ? (
+          <EmptyState
+            bordered
+            icon={<CalendarDays />}
+            title="Aucun événement ne correspond"
+            description="Changez la recherche, la période ou la campagne."
+            action={
+              <Button variant="outline" onClick={reset}>
+                Effacer les filtres
+              </Button>
+            }
+          />
         ) : (
-          data.events.map((ev) => (
-            <Link
-              key={ev.id}
-              href={`/events/${ev.id}`}
-              className="block rounded-xl border border-border bg-card p-4 hover:border-primary/50 transition-colors space-y-3 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-primary">
-                      {ev.productName}
-                    </span>
-                    {ev.campaignName && (
-                      <span className="text-xs text-muted-foreground">· Campagne : {ev.campaignName}</span>
-                    )}
-                  </div>
-                  <h3 className="text-base font-semibold text-foreground mt-0.5">{ev.title}</h3>
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground mt-1">
-                    <span className="flex items-center gap-1">
-                      <MapPin className="size-3.5 text-muted-foreground" />
-                      {ev.venueName} {ev.city ? `(${ev.city})` : ""}
-                    </span>
-                    <span>·</span>
-                    <span className="font-medium text-foreground">{shortDate(ev.startsAt)}</span>
-                    {ev.targetNote && (
-                      <>
-                        <span>·</span>
-                        <span className="italic">Cible : {ev.targetNote}</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
-                    {EVENT_STATUS_LABEL[ev.status]}
-                  </span>
-                  <ChevronRight className="size-4 text-muted-foreground" />
-                </div>
-              </div>
-
-              {/* Barre de stats et funnel */}
-              <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <div className="flex flex-wrap justify-between text-xs text-muted-foreground">
-                  <div className="flex gap-4">
-                    <span>
-                      <strong className="text-foreground">{ev.counts.total}</strong> invités
-                    </span>
-                    <span>
-                      <strong className="text-ok">{ev.counts.accepted}</strong> confirmés
-                    </span>
-                    <span>
-                      <strong className="text-primary">{ev.counts.attended}</strong> présents
-                    </span>
-                    {ev.capacity && (
-                      <span>
-                        Capacité : <strong className="text-foreground">{ev.capacity}</strong>
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs">
-                    Taux d&apos;acceptation : <strong className="text-foreground">{Math.round(ev.counts.acceptanceRate * 100)} %</strong>
-                  </div>
-                </div>
-
-                <FunnelBar counts={ev.counts} />
-              </div>
-            </Link>
-          ))
-        )}
-      </div>
+          <EmptyState
+            bordered
+            icon={<CalendarDays />}
+            title="Aucun événement pour l'instant"
+            description="Créez un événement (lieu et date), ajoutez vos invités depuis le CRM, puis envoyez les invitations."
+            action={
+              <Button variant="outline" onClick={() => setFormOpen(true)}>
+                Créer un événement
+              </Button>
+            }
+          />
+        )
+      ) : (
+        <ul className="space-y-3">
+          {events.map((ev) => (
+            <li key={ev.id}>
+              <EventCard ev={ev} />
+            </li>
+          ))}
+        </ul>
+      )}
 
       <EventFormDialog open={formOpen} onOpenChange={setFormOpen} />
     </Page>
+  );
+}
+
+function EventCard({ ev }: { ev: EventDto }) {
+  return (
+    <Link
+      href={`/events/${ev.id}`}
+      className="group block rounded-xl border border-border bg-card p-4 shadow-xs outline-none transition-colors hover:border-border-strong focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <div className="flex gap-3 sm:gap-4">
+        <DateTile iso={ev.startsAt} />
+        <div className="min-w-0 flex-1 space-y-1">
+          <h2 className="type-card-title break-words">{ev.title}</h2>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <EventStatusBadge status={ev.status} />
+            <span className="type-caption min-w-0 break-words text-muted-foreground">
+              {ev.productName}
+              {ev.campaignName ? ` · Campagne : ${ev.campaignName}` : ""}
+            </span>
+          </div>
+          <div className="type-caption flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <Clock className="size-3.5 shrink-0" aria-hidden />
+              {fullDate(ev.startsAt)}
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <MapPin className="size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">
+                {ev.venueName} {ev.city ? `(${ev.city})` : ""}
+              </span>
+            </span>
+          </div>
+          {ev.targetNote && <p className="type-caption break-words text-muted-foreground">Cible : {ev.targetNote}</p>}
+        </div>
+        <ChevronRight className="size-5 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden />
+      </div>
+
+      <div className="mt-3 space-y-2 border-t border-border pt-3">
+        <dl className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-sm">
+          <Figure label={accord(ev.counts.total, "invité")} value={ev.counts.total} />
+          <Figure label={accord(ev.counts.accepted, "confirmé")} value={ev.counts.accepted} />
+          <Figure label={accord(ev.counts.attended, "présent")} value={ev.counts.attended} />
+          {ev.capacity && <Figure label={accord(ev.capacity, "place")} value={ev.capacity} />}
+          <div className="type-caption ml-auto text-muted-foreground">Taux d&apos;acceptation : {pct(ev.counts.acceptanceRate)}</div>
+        </dl>
+        <FunnelBar counts={ev.counts} />
+      </div>
+    </Link>
+  );
+}
+
+function Figure({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="flex flex-row-reverse items-baseline gap-1">
+      <dt className="type-caption text-muted-foreground">{label}</dt>
+      <dd className="font-semibold tabular-nums">{value}</dd>
+    </div>
   );
 }

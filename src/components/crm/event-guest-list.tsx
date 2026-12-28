@@ -1,6 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
 import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet } from "@/components/use-element-actions";
 import { Check, Copy, Ellipsis, ExternalLink, Trash2, UserCheck, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -29,6 +31,10 @@ export function EventGuestList({ eventId, guests, onAdd }: { eventId: string; gu
   const [updating, setUpdating] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<GuestDto | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
+  const removeKey = removeTarget ? `guest:${removeTarget.id}` : undefined;
+  const removePending = useElementBusy(removeKey);
+  // Seule la boîte ouverte de cet invité est fermée par une réussite, même tardive.
+  useElementSheet(removeOpen ? removeKey : undefined, () => setRemoveOpen(false));
 
   const copyLink = async (g: GuestDto) => {
     try {
@@ -57,9 +63,11 @@ export function EventGuestList({ eventId, guests, onAdd }: { eventId: string; gu
 
   const remove = async () => {
     if (!removeTarget) return;
-    await api(`/api/events/${eventId}/guests/${removeTarget.id}`, { method: "DELETE" });
+    const key = `guest:${removeTarget.id}`;
+    await elementActions.run(key, () => api(`/api/events/${eventId}/guests/${removeTarget.id}`, { method: "DELETE" }));
     toast.success("Invité retiré de la liste");
     invalidate();
+    elementActions.leave(key);
   };
 
   const needle = search.toLowerCase();
@@ -200,6 +208,7 @@ export function EventGuestList({ eventId, guests, onAdd }: { eventId: string; gu
       )}
 
       <ConfirmDialog
+        key={removeTarget?.id ?? "aucun"}
         open={removeOpen}
         onOpenChange={setRemoveOpen}
         title="Retirer cet invité ?"
@@ -208,7 +217,14 @@ export function EventGuestList({ eventId, guests, onAdd }: { eventId: string; gu
         destructive
         onConfirm={remove}
         errorMessage={failureMessage("Le retrait de l'invité a échoué.")}
-      />
+        confirmDisabled={removePending}
+      >
+        {removePending && (
+          <p role="status" className="type-caption text-muted-foreground">
+            Le retrait de cet invité est en cours.
+          </p>
+        )}
+      </ConfirmDialog>
     </section>
   );
 }

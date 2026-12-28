@@ -33,7 +33,8 @@ export function SiteArchiveSection({ site }: { site: SiteRef }) {
       toast.success(site.archived ? "Site désarchivé" : "Site archivé");
       router.refresh();
     } catch (err) {
-      setError((err as Error).message);
+      // Affiché seulement pour « Désarchiver » (l'archivage est signalé par la fenêtre de confirmation).
+      setError(failureMessage("Le désarchivage du site a échoué.")(err));
       throw err; // la fenêtre de confirmation reste ouverte avec le message
     } finally {
       setBusy(false);
@@ -103,7 +104,7 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
   };
 
   const remove = async () => {
-    if (!confirmed || deleting) return;
+    if (!confirmed || deleting || elementActions.isRunning(key)) return;
     setBusy(true);
     setError(null);
     try {
@@ -112,7 +113,7 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
       elementActions.leave(key); // pas de redirection si l'utilisateur est déjà parti
       router.refresh();
     } catch (err) {
-      setError((err as Error).message);
+      setError(failureMessage("La suppression du site a échoué.")(err));
       setBusy(false);
       if (!mounted.current) toast.error(failureMessage("La suppression du site a échoué.")(err));
     }

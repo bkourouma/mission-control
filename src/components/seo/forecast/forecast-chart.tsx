@@ -116,7 +116,8 @@ export function ForecastChart({ data, summary }: { data: ForecastOk; summary: st
           </g>
         ))}
         {labelAt.map((i) => (
-          <text key={i} x={xAt(i)} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[11px]">
+          // Le dernier repère s'aligne sur sa fin : centré, il dépasserait la marge droite et serait coupé.
+          <text key={i} x={xAt(i)} y={H - 6} textAnchor={i === n - 1 ? "end" : "middle"} className="fill-muted-foreground text-[11px]">
             {formatShortDate(dates[i])}
           </text>
         ))}

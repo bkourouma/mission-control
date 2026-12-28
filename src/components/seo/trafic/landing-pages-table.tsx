@@ -12,6 +12,7 @@ import {
   type DataColumn,
 } from "@/components/seo/ui";
 import { relativeChange } from "@/components/seo/ui/delta";
+import { TableSortRow } from "@/components/seo/search-console/table-sort-row";
 import { DASH } from "@/components/seo/ui/format";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -287,20 +288,22 @@ export function LandingPagesTable({
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <DataTable
-        stickyFirstColumn
-        columns={columns}
-        rows={rows}
-        getRowId={(r) => r.key}
-        defaultSort={{ key: "clicks", direction: "desc" }}
-        searchable={{
-          placeholder: "Rechercher une page ou une requête…",
-          keys: ["path", "topQueries"],
-        }}
-        exportFileName={`trafic-organique-${slug(domain) || "site"}-${slug(periodLabel)}`}
-        caption="Analyse du trafic organique par page d'arrivée"
-        emptyLabel="Aucune page d'arrivée sur cette période."
-      />
+      <TableSortRow>
+        <DataTable
+          stickyFirstColumn
+          columns={columns}
+          rows={rows}
+          getRowId={(r) => r.key}
+          defaultSort={{ key: "clicks", direction: "desc" }}
+          searchable={{
+            placeholder: "Rechercher une page ou une requête…",
+            keys: ["path", "topQueries"],
+          }}
+          exportFileName={`trafic-organique-${slug(domain) || "site"}-${slug(periodLabel)}`}
+          caption="Analyse du trafic organique par page d'arrivée"
+          emptyLabel="Aucune page d'arrivée sur cette période."
+        />
+      </TableSortRow>
       {ga4NotSetSessions !== undefined && ga4NotSetSessions > 0 && (
         <p className="text-xs text-muted-foreground" role="status">
           {ga4NotSetSessions > 1

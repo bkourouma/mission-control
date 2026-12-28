@@ -87,7 +87,7 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
                   Score de spam
                 </Th>
               ) : null}
-              <Th>
+              <Th className="relative">
                 <span className="sr-only">Désaveu</span>
               </Th>
             </tr>

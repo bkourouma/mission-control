@@ -3,7 +3,7 @@
  * Testée dans table-logic.test.ts. Les textes d'ancre et les adresses sont des DONNÉES non fiables : jamais du HTML.
  */
 import { messageNature } from "@/components/seo/writing/message-nature";
-import { OUTAGE_TEXT, QUOTA_TEXT, REFUSED_TEXT, isDeveloperText, logHidden } from "./hidden-message";
+import { OUTAGE_TEXT, QUOTA_TEXT, REFUSED_TEXT, SESSION_TEXT, isDeveloperText, logHidden } from "./hidden-message";
 import { authorityFromRank } from "@/lib/seo/backlinks/authority";
 import type { BacklinksExportType } from "@/lib/seo/backlinks/export";
 import {
@@ -250,7 +250,7 @@ export function apiErrorMessage(error: unknown): string {
     logHidden("backlinks", error.message);
     if (error.status === 402) return "Le plafond mensuel de dépenses est atteint : aucune nouvelle comparaison payante n'est possible ce mois-ci.";
     if (error.status === 503) return OUTAGE_TEXT;
-    if (error.status === 401 || error.status === 403) return REFUSED_TEXT;
+    if (error.status === 401 || error.status === 403) return SESSION_TEXT;
     if (error.status === 429) return QUOTA_TEXT;
     if (error.status === 409) return "Cette action n'est pas possible dans l'état actuel du site.";
     return "Une erreur est survenue côté serveur. Réessayez dans un instant.";

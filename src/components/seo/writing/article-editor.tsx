@@ -258,7 +258,8 @@ export const ArticleEditor = forwardRef<ArticleEditorHandle, ArticleEditorProps>
 
   return (
     <div className={cn("min-w-0 space-y-2", className)}>
-      <div className="sticky top-14 z-10 -mx-1 md:top-0 bg-background/95 px-1 py-1 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      {/* Sous 1024 px, la barre « Menu SEO » (shell/seo-nav) occupe le haut : 45 px, 57 px au doigt, plus l'encoche. */}
+      <div className="sticky top-0 z-10 -mx-1 bg-background/95 px-1 py-1 backdrop-blur max-lg:top-[calc(env(safe-area-inset-top)+45px)] max-lg:pointer-coarse:top-[calc(env(safe-area-inset-top)+57px)] supports-[backdrop-filter]:bg-background/80">
         <EditorToolbar editor={editor} disabled={!editable} />
       </div>
       <div className={cn("min-w-0 rounded-xl border border-border bg-card focus-within:ring-2 focus-within:ring-ring/50", !editable && "opacity-90")}>

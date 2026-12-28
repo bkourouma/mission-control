@@ -279,7 +279,7 @@ const SITE_COLUMNS: DataColumn<BingSiteSummary>[] = [
     hideOnMobile: true,
     accessor: (r) => STATUS_LABEL[r.state.status] ?? r.state.status,
     render: (r) => (
-      <span className={r.state.status === "error" || r.state.status === "no-site" ? "text-urgent" : "text-muted-foreground"} title={r.state.error ?? undefined}>
+      <span className={r.state.status === "error" || r.state.status === "no-site" ? "text-urgent" : "text-muted-foreground"} title={r.state.error ? readableMessage("bing", null, r.state.error) : undefined}>
         {STATUS_LABEL[r.state.status] ?? r.state.status}
         {r.state.lastSuccessAt ? <span className="block text-xs">{new Date(r.state.lastSuccessAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> : null}
       </span>

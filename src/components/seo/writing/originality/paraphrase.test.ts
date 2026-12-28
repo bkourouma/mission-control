@@ -308,14 +308,14 @@ describe("originalityParaphraseRanges", () => {
         .decorations.find()
         .map((d) => ({ from: d.from, to: d.to, attrs: (d as unknown as { type: { attrs: Record<string, string> } }).type.attrs }));
 
-    it("décoration distincte : classe, attribut et style (ondulé, teinte bleu ciel)", () => {
+    it("décoration distincte : classe, attribut et style (ondulé, teinte « info » du thème)", () => {
       const state = stateWith({ passages: [], paraphrases: [at("chat")], expectedText });
       const decorations = found(state);
       expect(decorations).toHaveLength(1);
       expect(slice(state.doc, decorations[0])).toBe("chat");
       expect(decorations[0].attrs.class).toBe("originality-paraphrase");
       expect(decorations[0].attrs["data-originality"]).toBe("paraphrase");
-      expect(decorations[0].attrs.style).toContain("rgba(56, 189, 248");
+      expect(decorations[0].attrs.style).toContain("color-mix(in srgb, var(--info) 22%, transparent)");
       expect(decorations[0].attrs.style).toContain("wavy");
       expect(state.doc.eq(doc)).toBe(true);
     });

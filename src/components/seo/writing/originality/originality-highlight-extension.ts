@@ -20,9 +20,9 @@ interface OriginalityState extends OriginalityMeta {
   decorations: DecorationSet;
 }
 
-/** Bleu ciel translucide + soulignement ondulé : lisible en thème clair et sombre, distinct de l'ambre des passages repris. */
+/** Teinte « info » translucide + soulignement ondulé : lisible en thème clair et sombre, distinct de l'ambre des passages repris. */
 export const PARAPHRASE_STYLE =
-  "background-color: rgba(56, 189, 248, 0.22); text-decoration: underline wavy rgba(14, 165, 233, 0.9); text-underline-offset: 3px;";
+  "background-color: color-mix(in srgb, var(--info) 22%, transparent); text-decoration: underline wavy var(--info); text-underline-offset: 3px;";
 
 export const originalityHighlightPluginKey = new PluginKey<OriginalityState>("originalityHighlights");
 

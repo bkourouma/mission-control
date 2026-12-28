@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { WritingDocumentDto } from "@/lib/seo/writing/types";
 import { enregistrerMarkdown, fetchApercuMarkdown, fetchMarkdown, importerFichier } from "./markdown-api";
 import { ACCEPT_IMPORT, importPossible, LIBELLES_MARKDOWN as L, peutEnregistrerMarkdown } from "./markdown-editor-logic";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
+import { errorStatus } from "./service-error";
 
 export interface MarkdownDialogProps {
   siteId: string;
@@ -84,7 +86,7 @@ function Corps({ siteId, documentId, onSaved, onFermer }: Pick<MarkdownDialogPro
       toast.success(L.enregistreOk);
       onFermer();
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : L.erreurEnregistrement);
+      toast.error(e instanceof Error && e.message ? readableMessage("redaction", errorStatus(e), e.message) : L.erreurEnregistrement);
       setAction(null);
     }
   };
@@ -101,7 +103,7 @@ function Corps({ siteId, documentId, onSaved, onFermer }: Pick<MarkdownDialogPro
       toast.success(L.importeOk);
       onFermer();
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : L.erreurEnregistrement);
+      toast.error(e instanceof Error && e.message ? readableMessage("redaction", errorStatus(e), e.message) : L.erreurEnregistrement);
       setAction(null);
     }
   };

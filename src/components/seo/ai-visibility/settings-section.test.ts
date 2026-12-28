@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AiVisibilitySettingsView, describeFullRunCost } from "./ai-visibility-settings-section";
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el).replace(/[  ]/g, " ");
@@ -18,6 +18,14 @@ describe("AiVisibilitySettingsView", () => {
     expect(h).toContain("Service d&#x27;IA non activé");
     expect(h).toContain("Pas de clé.");
     expect(h).toContain("Aucune question active");
+  });
+  it("message réel du serveur (src/lib/seo/ai/client.ts) : ni variable ni fichier .env à l'écran", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const message = "L'IA n'est pas configurée : ajoutez la clé OPENROUTER_API_KEY dans le fichier .env du serveur, puis redémarrez l'application.";
+    const h = html(createElement(AiVisibilitySettingsView, { siteId: "s1", models, ai: { configured: false, message }, activePrompts: 0 }));
+    expect(h).toContain("demandez à la personne qui l&#x27;a installée de l&#x27;activer");
+    expect(h).not.toMatch(/OPENROUTER|\.env/);
+    warn.mockRestore();
   });
   it("coût : pluriels", () => {
     expect(describeFullRunCost(1, ["perplexity/sonar"])).toContain("1 question × 1 modèle, soit 1 appel");

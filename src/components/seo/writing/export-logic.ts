@@ -3,6 +3,7 @@
  */
 import type { ExportFormat } from "./api-types";
 import { errorStatus } from "./service-error";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 export const EXPORT_FORMAT_LABELS: Record<ExportFormat, string> = {
   docx: "Exporter en Word (.docx)",
@@ -44,7 +45,7 @@ export function exportErrorMessage(error: unknown, format: ExportFormat): string
   if (!message || message.length > 400 || /^Erreur( \d+)?$/.test(message)) {
     return errorStatus(error) === 501 ? "Cet export n'est pas disponible pour le moment." : generic;
   }
-  return message;
+  return readableMessage("redaction", errorStatus(error), message);
 }
 
 /** Télécharge un fichier dans le navigateur : lien temporaire `<a download>`, puis libération de l'adresse. */

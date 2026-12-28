@@ -2,6 +2,8 @@
  * Historique des versions d'un document (logique pure, sans React ni réseau).
  */
 import { WRITING_VERSION_KIND_LABELS, type WritingVersionKind, type WritingVersionSummary } from "@/lib/seo/writing/types";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
+import { errorStatus } from "./service-error";
 
 /** Nombre maximal de versions conservées par document. */
 export const MAX_VERSIONS = 50;
@@ -126,5 +128,5 @@ export function versionsErrorMessage(error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback;
   const message = error.message.trim();
   if (!message || message.length > 400 || /^Erreur( \d+)?$/.test(message)) return fallback;
-  return message;
+  return readableMessage("redaction", errorStatus(error), message);
 }

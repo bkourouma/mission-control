@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/api-client";
 import { countWordsInHtml } from "@/lib/seo/writing/types";
 import { formatDollars } from "./ai-settings-logic";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 /** Logique pure du panneau de génération d'article : activation, cadence, nettoyage du HTML, devis, textes. */
 
@@ -97,7 +98,8 @@ export interface GenerationErrorView {
 /** Erreur de génération à présenter à part : article incomplet. Nul pour toute autre erreur (encart d'erreur ordinaire). */
 export function describeGenerationError(error: unknown): GenerationErrorView | null {
   if (!(error instanceof ApiError) || error.status !== ARTICLE_INCOMPLETE_STATUS) return null;
-  const message = error.message.trim() || "L'article est incomplet : la limite de longueur a été atteinte avant la fin. Le texte reçu est conservé.";
+  const received = error.message.trim();
+  const message = received ? readableMessage("redaction", error.status, received) : "L'article est incomplet : la limite de longueur a été atteinte avant la fin. Le texte reçu est conservé.";
   return { kind: "incomplete", title: "Article incomplet", message };
 }
 

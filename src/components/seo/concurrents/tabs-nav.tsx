@@ -1,6 +1,4 @@
-import Link from "next/link";
-import { ScrollRow } from "@/components/ui/scroll-row";
-import { cn } from "@/lib/utils";
+import { SubTabs } from "@/components/seo/shell/sub-tabs";
 import { concurrentsHref, type ConcurrentView, type ConcurrentsParams } from "./params";
 
 const TABS: ReadonlyArray<{ id: ConcurrentView; label: string }> = [
@@ -13,31 +11,8 @@ const TABS: ReadonlyArray<{ id: ConcurrentView; label: string }> = [
   { id: "pages", label: "Nouvelles pages" },
 ];
 
-/** Sous-onglets de l'écran Concurrents : de vrais liens, en rangée défilante sur téléphone (l'onglet actif reste visible). */
+/** Sous-onglets de l'écran Concurrents : de vrais liens, présentés comme ceux des autres sections. */
 export function ConcurrentsTabsNav({ siteId, state }: { siteId: string; state: ConcurrentsParams }) {
-  return (
-    <nav aria-label="Vues de l'écran Concurrents" className="min-w-0">
-      <ScrollRow contentClassName="lg:w-full">
-        <ul className="flex grow gap-1 lg:flex-wrap rounded-lg bg-muted/60 p-1">
-          {TABS.map((t) => {
-            const active = t.id === state.vue;
-            return (
-              <li key={t.id} className="shrink-0">
-                <Link
-                  href={concurrentsHref(siteId, state, { vue: t.id })}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "flex items-center justify-center rounded-md border border-transparent px-3 py-1.5 text-[0.8125rem] whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
-                    active && "border-border-strong bg-surface-raised font-medium text-foreground shadow-xs dark:bg-accent",
-                  )}
-                >
-                  {t.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </ScrollRow>
-    </nav>
-  );
+  const tabs = TABS.map((t) => ({ ...t, href: concurrentsHref(siteId, state, { vue: t.id }) }));
+  return <SubTabs label="Vues de l'écran Concurrents" tabs={tabs} active={state.vue} />;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
+import { CodedApiError } from "./api-errors";
 import type { KeywordListItemDto, KeywordListSummary } from "@/lib/seo/keywords-research/types";
 import { DEMO_LISTS } from "./keywords-demo";
 import {
@@ -42,6 +43,9 @@ const LISTS = [
   list("2", "Idées de blog", ["blog"], "2026-10-21T12:00:00.000Z"),
   list("3", "Écoles", ["blog", "local"], "2026-09-01T12:00:00.000Z"),
 ];
+
+// Recopie de `MAX_ITEMS_PER_LIST` (src/lib/seo/keywords-research/lists.ts, module serveur non importé ici).
+const MAX_ITEMS_PER_LIST = 5000;
 
 describe("étiquettes", () => {
   it("découpe sur virgules, points-virgules et retours à la ligne, normalise", () => {
@@ -120,6 +124,17 @@ describe("validation", () => {
     expect(describeListError(new ApiError(404, "Liste introuvable."))).toEqual({ field: "general", message: "Liste introuvable." });
     expect(describeListError(new ApiError(500, "Erreur 500")).message).toContain("Réessayez");
     expect(describeListError(new Error("x")).field).toBe("general");
+  });
+  // Messages et codes recopiés de src/lib/seo/keywords-research/lists.ts et route-helpers.ts.
+  it.each([
+    ["list_name_taken", "Une liste porte déjà ce nom : choisissez-en un autre.", "name", DUPLICATE_NAME_MESSAGE],
+    ["list_full", "Limite de 100 listes atteinte : supprimez-en une avant d'en créer une autre.", "general", null],
+    ["list_full", `Limite de ${MAX_ITEMS_PER_LIST} mots-clés par liste atteinte : retirez-en avant d'en ajouter d'autres.`, "general", null],
+    ["site_archived", "Ce site est archivé : désarchivez-le pour modifier ses mots-clés.", "general", null],
+  ])("409 %s : la cause dite par le serveur, avec l'un ou l'autre client", (code, message, field, shown) => {
+    for (const error of [new CodedApiError(409, message, code), new ApiError(409, message, code)]) {
+      expect(describeListError(error)).toEqual({ field, message: shown ?? message });
+    }
   });
   it("confirmation de suppression", () => {
     const text = deleteConfirmation();

@@ -55,7 +55,7 @@ const TREE: KeywordCluster[] = [
 ];
 
 describe("IdeasFilters", () => {
-  it("vide : champs, légende des niveaux, réinitialisation désactivée, panneau replié sur mobile", () => {
+  it("vide : champs, légende des niveaux, panneau replié par défaut à toutes les largeurs", () => {
     const h = html(createElement(IdeasFilters, { value: {}, onChange: noop }));
     expect(h).toContain("Volume mensuel");
     expect(h).toContain("Difficulté (0 à 100)");
@@ -70,10 +70,11 @@ describe("IdeasFilters", () => {
     expect(h).toContain("Au moins un élément");
     expect(h).toContain("Appliquer");
     expect(h).toContain("Filtres (0)");
-    expect(h).toContain("aucun actif");
+    expect(h).toContain("Aucun actif");
     expect(h).toContain('aria-expanded="false"');
     expect(h).toMatch(/aria-controls="[^"]+-panel"/);
-    expect(h).toMatch(/<button[^>]*disabled=""[^>]*>Réinitialiser/);
+    expect(h).not.toContain("Réinitialiser"); // rien à réinitialiser tant que rien n’est ouvert ni actif
+    expect(h).toMatch(/<form[^>]*class="[^"]*\bhidden\b/);
     expect(h).not.toContain('role="alert"');
   });
   it("une case par intention et par élément de la page de résultats", () => {
@@ -82,7 +83,7 @@ describe("IdeasFilters", () => {
     expect(h.match(/type="checkbox"/g)).toHaveLength(4 + 7);
     expect(h).toContain("AI Overview");
   });
-  it("filtres actifs : compteur, valeurs, puces, cases cochées, réinitialisation active", () => {
+  it("filtres actifs : panneau ouvert à l'arrivée, compteur, valeurs, puces, cases cochées, réinitialisation active", () => {
     const value: KeywordFilter = {
       volumeMin: 100,
       cpcMax: 2.5,
@@ -95,6 +96,8 @@ describe("IdeasFilters", () => {
     const h = html(createElement(IdeasFilters, { value, onChange: noop }));
     expect(h).toContain("Filtres (6)");
     expect(h).toContain("6 actifs");
+    expect(h).toContain('aria-expanded="true"');
+    expect(h).not.toMatch(/<form[^>]*class="[^"]*\bhidden\b/);
     expect(h).toContain('value="100"');
     expect(h).toContain('value="2,5"');
     expect(h).toContain("Retirer le mot « prix »");
@@ -136,10 +139,14 @@ describe("IdeasFiltersView", () => {
     expect(h).toMatch(/<form[^>]*class="[^"]*\bblock\b/);
     expect(h).not.toMatch(/<form[^>]*class="[^"]*\bhidden\b/);
   });
-  it("replié : panneau masqué sous 1024 px, toujours visible à partir de « lg » (le bouton n'y est plus affiché)", () => {
+  it("replié : panneau masqué à toutes les largeurs, bouton toujours affiché", () => {
     const h = html(createElement(IdeasFiltersView, viewProps({ open: false })));
-    expect(h).toMatch(/<form[^>]*class="[^"]*lg:block[^"]*\bhidden\b/);
-    expect(h).toMatch(/<div class="[^"]*\blg:hidden\b[^"]*"><button[^>]*aria-expanded="false"/);
+    expect(h).toMatch(/<form[^>]*class="[^"]*\bhidden\b/);
+    expect(h).not.toMatch(/lg:(block|hidden)/);
+    expect(h).toMatch(/<button[^>]*aria-expanded="false"/);
+  });
+  it("ouvert sans filtre actif : réinitialisation présente mais désactivée", () => {
+    expect(html(createElement(IdeasFiltersView, viewProps({ open: true })))).toMatch(/<button[^>]*disabled=""[^>]*>Réinitialiser/);
   });
   it("limite de 20 mots atteinte : champ désactivé", () => {
     const words = Array.from({ length: 20 }, (_, i) => `mot${i}`);

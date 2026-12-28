@@ -16,6 +16,7 @@ import {
   type KeywordListItemDto,
   type KeywordListSummary,
 } from "@/lib/seo/keywords-research/types";
+import { errorCode } from "./api-errors";
 import { dataDateLabel } from "./keyword-format";
 import type { KeywordExportRequest } from "./api-types";
 import { masked, plainMessage } from "@/components/seo/ai-visibility/masked-message";
@@ -123,10 +124,15 @@ export const DUPLICATE_NAME_MESSAGE = "Une liste porte déjà ce nom.";
 
 export type ListErrorView = { field: "name"; message: string } | { field: "general"; message: string };
 
-/** Erreur d'API de création ou de modification : 409 sous le champ du nom, le reste en message général. */
+/**
+ * Erreur d'API de création ou de modification : nom déjà pris (ou saisie refusée) sous le champ du nom, le reste en message
+ * général. Un 409 dit aussi « liste pleine » ou « site archivé » : le code du serveur les distingue.
+ */
 export function describeListError(error: unknown): ListErrorView {
   if (error instanceof ApiError) {
-    if (error.status === 409) return { field: "name", message: DUPLICATE_NAME_MESSAGE };
+    // Le code est porté par `errorCode` (client commun) ou par `code` (client des mots-clés).
+    const code = error.errorCode ?? errorCode(error);
+    if (error.status === 409 && (!code || code === "list_name_taken")) return { field: "name", message: DUPLICATE_NAME_MESSAGE };
     if (error.status === 400 && error.message.trim()) return { field: "name", message: plainMessage(error.message.trim()) ?? "" };
     const message = error.message.trim();
     if (message && message.length <= 400 && !/^Erreur \d{3}$/.test(message)) return { field: "general", message: plainMessage(message) ?? message };

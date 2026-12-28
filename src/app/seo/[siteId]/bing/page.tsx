@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Archive, Hourglass, KeyRound, SearchX } from "lucide-react";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 import { BingCrawlTrend, BingIssuesTable, BingStatsTable, BingSyncButton, BingTrafficTrend } from "@/components/seo/bing/bing-client";
 import { BingAdviceList, BingPeriodLinks, Panel } from "@/components/seo/bing/bing-server";
 import { EmptyState } from "@/components/seo/ui/empty-state";
@@ -44,7 +45,7 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
   const errorBanner =
     state.status === "error" && state.error ? (
       <Alert variant="error" title="La dernière collecte a échoué">
-        {state.error}
+        {readableMessage("bing", null, state.error)}
       </Alert>
     ) : null;
   const shell = (children: React.ReactNode) => (
@@ -86,7 +87,7 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
         <div className="rounded-xl border border-border bg-card p-3">
           <p className="font-medium">Soumission d&apos;URL à Bing</p>
           <p className="text-muted-foreground">
-            {v.quota.daily !== null ? `${formatCount(v.quota.daily)} URL encore soumettables aujourd'hui${v.quota.monthly !== null ? `, ${formatCount(v.quota.monthly)} ce mois-ci` : ""}.` : "Quota inconnu."}
+            {v.quota.daily !== null ? `${formatCount(v.quota.daily)} URL encore ${v.quota.daily > 1 ? "soumettables" : "soumettable"} aujourd'hui${v.quota.monthly !== null ? `, ${formatCount(v.quota.monthly)} ce mois-ci` : ""}.` : "Quota inconnu."}
           </p>
         </div>
       </div>
@@ -190,7 +191,7 @@ export default async function SeoBingPage({ params, searchParams }: PageProps<"/
           label="Bing / Google"
           help="Clics Bing rapportés aux clics Google (Search Console) sur la même période."
           value={v.google && v.google.clicks > 0 ? formatPercent(v.totals.clicks / v.google.clicks, 1) : "—"}
-          hint={v.google ? `${formatCount(v.totals.clicks)} clics Bing pour ${formatCount(v.google.clicks)} Google` : "Search Console non reliée ou sans donnée"}
+          hint={v.google ? `${formatCount(v.totals.clicks)} ${v.totals.clicks > 1 ? "clics" : "clic"} Bing pour ${formatCount(v.google.clicks)} Google` : "Search Console non reliée ou sans donnée"}
         />
       </section>
 

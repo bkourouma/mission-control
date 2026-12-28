@@ -5,6 +5,7 @@
 import type { GscCtrPoint, GscDimension, GscMetricDelta, GscMetricKey, GscSyncState, GscTrendPoint } from "@/lib/seo/gsc-queries-types";
 import type { BrandMode } from "@/lib/seo/gsc-brand";
 import type { TrendPoint } from "@/lib/seo/types";
+import { googleMessage } from "./google-message";
 
 // ── Pays ─────────────────────────────────────────────────────
 
@@ -169,7 +170,8 @@ export function describeSync(
   }
 
   if (latest?.status === "FAILED") {
-    lines.push(latest.error?.trim() || "La collecte a échoué sans précision. Réessayez dans quelques instants.");
+    const failure = latest.error?.trim();
+    lines.push(failure ? googleMessage(failure) : "La collecte a échoué sans précision. Réessayez dans quelques instants.");
     if (successLine) lines.push(successLine);
     return { tone: "error", title: "La dernière collecte a échoué", lines, polling: false, canRetry };
   }
@@ -189,7 +191,7 @@ export function describeSync(
 export function syncErrorMessage(status: number, body: unknown): string {
   if (body && typeof body === "object" && "error" in body) {
     const e = (body as { error: unknown }).error;
-    if (typeof e === "string" && e.trim()) return e;
+    if (typeof e === "string" && e.trim()) return googleMessage(e, status);
   }
   if (status === 409) return "Une collecte est déjà en cours.";
   if (status === 503) return "La collecte n'est pas disponible : la connexion à Search Console n'est pas configurée.";

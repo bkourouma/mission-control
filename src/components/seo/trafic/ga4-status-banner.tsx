@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { formatDayFr } from "@/lib/seo/period";
 import type { Ga4Status } from "@/lib/seo/traffic-types";
 import { cn } from "@/lib/utils";
+import { googleMessage } from "@/components/seo/search-console/google-message";
 
 type Level = "info" | "warning" | "error";
 
@@ -101,7 +102,7 @@ export function Ga4StatusBanner({
       title = `La dernière collecte GA4 a échoué (tentative ${Math.min(run?.attempts ?? 1, MAX_ATTEMPTS)} sur ${MAX_ATTEMPTS})`;
       body = (
         <>
-          {run?.error ? `${run.error} ` : ""}Une nouvelle tentative est prévue
+          {run?.error ? `${googleMessage(run.error)} ` : ""}Une nouvelle tentative est prévue
           automatiquement. Les chiffres affichés sont ceux de la dernière
           collecte réussie.
         </>
@@ -112,7 +113,7 @@ export function Ga4StatusBanner({
       title = "La collecte GA4 est en échec";
       body = (
         <>
-          {run?.error ? `${run.error} ` : ""}Les {run?.attempts ?? MAX_ATTEMPTS} tentatives ont
+          {run?.error ? `${googleMessage(run.error)} ` : ""}Les {run?.attempts ?? MAX_ATTEMPTS} tentatives ont
           échoué : vérifiez l&apos;identifiant de propriété et l&apos;accès du
           compte Google dans les Paramètres, puis la collecte reprendra à la
           prochaine heure. {settings}

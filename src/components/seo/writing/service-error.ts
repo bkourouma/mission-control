@@ -1,10 +1,11 @@
+import { errorCode } from "@/components/seo/keywords-research/api-errors";
 import { ApiError } from "@/lib/api-client";
 import { isTechnicalText, messageNature } from "./message-nature";
 
 /**
  * Lecture d'une erreur d'API par les écrans de la recherche de mots-clés et de la rédaction (logique pure).
  * 402 = plafond de dépense atteint (ou crédit épuisé chez le fournisseur, si le message le dit), 503 = service non
- * configuré ; tout le reste est une erreur ordinaire dont on affiche le message français renvoyé par le serveur. Aucune clé
+ * configuré seulement si le serveur le dit (code `not_configured` ou phrase reconnue) ; tout le reste est une erreur ordinaire dont on affiche le message français renvoyé par le serveur. Aucune clé
  * ni donnée interne n'apparaît jamais dans ces textes.
  */
 
@@ -107,16 +108,6 @@ function safeMessage(error: unknown, service: PaidService): string | null {
   return message;
 }
 
-/**
- * Un 503 du serveur veut dire « service non configuré », sauf si son message dit autre chose (panne, refus, texte technique
- * inconnu) ou s'il n'en a pas parce qu'il vient d'un intermédiaire (« Erreur 503 »).
- */
-function isNotConfigured503(message: string): boolean {
-  const nature = messageNature(message);
-  if (nature !== "unknown") return nature === "config";
-  return !BARE_STATUS.test(message) && !isTechnicalMessage(message);
-}
-
 /** Décrit une erreur pour l'affichage. Le message du serveur est repris tel quel quand il existe (il est en français et sans secret). */
 export function describeServiceError(error: unknown, service: PaidService): ServiceErrorInfo {
   const status = errorStatus(error);
@@ -130,8 +121,19 @@ export function describeServiceError(error: unknown, service: PaidService): Serv
     return { kind: "cap_reached", title: TITLES[service].cap_reached, message: message ?? DEFAULT_MESSAGES[service].cap_reached, settingsAnchor: service === "ai" ? "ia" : "releves" };
   }
   if (status === 503) {
-    if (isNotConfigured503(raw)) {
+    // Un 503 peut venir d'un intermédiaire : « non configuré » seulement si le code ou la phrase du serveur le dit.
+    const code = error instanceof ApiError ? (error.errorCode ?? errorCode(error)) : null;
+    const nature = messageNature(raw);
+    if (code === "not_configured" || nature === "config") {
       return { kind: "not_configured", title: TITLES[service].not_configured, message: message ?? DEFAULT_MESSAGES[service].not_configured, settingsAnchor: service === "ai" ? "ia" : "releves" };
+    }
+    // Texte ni codé ni reconnu : il reste dans la console, aucune cause n'est avancée.
+    if (!code && nature === "unknown" && raw && !BARE_STATUS.test(raw)) {
+      if (!isTechnicalMessage(raw) && !warned.has(raw)) {
+        warned.add(raw);
+        console.warn("[service] message non reconnu masqué à l'écran :", raw);
+      }
+      return { kind: "other", title: OTHER_TITLE, message: FALLBACK_MESSAGE, settingsAnchor: null };
     }
     return { kind: "other", title: OTHER_TITLE, message: message ?? TEMPORARY_FAILURE_MESSAGE, settingsAnchor: null };
   }

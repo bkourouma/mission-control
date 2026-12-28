@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import { CodedApiError } from "@/components/seo/keywords-research/api-errors";
 import { ApiError } from "@/lib/api-client";
 import { DataForSeoNotConfiguredError, translateApiError } from "@/lib/dataforseo/errors";
 import { aiErrorFromHttp } from "@/lib/seo/ai/errors";
+import { CITY_NOT_CONFIGURED_MESSAGE } from "@/lib/seo/keyword-location";
+import { STRATEGY_NOT_CONFIGURED_MESSAGE } from "@/lib/seo/keywords-research/strategy-run";
+import { NOT_CONFIGURED_MESSAGE } from "@/lib/seo/rank-collect";
 import * as M from "./server-messages.fixtures";
 import { AUTH_REFUSED_MESSAGE, CREDIT_EXHAUSTED_MESSAGE, TEMPORARY_FAILURE_MESSAGE, describeServiceError, isTechnicalMessage, readableMessage } from "./service-error";
 
@@ -17,8 +21,41 @@ describe("describeServiceError : textes du service de mots-clés (labs)", () => 
     expect(info.settingsAnchor).toBe("releves");
   });
 
-  it("service non configuré (503) sans message serveur : pas de nom de variable ni de fichier .env", () => {
-    const info = describeServiceError(new ApiError(503, ""), "labs");
+  it("503 sans code ni phrase reconnue : jamais « non configuré », l'original reste dans la console", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(describeServiceError(new ApiError(503, ""), "labs")).toEqual({ kind: "other", title: "Action impossible", message: TEMPORARY_FAILURE_MESSAGE, settingsAnchor: null });
+    expect(describeServiceError(new ApiError(503, "upstream connect error"), "ai")).toEqual({
+      kind: "other",
+      title: "Action impossible",
+      message: "Une erreur est survenue. Réessayez dans un instant.",
+      settingsAnchor: null,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.any(String), "upstream connect error");
+    warn.mockRestore();
+  });
+
+  it("503 : toutes les phrases « non configuré » réelles du serveur sont reconnues, avec ou sans code", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const messages = [
+      ...M.NOT_CONFIGURED,
+      ...M.NOT_CONFIGURED_OTHER,
+      CITY_NOT_CONFIGURED_MESSAGE, // src/lib/seo/keyword-location.ts
+      STRATEGY_NOT_CONFIGURED_MESSAGE, // src/lib/seo/keywords-research/strategy-run.ts
+      NOT_CONFIGURED_MESSAGE, // src/lib/seo/rank-collect.ts
+      // src/lib/seo/originality/quote.ts
+      "DataForSEO n'est pas configuré et ce site n'a pas d'autre texte à comparer : ajoutez les identifiants DataForSEO ou rédigez d'autres textes.",
+      // recherche-reponse.ts et keywords-api.ts (replis)
+      "DataForSEO n'est pas configuré.",
+      "Les identifiants DataForSEO ne sont pas configurés sur le serveur.",
+    ];
+    for (const m of messages) expect(describeServiceError(new ApiError(503, m), "labs").kind, m).toBe("not_configured");
+    expect(describeServiceError(new ApiError(503, "", "not_configured"), "ai").title).toBe("IA non configurée");
+    expect(describeServiceError(new CodedApiError(503, "", "not_configured"), "labs").kind).toBe("not_configured");
+    warn.mockRestore();
+  });
+
+  it("service non configuré (503, code) sans message serveur : pas de nom de variable ni de fichier .env", () => {
+    const info = describeServiceError(new ApiError(503, "", "not_configured"), "labs");
     expect(info.kind).toBe("not_configured");
     expect(info.title).toBe("Recherche de mots-clés non activée");
     expect(info.message).toBe(

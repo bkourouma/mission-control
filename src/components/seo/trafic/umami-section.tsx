@@ -13,6 +13,7 @@ import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { DASH } from "@/components/seo/ui/format";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import { cn } from "@/lib/utils";
+import { umamiMessage } from "./umami-message";
 
 /** Charge la section Umami (une seule requête partagée entre la section et la carte d'indicateur). */
 function useUmamiSection(siteId: string, periodQuery: string) {
@@ -93,7 +94,7 @@ export function UmamiSection({ siteId, periodQuery, markers }: { siteId: string;
       ) : data.state === "NOT_CONFIGURED" ? (
         <Notice title="La mesure d'audience Umami n'est pas encore installée" text="Demandez à la personne qui administre le tableau de bord de le relier à Umami : les visites s'afficheront ensuite ici." />
       ) : data.state === "UNAVAILABLE" ? (
-        <Notice title="Umami est indisponible" text={data.message} action={<RetryButton onClick={() => void refetch()} busy={isFetching} />} />
+        <Notice title="Umami est indisponible" text={umamiMessage(data.message)} action={<RetryButton onClick={() => void refetch()} busy={isFetching} />} />
       ) : (
         <UmamiContent data={data} markers={markers} />
       )}

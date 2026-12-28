@@ -30,7 +30,7 @@ function MoverList({ title, movers, dimension, tone }: { title: string; movers: 
             const label = dimension === "page" ? pagePath(m.key) : m.key;
             return (
               <li key={m.key} className="flex items-center gap-2 py-1.5 text-sm">
-                <span className="min-w-0 flex-1 truncate" title={m.key}>
+                <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere" title={m.key}>
                   {label}
                 </span>
                 <span className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">
@@ -61,9 +61,9 @@ export function Movers({ queries, pages }: { queries: GscMovers; pages: GscMover
   const base = useTabIds();
   const data = dim === "query" ? queries : pages;
   return (
-    <div className="min-w-0 space-y-3">
+    <div className="@container min-w-0 space-y-3">
       <SegmentedTabs base={base} label="Hausses et baisses par" items={ITEMS} value={dim} onChange={setDim} className="w-fit" />
-      <div {...tabPanelProps(base, dim)} className="grid min-w-0 gap-3 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:grid-cols-2">
+      <div {...tabPanelProps(base, dim)} className="grid min-w-0 gap-3 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 @min-[57rem]:grid-cols-2">
         <MoverList title="Plus fortes hausses" movers={data.gains} dimension={dim} tone="good" />
         <MoverList title="Plus fortes baisses" movers={data.losses} dimension={dim} tone="bad" />
       </div>

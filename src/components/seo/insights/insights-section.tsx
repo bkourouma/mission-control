@@ -20,5 +20,5 @@ export async function InsightsSection({ siteId, latest }: { siteId: string; late
 
 /** Squelette de chargement de la section. */
 export function InsightsSkeleton() {
-  return <Skeleton className="h-48 w-full rounded-xl" aria-busy="true" />;
+  return <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" />;
 }

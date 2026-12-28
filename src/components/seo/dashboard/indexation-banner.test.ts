@@ -73,6 +73,14 @@ describe("HomeIndexationBanner (vue d'ensemble)", () => {
     expect(html).toContain('href="/seo/operations?site=site%201#indexation"');
   });
 
+  it("part : le bandeau et l'invitation se placent séparément sans doublon", () => {
+    const rendre = (s: ReturnType<typeof status>, part: "banner" | "invite") => renderToStaticMarkup(createElement(HomeIndexationBanner, { status: s, part }));
+    expect(rendre(status(), "banner")).toContain('role="alert"');
+    expect(rendre(status(), "invite")).toBe("");
+    expect(rendre(status([]), "banner")).toBe("");
+    expect(rendre(status([]), "invite")).toContain("Lancer l’inspection");
+  });
+
   it("inspecté sans verdict communiqué : rien", () => {
     expect(render(status([{ ...STORED, verdict: "VERDICT_UNSPECIFIED" }]))).toBe("");
   });

@@ -1,11 +1,9 @@
-import { formatVital, vitalTone } from "@/components/seo/audit/speed/speed-logic";
+import { VITAL_PLAIN_NAMES, formatVital, vitalTone } from "@/components/seo/audit/speed/speed-logic";
 import { RatingBadge } from "@/components/seo/audit/speed/rating-badge";
-import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { VITAL_RATING_LABELS, rateVital, type VitalMetric, type VitalRating } from "@/lib/seo/audit/types-speed";
 import type { OverviewLinks } from "@/lib/seo/dashboard-overview";
 import type { SpeedBlock as SpeedBlockData } from "@/lib/seo/dashboard-types";
-import { cn } from "@/lib/utils";
-import { OverviewPanel } from "./overview-panel";
+import { OverviewMetric, OverviewPanel } from "./overview-panel";
 import { SpeedBlock, speedNotes } from "./speed-block";
 
 const TONE_TEXT = { good: "text-ok", warn: "text-high", bad: "text-urgent" } as const;
@@ -16,6 +14,14 @@ type OkSpeed = Extract<SpeedBlockData, { state: "OK" }>;
 function ratingOf(metric: VitalMetric, value: number | null): VitalRating | null {
   return value === null ? null : rateVital(metric, value);
 }
+
+/** Nom en clair et explication de chaque indicateur technique. */
+const METRIC_HELP: Partial<Record<VitalMetric, { name: string; help: string }>> = {
+  lcp: { name: VITAL_PLAIN_NAMES.lcp, help: "Temps avant que le plus gros élément de la page apparaisse. Plus court = mieux." },
+  inp: { name: VITAL_PLAIN_NAMES.inp, help: "Temps de réaction quand le visiteur touche ou clique. Plus court = mieux." },
+  cls: { name: VITAL_PLAIN_NAMES.cls, help: "Mesure les éléments qui bougent pendant le chargement. Plus petit = mieux." },
+  labScore: { name: "Sur 100", help: "Note sur 100 donnée par le test automatique de Google. Plus haut = mieux." },
+};
 
 /** Les quatre indicateurs de l'accueil, avec la note de chacun (la couleur s'ajoute au libellé, elle n'est jamais seule). */
 export function speedIndicators(block: OkSpeed): { metric: VitalMetric; label: string; value: string; rating: VitalRating | null }[] {
@@ -44,20 +50,27 @@ export function OverviewSpeed({ block, links }: { block: SpeedBlockData | null; 
             {block.rating && <RatingBadge rating={block.rating} />}
             <p className="text-xs text-muted-foreground">{speedNotes(block)}</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3">
             {speedIndicators(block).map((item) => (
-              <KpiCard
+              <OverviewMetric
                 key={item.metric}
                 label={item.label}
+                help={METRIC_HELP[item.metric]?.help}
                 value={item.value}
-                hint={item.rating ? VITAL_RATING_LABELS[item.rating] : "Pas de donnée"}
-                className={cn(item.rating && TONE_TEXT[vitalTone(item.rating)])}
-              />
+                valueClassName={item.rating ? TONE_TEXT[vitalTone(item.rating)] : undefined}
+              >
+                <p className="type-caption text-muted-foreground">
+                  {METRIC_HELP[item.metric]?.name} : {item.rating ? VITAL_RATING_LABELS[item.rating] : "Pas de donnée"}
+                </p>
+              </OverviewMetric>
             ))}
           </div>
+          {speedIndicators(block).some((item) => item.rating !== null && item.rating !== "good") && (
+            <p className="type-caption text-muted-foreground">À faire : ouvrez « Voir la vitesse » pour savoir quoi améliorer en priorité.</p>
+          )}
         </div>
       ) : (
-        <SpeedBlock block={block} href={links.speed} />
+        <SpeedBlock block={block} />
       )}
     </OverviewPanel>
   );

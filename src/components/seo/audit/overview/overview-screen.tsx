@@ -80,9 +80,9 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
         <ScoreTrend points={data.scorePoints} />
       </section>
 
-      <section className="space-y-3" aria-label="Répartitions">
+      <section className="@container space-y-3" aria-label="Répartitions">
         <SectionHeader as="h2" title="Répartitions" description="Comment se répartissent les pages explorées." />
-        <div className="grid min-w-0 gap-3 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-3 @2xl:grid-cols-3">
           {data.distributions.map((d) => (
             <DistributionBars key={d.id} distribution={d} />
           ))}

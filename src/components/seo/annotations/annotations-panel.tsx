@@ -46,11 +46,17 @@ export function AnnotationsPanel({ siteId, annotations, readOnly = false, classN
     if (ok) setForm(null);
   }
 
-  /** Rejette en cas d'échec : la confirmation reste ouverte (le message d'erreur est aussi affiché en notification). */
+  /** Sans `run` : un échec remonte à la confirmation, seule à l'afficher. */
   async function remove() {
     if (!removing) return;
-    const ok = await run(() => deleteAnnotationRequest(siteId, removing.id), "Annotation supprimée");
-    if (!ok) throw new Error("annotation");
+    setBusy(true);
+    try {
+      await deleteAnnotationRequest(siteId, removing.id);
+      toast.success("Annotation supprimée");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
   }
 
   const visibles = annotations.slice(0, VISIBLE_COUNT);
@@ -131,7 +137,7 @@ export function AnnotationsPanel({ siteId, annotations, readOnly = false, classN
         title="Supprimer cette annotation ?"
         description={removing ? `« ${removing.label} » ne sera plus marquée sur les courbes${removing.scope === "all" ? ", pour aucun site" : ""}. Cette action est définitive.` : "Cette action est définitive."}
         confirmLabel="Supprimer"
-        errorMessage="La suppression a échoué. Réessayez."
+        errorMessage={(err) => `La suppression de l'annotation a échoué. ${annotationErrorMessage(err)}`}
         onConfirm={remove}
       />
     </section>

@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
-import { confirmFailure, SETUP_OFFLINE } from "./auth-messages";
+import { confirmFailure, SETUP_OFFLINE, setupFailure } from "./auth-messages";
 
 type Begin = { secret: string; qr: string };
 
@@ -46,7 +46,7 @@ export function Setup2fa() {
         hardNavigate("/");
         return;
       }
-      if (!res.ok || !data.secret || !data.qr) return setError("Impossible de préparer l'activation. Réessayez dans un instant.");
+      if (!res.ok || !data.secret || !data.qr) return setError(setupFailure(res.status, data.error));
       setBegin({ secret: data.secret, qr: data.qr });
     } catch {
       setError(SETUP_OFFLINE);

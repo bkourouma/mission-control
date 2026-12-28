@@ -1,5 +1,6 @@
 "use client";
 
+import { useElementSheet } from "@/components/use-element-actions";
 import {
   closestCorners,
   DndContext,
@@ -83,6 +84,8 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
   const [editProject, setEditProject] = useState(false);
   const [drag, setDrag] = useState<Columns | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Projet supprimé : on quitte son tableau, seulement s'il est encore affiché.
+  useElementSheet(`project:${projectId}`, () => router.push("/projects"));
   /** Colonne affichée sur téléphone (les autres sont masquées sous « md »). */
   const [column, setColumn] = useState<CardStatus>("TODO");
 
@@ -363,7 +366,7 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
           draft={{ status: cardDialog.status }}
         />
       )}
-      <ProjectDialog open={editProject} onOpenChange={setEditProject} project={project} onDeleted={() => router.push("/projects")} />
+      <ProjectDialog open={editProject} onOpenChange={setEditProject} project={project} />
     </PageShell>
   );
 }

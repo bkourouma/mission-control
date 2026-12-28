@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { Lightbulb, MonitorPlay, Plus, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
@@ -338,7 +339,7 @@ function Competitors({ competitors, owned, canAdd }: { competitors: ChannelCardD
                     title={`Retirer « ${c.title} » de la veille ?`}
                     description="Ses relevés seront effacés du tableau de bord (rien n'est modifié sur YouTube)."
                     confirmLabel="Retirer la chaîne"
-                    errorMessage={(err) => (err as Error).message}
+                    errorMessage={failureMessage("Le retrait de la chaîne a échoué.")}
                     onConfirm={() => remove(c)}
                   />
                 </TableCell>

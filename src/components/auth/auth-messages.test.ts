@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmFailure, LOGIN_OFFLINE, loginFailure, SETUP_OFFLINE } from "./auth-messages";
+import { confirmFailure, LOGIN_OFFLINE, loginFailure, SETUP_OFFLINE, setupFailure } from "./auth-messages";
 
 // Codes et messages repris des routes src/app/api/auth/** et de src/lib/http.ts.
 const TUTOIEMENT = /(^|[^\p{L}])(tu|toi|ton|ta|tes|saisis|vérifie|réessaie|connecte-toi)($|[^\p{L}])/iu;
@@ -92,11 +92,21 @@ describe("confirmFailure", () => {
   });
 });
 
+describe("setupFailure (préparation de la 2FA)", () => {
+  it("mal réglée (403), indisponible (503), code imprévu avec son numéro", () => {
+    expect(setupFailure(403, "Origine non autorisée.")).toBe("L'application est mal réglée. Prévenez la personne qui gère le serveur (erreur 403).");
+    expect(setupFailure(503, undefined)).toContain("momentanément indisponible");
+    expect(setupFailure(500, "Erreur interne du serveur.")).toBe("Impossible de préparer l'activation. Si cela persiste, prévenez la personne qui gère le serveur (erreur 500).");
+    expect(setupFailure(200, undefined)).toBe("Impossible de préparer l'activation. Réessayez dans un instant.");
+  });
+});
+
 it("aucun message affiché ne tutoie", () => {
   const messages = [400, 401, 403, 429, 500, 503].flatMap((status) => [
     ...Object.values(loginFailure(status, "Réessaie dans 2 min.", false)),
     ...Object.values(loginFailure(status, undefined, true)),
     confirmFailure(status, "Réessaie dans 2 min."),
+    setupFailure(status, "Réessaie dans 2 min."),
   ]);
   for (const m of [...messages, LOGIN_OFFLINE.title, LOGIN_OFFLINE.hint, SETUP_OFFLINE]) expect(m).not.toMatch(TUTOIEMENT);
 });

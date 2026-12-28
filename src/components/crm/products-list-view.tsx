@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { Globe, Package, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -15,7 +16,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { api, ApiError } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
 import type { ProductDto } from "@/lib/crm/dto";
 import { useInvalidateCrm, useProducts } from "@/lib/crm-hooks";
 import { cn } from "@/lib/utils";
@@ -180,7 +181,7 @@ export function ProductsListView() {
         description="Ce produit n'est lié à aucun événement et sera supprimé définitivement. Cette action est irréversible (vous pouvez l'archiver à la place pour le conserver)."
         confirmLabel="Supprimer"
         destructive
-        errorMessage={(err) => (err instanceof ApiError ? err.message : "L'action a échoué. Vérifiez votre connexion, puis réessayez.")}
+        errorMessage={failureMessage("La suppression du produit a échoué.")}
         onConfirm={handleDelete}
       />
     </Page>

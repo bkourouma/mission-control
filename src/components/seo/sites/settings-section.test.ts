@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { anchorTargetIn, SettingsNav, SettingsSection } from "./settings-section";
+import { describe, expect, it, vi } from "vitest";
+import { anchorTargetIn, followAnchor, SettingsNav, SettingsSection } from "./settings-section";
 
 const section = (collapsible: boolean) => {
   const props = { id: "audit", title: "Audit", collapsible, children: createElement("input", { name: "saisie" }) };
@@ -51,5 +51,51 @@ describe("SettingsNav", () => {
     expect(html.match(/href="#autopilote"/g)).toHaveLength(2);
     expect(html).toContain("Le site");
     expect(html).toContain("Suivi et analyses");
+  });
+});
+
+describe("followAnchor", () => {
+  function setup() {
+    const listeners = new Map<string, () => void>();
+    const events = {
+      addEventListener: (type: string, fn: () => void) => listeners.set(type, fn),
+      removeEventListener: (type: string) => listeners.delete(type),
+    } as unknown as Window;
+    let resize = () => {};
+    const disconnect = vi.fn();
+    class Observer {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect = disconnect;
+    }
+    const target = { scrollIntoView: vi.fn() };
+    const stop = followAnchor(target, {} as Element, events, Observer);
+    return { target, listeners, disconnect, stop, resize: () => resize() };
+  }
+
+  it("recale quand le contenu au-dessus grandit", () => {
+    const f = setup();
+    f.resize();
+    expect(f.target.scrollIntoView).toHaveBeenCalledTimes(2);
+    f.stop();
+  });
+
+  it.each(["wheel", "touchstart", "keydown", "pointerdown"])("ne recale plus dès que l'utilisateur agit (%s)", (type) => {
+    const f = setup();
+    f.listeners.get(type)!();
+    f.resize();
+    expect(f.target.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(f.disconnect).toHaveBeenCalled();
+    expect(f.listeners.size).toBe(0);
+  });
+
+  it("une nouvelle ancre remplace la précédente", () => {
+    const first = setup();
+    const second = setup();
+    first.resize();
+    expect(first.target.scrollIntoView).toHaveBeenCalledTimes(1);
+    second.stop();
   });
 });

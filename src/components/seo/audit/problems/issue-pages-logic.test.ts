@@ -107,6 +107,12 @@ describe("détail", () => {
     expect(humanizeKey("titleLength")).toBe("Title length");
     expect(humanizeKey("meta_description-len")).toBe("Meta description len");
   });
+  it("clés du moteur d'audit traduites, clé inconnue affichée en clair", () => {
+    expect(formatDetail({ count: 1, limit: 3, minLength: 30, lignesInvalides: 2 })).toEqual(["Nombre : 1", "Seuil : 3", "Longueur minimale conseillée : 30", "Lignes invalides : 2"]);
+    expect(formatDetailValue([{ type: "Product", property: "name" }])).toBe("type Product, propriété name");
+    expect(humanizeKey("constructor")).toBe("Constructor");
+    expect(formatDetail({ nouvelleCle: "x" })).toEqual(["Nouvelle cle : x"]);
+  });
   it("objet en phrases courtes", () => {
     expect(formatDetail({ titleLength: 12, ok: true, vide: null })).toEqual(["Title length : 12", "Ok : oui", "Vide : —"]);
     expect(formatDetail(null)).toEqual([]);
@@ -215,7 +221,7 @@ describe("describeDetail", () => {
     expect(norm(text(v.list)[0])).toBe("https://a.test/0 — 1 000 impressions, 0 clic");
   });
   it("détail inattendu ou sans détail : lecture générique, jamais d'exception", () => {
-    expect(describeDetail("canonical-chain", { canonical: 3 })).toEqual({ lines: [[{ text: "Canonical : 3" }]], list: [] });
+    expect(describeDetail("canonical-chain", { canonical: 3 })).toEqual({ lines: [[{ text: "Adresse canonique : 3" }]], list: [] });
     expect(describeDetail("gsc-known-not-crawled", { count: 2, urls: [] }).list).toEqual([]);
     expect(describeDetail("security-hsts-missing", null)).toEqual({ lines: [], list: [] });
     expect(describeDetail(null, { a: 1 }).lines).toHaveLength(1);
@@ -246,5 +252,18 @@ describe("describeDetail : en-têtes de sécurité (contrôles de site)", () => 
     expect(describeDetail("security-hsts-missing", {})).toEqual({ lines: [], list: [] });
     expect(describeDetail("security-frame-protection-missing", null)).toEqual({ lines: [], list: [] });
     expect(flat(describeDetail("security-x-content-type-options-missing", { pages: "x" }).lines)).toEqual(["Pages : x"]);
+  });
+});
+
+describe("dates ISO du détail", () => {
+  it("écrit en français une date ISO, lue en UTC", () => {
+    expect(formatDetail({ expireLe: "2027-03-12T23:59:59.000Z" })).toEqual(["Expire le : 12 mars 2027"]);
+    expect(formatDetailValue("2027-03-12")).toBe("12 mars 2027");
+    expect(formatDetailValue("2027-03-12T23:30:00-02:00")).toBe("13 mars 2027");
+  });
+  it("laisse les autres valeurs inchangées", () => {
+    for (const v of ["2027-02-30", "2027-13-01", "Vu le 2027-03-12", "2027-03", "20270312", "https://a.test/2027-03-12", "12"]) {
+      expect(formatDetailValue(v)).toBe(v);
+    }
   });
 });

@@ -1,5 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
+import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet, useMounted } from "@/components/use-element-actions";
 import { Check, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -53,25 +56,23 @@ export function ProjectDialog({
   onOpenChange,
   project,
   onSaved,
-  onDeleted,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   project?: ProjectSummaryDto | null;
   onSaved?: (p: ProjectSummaryDto) => void;
-  onDeleted?: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         {/* Contenu démonté à la fermeture : le formulaire repart d'un état propre à chaque ouverture. */}
-        <ProjectForm project={project ?? null} onClose={() => onOpenChange(false)} onSaved={onSaved} onDeleted={onDeleted} />
+        <ProjectForm project={project ?? null} onClose={() => onOpenChange(false)} onSaved={onSaved} />
       </DialogContent>
     </Dialog>
   );
 }
 
-function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: ProjectSummaryDto | null; onClose: () => void; onSaved?: (p: ProjectSummaryDto) => void; onDeleted?: () => void }) {
+function ProjectForm({ project, onClose, onSaved }: { project: ProjectSummaryDto | null; onClose: () => void; onSaved?: (p: ProjectSummaryDto) => void }) {
   const invalidate = useInvalidateProjects();
   const [name, setName] = useState(project?.name ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
@@ -82,6 +83,10 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
   const [errors, setErrors] = useState<{ name?: string; repos?: string }>({});
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const key = project ? `project:${project.id}` : undefined;
+  const deleting = useElementBusy(key);
+  useElementSheet(key, onClose);
+  const mounted = useMounted();
 
   const save = async () => {
     // Un dépôt par ligne (les espaces, virgules et points-virgules séparent aussi) ; le serveur valide et normalise.
@@ -104,8 +109,11 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
         : await api<ProjectSummaryDto>("/api/projects", { method: "POST", body });
       invalidate(saved.id);
       toast.success(project ? "Projet mis à jour" : `Projet « ${saved.name} » créé`);
-      onSaved?.(saved);
-      onClose();
+      // Fenêtre déjà fermée : ni redirection, ni fermeture d'une fenêtre ouverte depuis.
+      if (mounted.current) {
+        onSaved?.(saved);
+        onClose();
+      }
     } catch (err) {
       setError((err as Error).message);
       toast.error(project ? "Le projet n'a pas été enregistré" : "Le projet n'a pas été créé");
@@ -114,19 +122,13 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
     }
   };
 
-  /** Lancé par la fenêtre de confirmation : un échec la laisse ouverte avec le message. */
+  /** Lancé par la fenêtre de confirmation, qui affiche elle-même un échec. */
   const remove = async () => {
-    if (!project) return;
-    try {
-      await api(`/api/projects/${project.id}`, { method: "DELETE" });
-    } catch (err) {
-      toast.error("Le projet n'a pas été supprimé");
-      throw err;
-    }
+    if (!project || !key) return;
+    await elementActions.run(key, () => api(`/api/projects/${project.id}`, { method: "DELETE" }));
     invalidate();
     toast.success(`Projet « ${project.name} » supprimé`);
-    onDeleted?.();
-    onClose();
+    elementActions.leave(key); // ferme la fenêtre et quitte le tableau seulement s'ils sont encore affichés
   };
 
   return (
@@ -233,9 +235,16 @@ function ProjectForm({ project, onClose, onSaved, onDeleted }: { project: Projec
           title="Supprimer ce projet ?"
           description={`« ${project.name} » et toutes ses tâches seront supprimés définitivement.`}
           confirmLabel="Supprimer le projet"
-          errorMessage="La suppression a échoué. Réessayez."
+          errorMessage={failureMessage("La suppression du projet a échoué.")}
+          confirmDisabled={deleting}
           onConfirm={remove}
-        />
+        >
+          {deleting && (
+            <p role="status" className="type-caption text-muted-foreground">
+              La suppression de ce projet est en cours.
+            </p>
+          )}
+        </ConfirmDialog>
       )}
     </>
   );

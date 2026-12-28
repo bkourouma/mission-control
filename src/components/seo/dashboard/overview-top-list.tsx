@@ -41,7 +41,7 @@ export function OverviewTopList({ result, compare, emptyLabel }: { result: GscDi
         {result.rows.map((row) => (
           <tr key={row.key}>
             <td className="py-2 pr-2">
-              <span className="block truncate" title={row.key}>
+              <span className="line-clamp-2 wrap-anywhere" title={row.key}>
                 {isPage ? pagePath(row.key) : row.key}
               </span>
             </td>

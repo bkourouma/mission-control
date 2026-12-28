@@ -1,5 +1,8 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
+import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet, useMounted } from "@/components/use-element-actions";
 import { Mail, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -50,7 +53,7 @@ export function CardDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-        <CardForm projectId={projectId} card={card ?? null} draft={draft} onClose={() => onOpenChange(false)} onSaved={onSaved} />
+        <CardForm key={card?.id ?? "new"} projectId={projectId} card={card ?? null} draft={draft} onClose={() => onOpenChange(false)} onSaved={onSaved} />
       </DialogContent>
     </Dialog>
   );
@@ -69,6 +72,10 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const linked = card?.email ?? draft?.email ?? null;
+  const key = card ? `card:${card.id}` : undefined;
+  const deleting = useElementBusy(key);
+  useElementSheet(key, onClose);
+  const mounted = useMounted();
 
   const save = async () => {
     if (!title.trim()) {
@@ -93,7 +100,8 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
       invalidate(projectId);
       toast.success(card ? "Tâche enregistrée" : "Tâche créée");
       onSaved?.(saved);
-      onClose();
+      // Fiche déjà fermée : ne pas fermer celle qui a pu être ouverte depuis.
+      if (mounted.current) onClose();
     } catch (err) {
       setError((err as Error).message);
       toast.error(card ? "La tâche n'a pas été enregistrée" : "La tâche n'a pas été créée");
@@ -102,18 +110,13 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
     }
   };
 
-  /** Lancé par la fenêtre de confirmation : un échec la laisse ouverte avec le message. */
+  /** Lancé par la fenêtre de confirmation, qui affiche elle-même un échec. */
   const remove = async () => {
-    if (!card) return;
-    try {
-      await api(`/api/cards/${card.id}`, { method: "DELETE" });
-    } catch (err) {
-      toast.error("La tâche n'a pas été supprimée");
-      throw err;
-    }
+    if (!card || !key) return;
+    await elementActions.run(key, () => api(`/api/cards/${card.id}`, { method: "DELETE" }));
     invalidate(projectId);
     toast.success("Tâche supprimée");
-    onClose();
+    elementActions.leave(key); // ferme la fiche de cette tâche seulement si elle est affichée
   };
 
   return (
@@ -227,9 +230,16 @@ function CardForm({ projectId, card, draft, onClose, onSaved }: { projectId: str
           title="Supprimer cette tâche ?"
           description={`« ${card.title} » sera supprimée définitivement.`}
           confirmLabel="Supprimer la tâche"
-          errorMessage="La suppression a échoué. Réessayez."
+          errorMessage={failureMessage("La suppression de la tâche a échoué.")}
+          confirmDisabled={deleting}
           onConfirm={remove}
-        />
+        >
+          {deleting && (
+            <p role="status" className="type-caption text-muted-foreground">
+              La suppression de cette tâche est en cours.
+            </p>
+          )}
+        </ConfirmDialog>
       )}
     </>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { CircleAlert, CircleCheck, CircleX, Download, ExternalLink, FileText, Flag, GitBranch, GitPullRequest, Globe, Loader2, Pencil, Search, Sparkles, SquareTerminal, User, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -270,7 +271,7 @@ function RunContent({ id, seoSiteId = null, onRetry }: { id: string; seoSiteId?:
                   description="Le travail en cours sera interrompu avant la fin. Le déroulé déjà enregistré reste consultable."
                   confirmLabel="Arrêter Claude"
                   cancelLabel="Laisser continuer"
-                  errorMessage={(err) => (err as Error).message || "L'arrêt a échoué. Réessayez."}
+                  errorMessage={failureMessage("L'arrêt de Claude a échoué.")}
                   onConfirm={stop}
                 />
               )}

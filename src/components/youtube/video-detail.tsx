@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { ExternalLink, FileText, Languages, SearchX, Upload } from "lucide-react";
 import Link from "next/link";
 import { useState, type ChangeEvent } from "react";
@@ -292,7 +293,7 @@ function Transcript({ d }: { d: VideoDetailDto }) {
           title="Retirer la transcription de cette vidéo ?"
           description="Vous pourrez en ajouter une autre ensuite."
           confirmLabel="Retirer la transcription"
-          errorMessage={(err) => (err as Error).message}
+          errorMessage={failureMessage("Le retrait de la transcription a échoué.")}
           onConfirm={remove}
         />
       )}
@@ -386,7 +387,7 @@ function Localizations({ d }: { d: VideoDetailDto }) {
           title="Publier les traductions sur YouTube ?"
           description={`Titres et descriptions en ${filled.map((l) => DUB_LABEL[l].toLowerCase()).join(", ")}. Le titre et la description d'origine ne changent pas.`}
           confirmLabel="Publier les traductions"
-          errorMessage={(err) => (err as Error).message}
+          errorMessage={failureMessage("La publication des traductions a échoué.")}
           onConfirm={publish}
         />
         {d.channel.canPublish && !filled.length && <span className="text-xs text-muted-foreground">Renseignez au moins un titre traduit pour publier.</span>}

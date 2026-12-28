@@ -206,9 +206,11 @@ function PageDetailPanel({ siteId, audit, pageUrl, onClose }: { siteId: string; 
                 </p>
               )}
               {data.truncated && (
-                <Alert variant="warning" role="none">
-                  Les données de cette page ont été tronquées : seuls les premiers éléments et les premières valeurs sont conservés.
-                </Alert>
+                <div role="note">
+                  <Alert variant="warning" role="none">
+                    Les données de cette page ont été tronquées : seuls les premiers éléments et les premières valeurs sont conservés.
+                  </Alert>
+                </div>
               )}
               {data.schemaInvalidCount > 0 && (
                 <p role="note" className="text-sm text-muted-foreground">

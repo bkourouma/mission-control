@@ -1,5 +1,6 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { useQueryClient } from "@tanstack/react-query";
 import { Mail, RefreshCw, Send, Server, Settings, Trash2 } from "lucide-react";
 import Link from "next/link";
@@ -148,7 +149,7 @@ export function AccountCard({ account, onReconnect }: { account: AccountDto; onR
             title={`Supprimer « ${account.label} » ?`}
             description={`Cette action est irréversible. Le compte, ses identifiants chiffrés et ses emails enregistrés ici seront effacés de Mission Control. Vos messages restent intacts chez ${account.provider === "GMAIL" ? "Gmail" : "votre fournisseur"}.`}
             confirmLabel="Supprimer définitivement"
-            errorMessage={(err) => `La suppression a échoué : ${(err as Error).message} Réessayez.`}
+            errorMessage={failureMessage(`La suppression du compte « ${account.label} » a échoué.`)}
             onConfirm={remove}
           />
         </div>

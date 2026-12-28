@@ -33,9 +33,11 @@ const PLURIEL: Record<AuditSeverity, string> = { ERROR: "Erreurs", WARNING: "Ave
 /** Mise en garde : le robot a plafonné les liens de certaines pages. */
 export function LinksCaution({ className }: { className?: string }) {
   return (
-    <Alert variant="warning" role="none" className={className}>
-      {LINKS_TRUNCATED_TEXT}
-    </Alert>
+    <div role="note" className={className}>
+      <Alert variant="warning" role="none">
+        {LINKS_TRUNCATED_TEXT}
+      </Alert>
+    </div>
   );
 }
 

@@ -37,7 +37,7 @@ function StateFrame({
 export function NoAuditState({ action, className }: { action?: ReactNode; className?: string }) {
   return (
     <StateFrame icon={SearchCheck} title="Aucun audit" action={action} className={className}>
-      <p>Lancez un premier audit pour obtenir le score de santé de votre site et la liste des problèmes à corriger.</p>
+      <p>Un audit fait lire toutes les pages de votre site par un robot. Lancez un premier audit pour obtenir le score de santé de votre site et la liste des problèmes à corriger.</p>
     </StateFrame>
   );
 }

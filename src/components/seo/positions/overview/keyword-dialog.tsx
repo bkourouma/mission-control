@@ -6,6 +6,7 @@ import { PlacesChange, PositionValue, FeatureChips } from "@/components/seo/rank
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { formatCount } from "@/components/seo/ui/format";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -89,7 +90,6 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
   const [cityTouched, setCityTouched] = useState(false);
   /** Lieu propre du mot-clé quand il diffère du lieu du site (libellé), null sinon ; `loading` tant que le serveur n'a pas répondu. */
   const [place, setPlace] = useState<{ state: "loading" } | { state: "error"; message: string } | { state: "ready"; label: string | null }>({ state: "loading" });
-  const [confirming, setConfirming] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -133,7 +133,8 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
 
   async function remove() {
     const ok = await run("delete", () => deleteKeyword(siteId, row.keywordId), "Mot-clé retiré");
-    if (ok) onClose();
+    if (!ok) throw new Error("retrait");
+    onClose();
   }
 
   return (
@@ -248,22 +249,20 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
                 <Button type="submit" disabled={busy !== null}>
                   {busy === "save" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null} Enregistrer
                 </Button>
-                {confirming ? (
-                  <>
-                    <Button type="button" variant="destructive" disabled={busy !== null} onClick={() => void remove()}>
-                      {busy === "delete" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />} Confirmer le retrait
+                <ConfirmDialog
+                  destructive
+                  trigger={
+                    <Button type="button" variant="ghost" className="ml-auto" disabled={busy !== null}>
+                      <Trash2 data-icon="inline-start" /> Retirer ce mot-clé
                     </Button>
-                    <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => setConfirming(false)}>
-                      Annuler
-                    </Button>
-                  </>
-                ) : (
-                  <Button type="button" variant="ghost" className="ml-auto" disabled={busy !== null} onClick={() => setConfirming(true)}>
-                    <Trash2 data-icon="inline-start" /> Retirer ce mot-clé
-                  </Button>
-                )}
+                  }
+                  title="Retirer ce mot-clé ?"
+                  description={`« ${row.query} » ne sera plus suivi ni relevé chaque semaine.`}
+                  confirmLabel="Retirer le mot-clé"
+                  errorMessage="Le retrait a échoué. Réessayez."
+                  onConfirm={remove}
+                />
               </div>
-              {confirming ? <p className="text-xs text-muted-foreground">Le mot-clé ne sera plus suivi ni relevé chaque semaine.</p> : null}
             </form>
           )}
         </TabsContent>

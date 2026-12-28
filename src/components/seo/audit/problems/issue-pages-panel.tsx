@@ -63,7 +63,7 @@ function DetailLines({ checkId, detail, className }: { checkId: string; detail: 
       {view.lines.length > 0 && (
         <ul className={cn("mt-1.5 flex flex-col gap-0.5 text-xs text-muted-foreground", className)}>
           {view.lines.map((line, i) => (
-            <li key={i} className="break-words">
+            <li key={i} className="relative break-words">
               <LineContent line={line} />
             </li>
           ))}

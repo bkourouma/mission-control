@@ -21,7 +21,7 @@ export function GscKpiCards({ overview, period }: { overview: GscOverview; perio
     <>
       <KpiCard label="Clics" help="Nombre de fois où une personne a cliqué sur votre site depuis les résultats de Google." value={formatCount(t.clicks.current, { compact: true })} change={kpiChange(t.clicks, comparing)} {...spark("clicks")} />
       <KpiCard label="Impressions" help="Nombre de fois où votre site s'est affiché dans les résultats de Google, même sans clic." value={formatCount(t.impressions.current, { compact: true })} change={kpiChange(t.impressions, comparing)} {...spark("impressions")} />
-      <KpiCard label="CTR" help="Taux de clic : la part des affichages (impressions) qui ont donné un clic. 2 % = 2 clics pour 100 affichages." value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
+      <KpiCard label="CTR" help="Taux de clic : la part des affichages (impressions) qui ont donné un clic. 2 % = 2 clics pour 100 affichages." hint="Part des affichages suivis d'un clic" value={formatPercent(t.ctr.current, 1)} change={kpiChange(t.ctr, comparing)} {...spark("ctr")} />
       <KpiCard
         label="Position moyenne"
         value={formatPosition(t.position.current, 1)}
@@ -62,6 +62,6 @@ export function SessionsKpiCard({ report, settingsHref, compare }: { report: Tra
 
 /** Carte « Visiteurs Umami » : lecture côté navigateur quand le site est relié, invitation sinon. */
 export function VisitorsKpiCard({ siteId, linked, periodQuery, settingsHref }: { siteId: string; linked: boolean; periodQuery: string; settingsHref: string }) {
-  if (!linked) return <KpiCard label="Visiteurs Umami" value={DASH} hint="Umami non relié : à relier dans les paramètres" href={settingsHref} />;
+  if (!linked) return <KpiCard label="Visiteurs Umami" value={DASH} hint="Umami non relié : à relier dans les paramètres" help="Nombre de personnes venues sur le site, mesuré par Umami, un outil de statistiques de visites." href={settingsHref} />;
   return <UmamiVisitorsKpi siteId={siteId} periodQuery={periodQuery} />;
 }

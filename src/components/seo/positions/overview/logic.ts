@@ -9,7 +9,7 @@ import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metr
 import { devicesComparisonLabel, positionText } from "@/lib/seo/rank-metrics-devices";
 import { STALE_AFTER_DAYS, ageLabel, carriedForwardLabel, endSentence, formatCheckedDate, freshnessOf, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import type { OverviewIndicator, OverviewRow, WeeklyIndicators } from "@/lib/seo/rank-metrics-types";
-import { KEYWORD_INTENT_LABELS, NOT_RANKED_LABEL, RANK_DEVICE_BADGE_LABELS, SERP_FEATURE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
+import { KEYWORD_INTENT_LABELS, NOT_RANKED_LABEL, RANK_DEVICE_LABELS, SERP_FEATURE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
 import type { TrendSeries } from "@/lib/seo/types";
 
 type Unit = "percent" | "count" | "position";
@@ -104,13 +104,13 @@ export function otherDeviceSortValue(row: OverviewRow): number | null {
 
 /** Nom de l'autre appareil (« Mobile ») ; null s'il n'est pas fourni. */
 export function otherDeviceName(row: OverviewRow): string | null {
-  return row.otherDevice ? RANK_DEVICE_BADGE_LABELS[row.otherDevice.device] : null;
+  return row.otherDevice ? RANK_DEVICE_LABELS[row.otherDevice.device] : null;
 }
 
-/** Comparaison des deux appareils (« Desktop 4 · Mobile 1 ») ; chaîne vide sans autre appareil. `device` = appareil de la série affichée. */
+/** Comparaison des deux appareils (« Ordinateur 4 · Mobile 1 ») ; chaîne vide sans autre appareil. `device` = appareil de la série affichée. */
 export function devicesText(row: OverviewRow, device: RankDevice | undefined): string {
   if (!device || !row.otherDevice) return "";
-  return devicesComparisonLabel({ device, checked: row.checked, position: row.position }, row.otherDevice);
+  return devicesComparisonLabel({ device, checked: row.checked, position: row.position }, row.otherDevice).replace("Desktop", RANK_DEVICE_LABELS.desktop);
 }
 
 /** Relevé « ancien » : l'indicateur fourni par le serveur, sinon déduit de l'âge. */
@@ -154,7 +154,7 @@ const capitalize = (text: string): string => (text ? text.charAt(0).toUpperCase(
 /** Description de la fiche : dernier relevé (date réelle, âge, appareil), report éventuel, alerte « ancien » ; SANS double point final. */
 export function keywordDescription(row: OverviewRow, device?: RankDevice, asOf?: string): string {
   if (!row.checked) return "Ce mot-clé n'a pas encore été relevé.";
-  const deviceText = device ? `, ${RANK_DEVICE_BADGE_LABELS[device]}` : "";
+  const deviceText = device ? `, ${RANK_DEVICE_LABELS[device]}` : "";
   const head = row.checkedAt
     ? `Dernier relevé le ${formatCheckedDate(row.checkedAt, asOf)} (${asOf ? freshnessOf(row.checkedAt, asOf).ageLabel : ageLabel(row.ageDays ?? null)})${deviceText}`
     : `Dernier relevé : ${weekLabel(row.week)}${deviceText}`;

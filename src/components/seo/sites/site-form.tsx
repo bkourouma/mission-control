@@ -2,7 +2,8 @@
 
 import { ChevronRight, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Alert } from "@/components/ui/alert";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -108,6 +109,16 @@ function CodeSelect({
   );
 }
 
+/** Groupe de champs titré : le formulaire se lit par blocs. */
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="min-w-0 border-b border-border pb-5">
+      <legend className="type-card-title mb-3">{title}</legend>
+      <div className="grid gap-4 md:grid-cols-2">{children}</div>
+    </fieldset>
+  );
+}
+
 export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteFormProps) {
   const router = useRouter();
   const editing = (mode ?? (site ? "edit" : "create")) === "edit" && Boolean(site);
@@ -182,7 +193,7 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
         void submit();
       }}
     >
-      <div className="grid gap-4 md:grid-cols-2">
+      <Group title="Le site">
         <Field id={`${idp}-nom`} label="Nom" optional hint="Par défaut : le domaine." error={fieldError("name")}>
           <Input
             id={`${idp}-nom`}
@@ -234,6 +245,9 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
             />
           </Field>
         )}
+      </Group>
+
+      <Group title="Le marché visé">
         <CodeSelect
           id={`${idp}-pays`}
           label="Pays"
@@ -257,7 +271,10 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
         <Field id={`${idp}-ville`} label="Ville cible" optional hint="Pour des positions locales, par exemple Abidjan." error={fieldError("city")}>
           <Input id={`${idp}-ville`} value={values.city} onChange={(e) => set("city", e.target.value)} maxLength={80} placeholder="Abidjan" disabled={busy} />
         </Field>
-        {!editing && (
+      </Group>
+
+      {!editing && (
+        <Group title="Rangement">
           <Field id={`${idp}-dossier`} label="Dossier" optional hint={folders.length === 0 ? "Aucun dossier pour l'instant : le site sera créé sans dossier." : undefined}>
             <NativeSelect id={`${idp}-dossier`} value={values.folderId} disabled={busy} onChange={(e) => set("folderId", e.target.value)}>
               <option value="">Sans dossier</option>
@@ -268,12 +285,12 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
               ))}
             </NativeSelect>
           </Field>
-        )}
-      </div>
+        </Group>
+      )}
 
       {!editing && (
         <details className="group rounded-lg border border-border">
-          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-3 [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-3 [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
             Sources de données (facultatif)
           </summary>
@@ -292,21 +309,25 @@ export function SiteForm({ folders, site, onSaved, submitLabel, mode }: SiteForm
       )}
 
       {globalError && (
-        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {globalError}
-        </p>
+        <Alert variant="error">{globalError}</Alert>
       )}
 
       {duplicateOf && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-          <p className="min-w-0 flex-1">{duplicateDomainQuestion(duplicateOf)}</p>
-          <Button type="button" size="sm" disabled={busy} onClick={() => void submit(true)}>
-            Créer quand même
-          </Button>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDuplicateOf(null)}>
-            Annuler
-          </Button>
-        </div>
+        <Alert
+          variant="warning"
+          action={
+            <>
+              <Button type="button" size="sm" disabled={busy} onClick={() => void submit(true)}>
+                Créer quand même
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setDuplicateOf(null)}>
+                Annuler
+              </Button>
+            </>
+          }
+        >
+          {duplicateDomainQuestion(duplicateOf)}
+        </Alert>
       )}
 
       <div className="flex flex-wrap items-center gap-3">

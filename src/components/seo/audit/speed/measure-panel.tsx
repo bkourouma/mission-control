@@ -3,6 +3,7 @@
 import { CircleAlert, Gauge, Info, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { plainSpeedMessage } from "./speed-logic";
 import { useMeasureRun } from "./use-measure-run";
 import type { RunMessage } from "./use-measure-run";
 
@@ -23,7 +24,7 @@ export function RunMessageView({ message }: { message: RunMessage }) {
       )}
     >
       <Icone className="mt-0.5 size-4 shrink-0" aria-hidden />
-      <span>{message.text}</span>
+      <span className="min-w-0 break-words">{plainSpeedMessage(message.text)}</span>
     </p>
   );
 }

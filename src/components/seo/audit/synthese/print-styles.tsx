@@ -32,6 +32,7 @@ export const PRINT_CSS = `
     --background: oklch(1 0 0); --foreground: oklch(0.145 0 0); --card: oklch(1 0 0); --card-foreground: oklch(0.145 0 0);
     --muted: oklch(0.97 0 0); --muted-foreground: oklch(0.45 0 0); --border: oklch(0.85 0 0);
     --urgent: oklch(0.577 0.245 27.325); --high: oklch(0.646 0.16 55); --ok: oklch(0.6 0.15 150); --info: oklch(0.55 0.16 255);
+    --primary: oklch(0.45 0.2 270); --primary-foreground: oklch(1 0 0); --success: oklch(0.5 0.14 150); --warning: oklch(0.52 0.13 60);
     background: #fff !important; color: #111 !important;
     break-before: avoid !important;
   }

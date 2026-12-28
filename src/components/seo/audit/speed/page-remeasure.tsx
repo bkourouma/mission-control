@@ -37,9 +37,8 @@ export function PageRemeasure({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          variant={durableFailure ? "outline" : "default"}
-          size={durableFailure ? "sm" : "default"}
-          className={durableFailure ? undefined : "w-full sm:w-auto"}
+          variant="outline"
+          className="w-full sm:w-auto"
           disabled={disabled}
           aria-busy={occupe}
           onClick={() => void run.start({ url })}
@@ -50,7 +49,7 @@ export function PageRemeasure({
               {run.running ? "Mesure en cours…" : "Lancement…"}
             </>
           ) : (
-            "Réessayer"
+            durableFailure ? "Réessayer" : "Mesurer cette page"
           )}
         </Button>
       </div>

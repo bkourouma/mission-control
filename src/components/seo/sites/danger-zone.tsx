@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,6 +31,7 @@ export function SiteArchiveSection({ site }: { site: SiteRef }) {
       router.refresh();
     } catch (err) {
       setError((err as Error).message);
+      throw err; // la fenêtre de confirmation reste ouverte avec le message
     } finally {
       setBusy(false);
     }
@@ -43,16 +46,33 @@ export function SiteArchiveSection({ site }: { site: SiteRef }) {
             ? "Le site est archivé : son historique est conservé mais plus aucune mise à jour n'a lieu (Search Console, GA4, relevés de positions). Désarchivez-le pour relancer les collectes."
             : "L'historique est conservé, mais plus aucune mise à jour n'a lieu (Search Console, GA4, relevés de positions). Vous pourrez le désarchiver à tout moment."}
         </p>
-        {error && (
+        {error && site.archived && (
           <p role="alert" className="mt-1 text-sm text-destructive">
             {error}
           </p>
         )}
       </div>
-      <Button type="button" variant="outline" className="shrink-0" disabled={busy} onClick={() => void toggle()}>
-        {busy ? <Loader2 className="animate-spin" aria-hidden /> : site.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
-        {site.archived ? "Désarchiver" : "Archiver"}
-      </Button>
+      {site.archived ? (
+        // Désarchiver ne retire rien : pas de confirmation.
+        <Button type="button" variant="outline" className="shrink-0 self-start sm:self-auto" loading={busy} onClick={() => void toggle().catch(() => undefined)}>
+          <ArchiveRestore aria-hidden />
+          Désarchiver
+        </Button>
+      ) : (
+        <ConfirmDialog
+          trigger={
+            <Button type="button" variant="outline" className="shrink-0 self-start sm:self-auto">
+              <Archive aria-hidden />
+              Archiver
+            </Button>
+          }
+          title={`Archiver ${site.domain} ?`}
+          description="L'historique est conservé, mais plus aucune mise à jour n'aura lieu. Vous pourrez le désarchiver à tout moment."
+          confirmLabel="Archiver le site"
+          onConfirm={toggle}
+          errorMessage={(err) => (err as Error).message}
+        />
+      )}
     </div>
   );
 }
@@ -97,7 +117,7 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
           <p className="text-sm font-medium">Supprimer le site</p>
           <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">Cette action supprime définitivement le site, ses concurrents et ses données Search Console et GA4 ; ses mots-clés et leurs positions sont conservés. Préférez l&apos;archivage si vous voulez garder tout l&apos;historique.</p>
         </div>
-        <Button type="button" variant="destructive" className="shrink-0" onClick={() => setOpen(true)}>
+        <Button type="button" variant="destructive" className="shrink-0 self-start sm:self-auto" onClick={() => setOpen(true)}>
           <Trash2 aria-hidden />
           Supprimer le site
         </Button>
@@ -164,16 +184,13 @@ export function SiteDeleteSection({ site }: { site: SiteRef }) {
   );
 }
 
-/** « Zone sensible » : archivage puis suppression, dans un cadre à la teinte destructive. */
+/** « Zone sensible » : archivage puis suppression, séparés par un trait (le cadre vient de la section). */
 export function DangerZone({ site }: { site: SiteRef }) {
   return (
-    <div className="divide-y divide-destructive/20 rounded-xl border border-destructive/40 bg-destructive/5">
-      <div className="p-4 md:p-5">
-        <SiteArchiveSection site={site} />
-      </div>
-      <div className="p-4 md:p-5">
-        <SiteDeleteSection site={site} />
-      </div>
+    <div className="space-y-5">
+      <SiteArchiveSection site={site} />
+      <Separator />
+      <SiteDeleteSection site={site} />
     </div>
   );
 }

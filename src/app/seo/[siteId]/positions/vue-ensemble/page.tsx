@@ -5,7 +5,6 @@ import { weeksMarkerRange } from "@/components/seo/positions/overview/markers-ra
 import { OverviewScreen } from "@/components/seo/positions/overview/overview-screen";
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
 import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
-import { SectionHeader } from "@/components/seo/ui/section-header";
 import { annotationsWindow, loadChartAnnotations } from "@/lib/seo/annotations";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
@@ -36,7 +35,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
 
   return (
     <div className="min-w-0 space-y-6">
-      <SectionHeader as="h2" title="Vue d'ensemble" description={`Où ${ctx.site.domain} apparaît dans Google sur ses mots-clés suivis, et qui est classé à sa place.`} />
+      <h2 className="sr-only">Vue d&apos;ensemble de {ctx.site.domain}</h2>
       <RankBanners context={ctx} />
       <RankSettingsBar context={ctx} />
       <RankEmptyState context={ctx} onOverview />

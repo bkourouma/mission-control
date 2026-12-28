@@ -129,7 +129,6 @@ function ConditionRow({ condition, path, index, ctx }: { condition: FilterCondit
               value={typeof condition.value === "number" ? condition.value : ""}
               disabled={ctx.disabled}
               onChange={(e) => ctx.commit(setConditionValue(ctx.root, path, e.target.value))}
-              className="pointer-coarse:h-10"
             />
           ) : (
             <Input
@@ -140,7 +139,6 @@ function ConditionRow({ condition, path, index, ctx }: { condition: FilterCondit
               aria-describedby={wildcardHelp ? `${id}-aide` : undefined}
               disabled={ctx.disabled}
               onChange={(e) => ctx.commit(setConditionValue(ctx.root, path, e.target.value))}
-              className="pointer-coarse:h-10"
             />
           )}
           {wildcardHelp ? (
@@ -153,7 +151,7 @@ function ConditionRow({ condition, path, index, ctx }: { condition: FilterCondit
       <Button
         type="button"
         variant="ghost"
-        size="icon" className="pointer-coarse:size-10"
+        size="icon"
         aria-label="Retirer la condition"
         title="Retirer la condition"
         disabled={ctx.disabled}
@@ -204,7 +202,7 @@ function GroupEditor({ group, path, index, ctx }: { group: FilterGroup; path: Fi
         </div>
         <span className="text-xs text-muted-foreground">{group.combinator === "and" ? "Toutes les conditions" : "Au moins une condition"}</span>
         {isRoot ? null : (
-          <Button type="button" variant="ghost" size="sm" className="ml-auto pointer-coarse:min-h-10" disabled={ctx.disabled} onClick={() => ctx.commit(removeNode(ctx.root, path))}>
+          <Button type="button" variant="ghost" size="sm" className="ml-auto" disabled={ctx.disabled} onClick={() => ctx.commit(removeNode(ctx.root, path))}>
             <X aria-hidden="true" />
             Retirer le groupe
           </Button>
@@ -223,7 +221,7 @@ function GroupEditor({ group, path, index, ctx }: { group: FilterGroup; path: Fi
           type="button"
           variant="outline"
           size="sm"
-          className="pointer-coarse:min-h-10"
+
           disabled={ctx.disabled || !canAddCondition(ctx.root)}
           onClick={() => tentative(addCondition(ctx.root, path))}
         >
@@ -234,7 +232,7 @@ function GroupEditor({ group, path, index, ctx }: { group: FilterGroup; path: Fi
           type="button"
           variant="outline"
           size="sm"
-          className="pointer-coarse:min-h-10"
+
           disabled={ctx.disabled || !canAddGroup(ctx.root, path)}
           onClick={() => tentative(addGroup(ctx.root, path))}
         >
@@ -261,7 +259,7 @@ export function FilterBuilder({ value, onChange, onApply, allowLongFilter = fals
       ) : (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm text-muted-foreground">Aucun filtre : toutes les pages sont affichées.</p>
-          <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" disabled={disabled} onClick={() => onChange(createDefaultFilter())}>
+          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => onChange(createDefaultFilter())}>
             <Plus aria-hidden="true" />
             Ajouter une condition
           </Button>
@@ -283,15 +281,15 @@ export function FilterBuilder({ value, onChange, onApply, allowLongFilter = fals
           {describeFilter(value)}
         </p>
       ) : null}
-      {value || onApply ? (
+      {value ? (
         <div className="flex flex-wrap justify-end gap-2">
           {value ? (
-            <Button type="button" variant="ghost" className="pointer-coarse:min-h-10" disabled={disabled} onClick={() => onChange(null)}>
+            <Button type="button" variant="ghost" disabled={disabled} onClick={() => onChange(null)}>
               Effacer
             </Button>
           ) : null}
           {onApply ? (
-            <Button type="button" className="pointer-coarse:min-h-10" disabled={disabled || !value || Boolean(error)} onClick={() => value && !error && onApply(value)}>
+            <Button type="button" disabled={disabled || !value || Boolean(error)} onClick={() => value && !error && onApply(value)}>
               Appliquer
             </Button>
           ) : null}

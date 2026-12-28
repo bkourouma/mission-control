@@ -57,7 +57,7 @@ const REFUSAL_LABELS: Record<RefusalReason, string> = {
   recent: "relevé il y a moins d'1 h",
   no_location: "pays inconnu",
   not_found: "mot-clé introuvable",
-  rejected: "refusé par DataForSEO",
+  rejected: "refusé par le service de relevé",
   send_error: "envoi impossible",
 };
 
@@ -129,8 +129,8 @@ export function estimateLine(count: number, estimatedUsd: number, remainingUsd: 
   return `${count} ${noun} · coût estimé ${formatUsd(estimatedUsd)} · budget restant ${formatUsd(remainingUsd)} sur ${formatUsdCompact(capUsd)}`;
 }
 
-/** Message près du bouton désactivé quand DataForSEO n'est pas configuré. */
-export const NOT_CONFIGURED_MESSAGE = "DataForSEO n'est pas configuré : le relevé est indisponible.";
+/** Message près du bouton désactivé quand le service de relevé n'est pas relié. */
+export const NOT_CONFIGURED_MESSAGE = "Le service de relevé de positions n'est pas encore relié : demandez à l'administrateur de le faire.";
 
 /** Coût unitaire d'un relevé : celui du serveur s'il est connu (> 0), sinon l'estimation partagée (1 tâche SERP standard). Jamais absent. */
 export function unitCostUsd(serverUnitUsd: number | null | undefined): number {

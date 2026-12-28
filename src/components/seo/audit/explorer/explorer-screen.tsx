@@ -1,14 +1,17 @@
 "use client";
 
-import { SearchX } from "lucide-react";
+import { SearchX, SlidersHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api-client";
 import { EmptyState } from "@/components/seo/ui";
 import type { FilterGroup } from "@/lib/seo/audit/types-filter";
 import { ColumnPicker } from "../column-picker";
 import { FilterBuilder } from "../filter-builder";
+import { describeFilter } from "../filter-builder-logic";
+import { cn } from "@/lib/utils";
 import { filterFitsInUrl } from "../filter-url";
 import { staleGscText } from "../issues-logic";
 import {
@@ -64,6 +67,8 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, hasGscData 
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [gscShown, setGscShown] = useState(true);
+  // Téléphone : les filtres sont repliés pour que les pages arrivent vite.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const requestId = useRef(0);
 
   // Le filtre appliqué a changé de l'extérieur (bouton Précédent, filtre retiré ou corrigé par le serveur) : le brouillon suit.
@@ -131,7 +136,16 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, hasGscData 
 
       <ColumnGlossary />
 
+      <div className="space-y-2 md:hidden">
+        <Button type="button" variant="outline" className="w-full" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
+          <SlidersHorizontal aria-hidden />
+          {filtersOpen ? "Masquer les filtres" : hasFilter ? "Modifier les filtres (actifs)" : "Filtrer les pages"}
+        </Button>
+        {!filtersOpen && cur.filter ? <p className="text-xs break-words text-muted-foreground">Filtre : {describeFilter(cur.filter)}</p> : null}
+      </div>
+
       <FilterBuilder
+        className={cn(!filtersOpen && "max-md:hidden")}
         value={draft}
         onChange={(next) => {
           setDraft(next);
@@ -149,9 +163,7 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, hasGscData 
       ) : null}
 
       {fetchError ? (
-        <p role="alert" className="rounded-xl border border-urgent/40 bg-urgent/5 p-3 text-sm">
-          {fetchError}
-        </p>
+        <Alert variant="error">{fetchError}</Alert>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -181,7 +193,7 @@ export function ExplorerScreen({ siteId, auditId, view, total, rows, hasGscData 
           description={hasFilter ? "Élargissez ou retirez une condition pour voir davantage de pages." : "Lancez un nouvel audit pour explorer les pages de votre site."}
           action={
             hasFilter ? (
-              <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy} onClick={clearFilter}>
+              <Button type="button" variant="outline" disabled={busy} onClick={clearFilter}>
                 Effacer le filtre
               </Button>
             ) : undefined

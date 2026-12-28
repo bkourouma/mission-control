@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
+import { ScrollFrame } from "@/components/ui/scroll-row";
 import { cn } from "@/lib/utils";
 import { columnAlign, columnLabel, type ExplorerColumnKey } from "../columns-logic";
 import {
@@ -27,21 +28,26 @@ export type ExplorerTableProps = {
   loading?: boolean;
 };
 
+const STICKY = "sticky left-0 z-1 bg-card shadow-[inset_-1px_0_0_var(--border)]";
+
 const ALIGN_CLASS = { left: "text-left", right: "text-right tabular-nums", center: "text-center" } as const;
 
 /**
- * Tableau des pages de l'explorateur. Sur téléphone il défile horizontalement DANS son cadre ; la page ne défile jamais
- * latéralement. Sur grand écran les cellules passent à la ligne.
+ * Tableau des pages de l'explorateur. Il défile horizontalement DANS son cadre, adresse figée à gauche ; la page ne défile
+ * jamais latéralement.
  */
 export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = false, gscColumns = [] }: ExplorerTableProps) {
   return (
-    <div
-      role="region"
-      aria-label="Tableau des pages explorées (défilement horizontal possible)"
-      tabIndex={0}
-      className={cn("max-w-full overflow-x-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/60 md:overflow-x-visible", loading && "opacity-70 transition-opacity")}
+    <ScrollFrame
+      stickyStart
+      scrollProps={{
+        role: "region",
+        "aria-label": "Tableau des pages explorées (défilement horizontal possible)",
+        tabIndex: 0,
+        className: cn("max-w-full overflow-x-auto rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring", loading && "opacity-70 transition-opacity"),
+      }}
     >
-      <table className="w-full border-collapse text-sm max-md:min-w-max" aria-busy={loading || undefined}>
+      <table className="w-full min-w-max border-collapse text-sm" aria-busy={loading || undefined}>
         <caption className="sr-only">Pages explorées lors de l&apos;audit</caption>
         <thead className="bg-card shadow-[0_1px_0_var(--border)]">
           <tr>
@@ -54,7 +60,7 @@ export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = fals
                   key={key}
                   scope="col"
                   aria-sort={sortable ? state : undefined}
-                  className={cn("px-3 py-2 align-bottom text-xs font-medium text-muted-foreground", align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left")}
+                  className={cn("px-3 py-2 align-bottom text-xs font-medium text-muted-foreground", align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left", key === "url" && STICKY)}
                 >
                   {sortable ? (
                     <button
@@ -97,7 +103,7 @@ export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = fals
                 const cell = cellView(key, row.values[key]);
                 const align = columnAlign(key);
                 return (
-                  <td key={key} className={cn("max-w-[18rem] px-3 py-2 align-top break-words md:max-w-[22rem]", ALIGN_CLASS[align], key === "url" && "break-all")}>
+                  <td key={key} className={cn("px-3 py-2 align-top break-words", ALIGN_CLASS[align], align === "left" && "max-w-[18rem] md:max-w-[22rem]", key === "title" && "min-w-52", key === "url" && cn("w-[45vw] min-w-[45vw] max-w-[45vw] break-all md:w-72 md:min-w-72 md:max-w-72 md:break-normal md:wrap-anywhere", STICKY))}>
                     {cell.empty ? (
                       <span className="text-muted-foreground">{cell.text}</span>
                     ) : cell.href ? (
@@ -123,7 +129,7 @@ export function ExplorerTable({ columns, rows, sort, dir, onSort, loading = fals
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollFrame>
   );
 }
 
@@ -149,7 +155,7 @@ export function ExplorerPagination({ info, pageSize, onPage, onPageSize, disable
             value={pageSize}
             disabled={disabled}
             onChange={(e) => onPageSize(Number(e.target.value))}
-            className="h-7 w-auto pr-1 text-xs pointer-coarse:h-10"
+            className="w-auto"
           >
             {PAGE_SIZE_OPTIONS.map((n) => (
               <option key={n} value={n}>
@@ -159,13 +165,13 @@ export function ExplorerPagination({ info, pageSize, onPage, onPageSize, disable
           </NativeSelect>
         </label>
         <div className="flex items-center gap-1">
-          <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page précédente" disabled={disabled || !info.hasPrev} onClick={() => onPage(info.page - 1)}>
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Page précédente" disabled={disabled || !info.hasPrev} onClick={() => onPage(info.page - 1)}>
             <ChevronLeft aria-hidden />
           </Button>
           <span className="min-w-16 text-center tabular-nums">
             {info.page} / {info.pageCount}
           </span>
-          <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page suivante" disabled={disabled || !info.hasNext} onClick={() => onPage(info.page + 1)}>
+          <Button type="button" variant="outline" size="icon-sm" aria-label="Page suivante" disabled={disabled || !info.hasNext} onClick={() => onPage(info.page + 1)}>
             <ChevronRight aria-hidden />
           </Button>
         </div>

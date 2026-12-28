@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
@@ -16,11 +17,11 @@ import { Ga4Field, GscPropertyField, UmamiWebsiteField } from "./sources-fields"
 
 function SourceCard({ icon: Icon, title, help, connected, children }: { icon: LucideIcon; title: string; help: string; connected: boolean; children: ReactNode }) {
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-background p-3 md:p-4">
+    <div className="space-y-3 border-b border-border pb-5">
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate">{title}</span>
+          <span className="break-words">{title}</span>
         </h3>
         <Badge variant={connected ? "secondary" : "outline"}>
           {connected ? <Check aria-hidden /> : <Minus aria-hidden />}
@@ -81,7 +82,7 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
         void save();
       }}
     >
-      <div className="grid gap-3 2xl:grid-cols-3">
+      <div className="space-y-5">
         <SourceCard icon={Search} title="Search Console" help="Les données de Google : requêtes tapées, impressions (affichages dans les résultats) et clics." connected={sourceIsSet(baseline.gscProperty)}>
           <GscPropertyField id="source-gsc" value={values.gscProperty} onChange={(v) => set("gscProperty", v)} domain={site.domain} error={fieldError("gscProperty")} disabled={busy} />
         </SourceCard>
@@ -104,16 +105,14 @@ export function SiteSourcesSection({ site, repo }: { site: SiteDto; repo: Linked
       <LinkedRepo repo={repo} />
 
       {warnings.length > 0 && (
-        <div role="status" className="space-y-1 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+        <Alert variant="info">
           {warnings.map((w) => (
             <p key={w}>{w}</p>
           ))}
-        </div>
+        </Alert>
       )}
       {globalError && (
-        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {globalError}
-        </p>
+        <Alert variant="error">{globalError}</Alert>
       )}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={busy || !dirty}>

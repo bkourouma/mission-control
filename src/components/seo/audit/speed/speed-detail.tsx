@@ -74,7 +74,7 @@ export function SpeedDetail({
         <>
           {detail.error && <MeasureError title="La dernière mesure de cette page a échoué" message={detail.error} />}
           <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-            <VitalsCard crux={detail.crux} title={detail.crux ? `Core Web Vitals (${scopeLabel(detail.crux.scope).toLowerCase()})` : "Core Web Vitals"} />
+            <VitalsCard crux={detail.crux} title={detail.crux ? `Vos vrais visiteurs (${scopeLabel(detail.crux.scope).toLowerCase()})` : "Vos vrais visiteurs"} />
             <LabScore lab={detail.lab} />
           </div>
           <RecommendationsList recommendations={detail.recommendations} />

@@ -22,8 +22,8 @@ export function OrphansPanel({ siteId, orphans, maxKeywords }: { siteId: string;
     if (result.ok) setReport(result.value);
   }
 
-  return (
-    <section aria-label="Mots-clés hérités" className="min-w-0 space-y-2 rounded-xl border border-border bg-card p-3 sm:p-4">
+  const content = (
+    <>
       {orphans.count > 0 ? (
         <>
           <p className="text-sm font-medium">{attachableHeadline(orphans.attachable)}</p>
@@ -38,6 +38,19 @@ export function OrphansPanel({ siteId, orphans, maxKeywords }: { siteId: string;
           Rattachement : {adoptHeadline(report, maxKeywords)}
         </p>
       ) : null}
+    </>
+  );
+
+  return (
+    <section aria-label="Mots-clés hérités" className="min-w-0 rounded-xl border border-border bg-card p-3 sm:p-4">
+      {orphans.attachable === 0 && !report ? (
+        <details>
+          <summary className="cursor-pointer py-1 text-sm text-muted-foreground pointer-coarse:py-2.5">Anciens mots-clés sans site : aucun à rattacher ici</summary>
+          <div className="mt-2 space-y-2">{content}</div>
+        </details>
+      ) : (
+        <div className="space-y-2">{content}</div>
+      )}
     </section>
   );
 }

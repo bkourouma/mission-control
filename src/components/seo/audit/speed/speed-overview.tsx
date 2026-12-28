@@ -1,10 +1,13 @@
-import { CircleAlert } from "lucide-react";
+import { ArrowRight, CircleAlert, Gauge } from "lucide-react";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { KpiCard, SectionHeader, formatDecimal, formatPercent } from "@/components/seo/ui";
 import { SPEED_DEVICE_LABELS, type PageSpeedReading, type SpeedDevice } from "@/lib/seo/audit/types-speed";
 import type { SpeedDeviceStats } from "@/lib/seo/speed/read-types";
 import { Distribution } from "./distribution";
 import { LabScore } from "./lab-score";
-import { distributionOf, goodShareOf, scopeLabel } from "./speed-logic";
+import { distributionOf, goodShareOf, plainSpeedMessage, scopeLabel } from "./speed-logic";
 import { VitalsCard } from "./vitals-card";
 
 /** Encart d'erreur de mesure, lisible et sans valeur technique. */
@@ -14,7 +17,7 @@ export function MeasureError({ message, title }: { message: string; title: strin
       <CircleAlert className="mt-0.5 size-5 shrink-0 text-urgent" aria-hidden />
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-sm font-medium">{title}</p>
-        <p className="text-sm text-muted-foreground">{message}</p>
+        <p className="text-sm break-words text-muted-foreground">{plainSpeedMessage(message)}</p>
       </div>
     </div>
   );
@@ -23,16 +26,16 @@ export function MeasureError({ message, title }: { message: string; title: strin
 /** Aucune mesure encore : explique le rythme des mesures. */
 export function SpeedEmptyState() {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-6 py-12 text-center">
-      <p className="text-sm font-medium">Aucune mesure de vitesse pour l&apos;instant</p>
-      <p className="max-w-md text-sm text-muted-foreground">
-        Les mesures sont lancées chaque nuit, après l&apos;audit du site. Vous pouvez aussi en lancer une maintenant avec le bouton « Mesurer maintenant ».
-      </p>
-    </div>
+    <EmptyState
+      bordered
+      icon={<Gauge />}
+      title="Aucune mesure de vitesse pour l'instant"
+      description="Cet écran dit si vos pages s'affichent assez vite. Les mesures sont lancées chaque nuit, après l'audit du site. Vous pouvez aussi en lancer une maintenant avec le bouton « Mesurer maintenant »."
+    />
   );
 }
 
-const vitalsTitle = (r: PageSpeedReading) => (r.crux ? `Core Web Vitals (${scopeLabel(r.crux.scope).toLowerCase()})` : "Core Web Vitals");
+const vitalsTitle = (r: PageSpeedReading) => (r.crux ? `Vos vrais visiteurs (${scopeLabel(r.crux.scope).toLowerCase()})` : "Vos vrais visiteurs");
 
 /** Page d'accueil (Core Web Vitals et test en laboratoire) puis répartition des pages pour l'appareil choisi. */
 export function SpeedOverview({
@@ -40,11 +43,14 @@ export function SpeedOverview({
   home,
   stats,
   readings,
+  homeHref,
 }: {
   device: SpeedDevice;
   home: PageSpeedReading | null;
   stats: SpeedDeviceStats;
   readings: PageSpeedReading[];
+  /** Détail de la page d'accueil (conseils). */
+  homeHref?: string;
 }) {
   const label = SPEED_DEVICE_LABELS[device].toLowerCase();
   const dist = distributionOf(readings);
@@ -64,6 +70,12 @@ export function SpeedOverview({
               <VitalsCard crux={home.crux} title={vitalsTitle(home)} />
               <LabScore lab={home.lab} />
             </div>
+            {homeHref && (
+              <Link href={homeHref} className={buttonVariants({ variant: "outline" })}>
+                Voir quoi améliorer sur l&apos;accueil
+                <ArrowRight aria-hidden />
+              </Link>
+            )}
           </>
         )}
       </section>
@@ -78,9 +90,9 @@ export function SpeedOverview({
             hint={`${n} page${n > 1 ? "s" : ""} mesurée${n > 1 ? "s" : ""}`}
           />
           <KpiCard
-            label="Note moyenne de laboratoire"
+            label="Note labo moyenne"
             value={stats.averageLabScore === null ? "—" : `${formatDecimal(stats.averageLabScore, 1)} / 100`}
-            help="Moyenne des notes de performance de laboratoire (0 à 100)."
+            help="Moyenne des notes labo : note sur 100 donnée par le test automatique de Google."
           />
         </div>
         <Distribution readings={readings} />

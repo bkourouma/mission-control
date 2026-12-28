@@ -185,12 +185,12 @@ describe("fraîcheur d'une ligne", () => {
 
 describe("comparaison des appareils", () => {
   const other = (over = {}) => ({ device: "desktop" as const, checked: true, position: 4, checkedAt: null, ...over });
-  it("Desktop puis Mobile, quel que soit l'appareil affiché", () => {
-    expect(devicesText(row({ position: 1, otherDevice: other() }), "mobile")).toBe("Desktop 4 · Mobile 1");
-    expect(devicesText(row({ position: 4, otherDevice: other({ device: "mobile", position: 1 }) }), "desktop")).toBe("Desktop 4 · Mobile 1");
+  it("Ordinateur puis Mobile, quel que soit l'appareil affiché", () => {
+    expect(devicesText(row({ position: 1, otherDevice: other() }), "mobile")).toBe("Ordinateur 4 · Mobile 1");
+    expect(devicesText(row({ position: 4, otherDevice: other({ device: "mobile", position: 1 }) }), "desktop")).toBe("Ordinateur 4 · Mobile 1");
   });
   it("hors top 100, pas relevé et absent", () => {
-    expect(devicesText(row({ position: null, otherDevice: other() }), "mobile")).toBe("Desktop 4 · Mobile Hors top 100");
+    expect(devicesText(row({ position: null, otherDevice: other() }), "mobile")).toBe("Ordinateur 4 · Mobile Hors top 100");
     expect(otherDeviceText(row({ otherDevice: other({ checked: false, position: null }) }))).toBe("pas relevé");
     expect(otherDeviceText(row({ otherDevice: other({ position: null }) }))).toBe("Hors top 100");
     expect(otherDeviceText(row({ otherDevice: other() }))).toBe("4");

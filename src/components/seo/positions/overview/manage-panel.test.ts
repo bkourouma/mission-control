@@ -54,6 +54,6 @@ describe("coût annoncé avant l'ajout", () => {
   });
 
   it("DataForSEO non configuré : aucun relevé payant annoncé", () => {
-    expect(open({ configured: false })).toContain("DataForSEO n&#x27;est pas configuré : l&#x27;ajout ne lance aucun relevé payant pour l&#x27;instant.");
+    expect(open({ configured: false })).toContain("Le service de relevé de positions n&#x27;est pas encore relié : l&#x27;ajout ne lance aucun relevé payant pour l&#x27;instant.");
   });
 });

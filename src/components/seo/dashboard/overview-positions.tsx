@@ -4,6 +4,7 @@ import { KeyRound, Hourglass } from "lucide-react";
 import { formatRelativeFr } from "@/components/seo/search-console/logic";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, formatDecimal, pointsUnit } from "@/components/seo/ui/format";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import { Sparkline } from "@/components/seo/ui/sparkline";
 import { buttonVariants } from "@/components/ui/button";
@@ -12,11 +13,14 @@ import { visibilityView, type OverviewLinks } from "@/lib/seo/dashboard-overview
 import { cn } from "@/lib/utils";
 import { OverviewNotice, OverviewPanel } from "./overview-panel";
 
-/** Une statistique du bloc : libellé discret au-dessus d'une valeur. */
-function Stat({ label, children }: { label: string; children: ReactNode }) {
+/** Une statistique du bloc : libellé discret (avec aide) au-dessus d'une valeur. */
+function Stat({ label, help, children }: { label: string; help: string; children: ReactNode }) {
   return (
-    <div className="min-w-0">
-      <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="relative min-w-0">
+      <div className="flex min-w-0 items-start gap-1">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <InfoTip label={label} text={help} />
+      </div>
       <p className="text-lg font-semibold tabular-nums">{children}</p>
     </div>
   );
@@ -69,8 +73,8 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
 
   return (
     <OverviewPanel {...panel}>
-      <div className={cn(SEO_CHART_VARS, "grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4")}>
-        <Stat label="Visibilité">
+      <div className={cn(SEO_CHART_VARS, "grid min-w-0 grid-cols-2 gap-3")}>
+        <Stat label="Visibilité" help="Part des clics que votre site capterait selon ses positions sur les mots-clés suivis. Plus grand = mieux.">
           {formatDecimal(block.visibility, 1)}&nbsp;%
           {block.change !== null && (
             <span className="mt-0.5 block text-xs font-normal">
@@ -78,7 +82,7 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
             </span>
           )}
         </Stat>
-        <Stat label={block.observedAveragePosition !== null && block.observedAveragePosition !== undefined ? "Pos. observée (moy.)" : block.unrankedCount && block.unrankedCount > 0 ? "Pos. observée (moy.)" : "Position moyenne (pénalisée)"}>
+        <Stat label={block.observedAveragePosition !== null && block.observedAveragePosition !== undefined ? "Pos. observée (moy.)" : block.unrankedCount && block.unrankedCount > 0 ? "Pos. observée (moy.)" : "Position moyenne (pénalisée)"} help="Place moyenne du site sur les mots-clés suivis. Plus petit = mieux, 1 = tout en haut.">
           {block.observedAveragePosition !== null && block.observedAveragePosition !== undefined ? (
             <>
               {formatDecimal(block.observedAveragePosition, 1)}
@@ -102,12 +106,12 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
           )}
         </Stat>
         {block.estimatedTraffic !== null && (
-          <Stat label="Trafic estimé">
+          <Stat label="Trafic estimé" help="Visites par mois que ces positions devraient apporter. C'est une estimation, pas une mesure.">
             {formatCount(block.estimatedTraffic)}
             <span className="text-xs font-normal text-muted-foreground"> visites / mois</span>
           </Stat>
         )}
-        <Stat label="Top 3 / Top 10">
+        <Stat label="Top 3 / Top 10" help="Nombre de mots-clés classés dans les 3 et dans les 10 premières places.">
           {formatCount(block.top3)} / {formatCount(block.top10)}
           <span className="block text-xs font-normal text-muted-foreground">
             sur {formatCount(block.checked)} {block.checked > 1 ? "mots-clés relevés" : "mot-clé relevé"}
@@ -115,7 +119,7 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
         </Stat>
       </div>
       <Sparkline values={block.sparkline} height={44} label="Visibilité, semaine par semaine" />
-      <p className="text-xs text-muted-foreground">Visibilité (part des clics que votre site capterait selon ses positions) semaine par semaine. Top 3 / Top 10 : mots-clés classés dans les 3 / 10 premières places. Dernier relevé {formatRelativeFr(block.lastCheckAt, nowIso)}.</p>
+      <p className="text-xs text-muted-foreground">Courbe : visibilité semaine par semaine. Dernier relevé {formatRelativeFr(block.lastCheckAt, nowIso)}.</p>
     </OverviewPanel>
   );
 }

@@ -1,14 +1,15 @@
 import { PositionsTabs } from "@/components/seo/shell/positions-tabs";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { PageShell } from "@/components/ui/page-shell";
 
 /** En-tête commun de Positions et barre de sous-onglets ; chaque sous-onglet est une route (une page.tsx) remplie séparément. */
 export default async function SeoPositionsLayout({ children, params }: LayoutProps<"/seo/[siteId]/positions">) {
   const { siteId } = await params;
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
-      <SectionHeader title="Positions" description="Où votre site apparaît dans Google sur ses mots-clés objectifs, et qui occupe la première page à sa place." />
+    <PageShell size="wide">
+      <SectionHeader title="Positions" description="À quelle place votre site apparaît dans Google sur vos mots-clés, et qui est devant vous." />
       <PositionsTabs siteId={siteId} />
       {children}
-    </div>
+    </PageShell>
   );
 }

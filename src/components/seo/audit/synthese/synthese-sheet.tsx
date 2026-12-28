@@ -94,11 +94,11 @@ export function SyntheseSheet({ view, className }: { view: SyntheseView; classNa
       </Section>
 
       <Section title="Rapports thématiques">
-        <ReportCards reports={view.reports} />
+        <ReportCards reports={view.reports} checksMeaning="avec-problemes" showTip={false} />
       </Section>
 
       <Section title="Temps de réponse">
-        <DistributionBars distribution={view.responseTime} />
+        <DistributionBars distribution={view.responseTime} showTip={false} />
       </Section>
 
       {view.speed.length > 0 && (

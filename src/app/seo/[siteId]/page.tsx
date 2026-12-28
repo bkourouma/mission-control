@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense, type ReactNode } from "react";
-import { AlertTriangle, Archive, CalendarX, Hourglass, Inbox, Search, type LucideIcon } from "lucide-react";
+import { Suspense } from "react";
+import { AlertTriangle, Archive, CalendarX, Hourglass, Inbox, Search } from "lucide-react";
 import { GscKpiCards, VisitorsKpiCard } from "@/components/seo/dashboard/overview-kpis";
 import { ForecastSection } from "@/components/seo/forecast";
 import { IndexationOverviewSection } from "@/components/seo/dashboard/indexation-section";
 import { InsightsSection, InsightsSkeleton } from "@/components/seo/insights";
-import { OVERVIEW_LINK, OverviewNotice, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
+import { OVERVIEW_LINK, OverviewPanel, OverviewSkeleton } from "@/components/seo/dashboard/overview-panel";
 import { AgentSection, HealthSection, MoversSection, OpenAlertsSection, PositionsSection, SessionsKpiSection, SpeedSection, TopSection } from "@/components/seo/dashboard/overview-sections";
 import { screenState } from "@/components/seo/search-console/logic";
 import { MetricTrend } from "@/components/seo/search-console/metric-trend";
@@ -17,7 +17,10 @@ import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { PeriodPicker } from "@/components/seo/ui/period-picker";
 import { ScopeNote } from "@/components/seo/ui/scope-note";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageShell } from "@/components/ui/page-shell";
 import { prisma } from "@/lib/db";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { overviewLinks, showEmptyPeriodNotice } from "@/lib/seo/dashboard-overview";
@@ -27,24 +30,10 @@ import type { TaskMarker } from "@/lib/seo/actions/types";
 import { dataEndNote, resolveMixedSourcePeriod, sourceStoppedNote } from "@/lib/seo/data-end";
 import { cutGscOverview } from "@/lib/seo/gsc-overview-cut";
 import { GSC_LAG_DAYS, buildPeriodParams, formatDayFr, formatRangeFr, parsePeriodParams, todayIso } from "@/lib/seo/period";
-import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Vue d'ensemble" };
 // Les données changent à chaque collecte : jamais de mise en cache de la page.
 export const dynamic = "force-dynamic";
-
-/** Message de bandeau en haut de page (site archivé, lecture en échec). */
-function Banner({ icon: Icon, tone = "neutral", children }: { icon: LucideIcon; tone?: "neutral" | "error"; children: ReactNode }) {
-  return (
-    <div
-      role={tone === "error" ? "alert" : "status"}
-      className={cn("flex items-start gap-2 rounded-xl border px-4 py-3 text-sm", tone === "error" ? "border-urgent/40 bg-urgent/5" : "border-border bg-muted/40")}
-    >
-      <Icon className={cn("mt-0.5 size-4 shrink-0", tone === "error" ? "text-urgent" : "text-muted-foreground")} aria-hidden />
-      <p className="min-w-0">{children}</p>
-    </div>
-  );
-}
 
 export default async function SeoVueEnsemblePage({ params, searchParams }: PageProps<"/seo/[siteId]">) {
   const [{ siteId }, search] = await Promise.all([params, searchParams]);
@@ -108,88 +97,128 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
 
   const showSyncBanner = syncState !== null && !archived && (syncState.running || !syncState.backfillDone || syncState.latest?.status === "FAILED");
 
+  const periodText = `${formatRangeFr(period.current)} (${period.days} ${period.days > 1 ? "jours" : "jour"})`;
+  const comparisonText = period.previous ? `comparé à ${formatRangeFr(period.previous)}` : period.key === "all" ? "pas de comparaison pour tout l'historique" : "sans comparaison";
+
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
+    <PageShell size="wide">
       <div className="min-w-0 space-y-3">
         <SectionHeader
           title="Vue d'ensemble"
-          description={`L'essentiel de la performance de ${site.domain} dans Google.`}
+          description={"Vos chiffres dans Google et quoi faire ensuite."}
           actions={
-            <Link href={supervisorHrefForSite(site.id)} className={cn(buttonVariants({ variant: "outline" }), "h-8 pointer-coarse:h-10")}>
+            <Link href={supervisorHrefForSite(site.id)} className={buttonVariants({ variant: "outline" })}>
               <Inbox aria-hidden />
               Voir dans le superviseur
             </Link>
           }
         />
-        <PeriodPicker />
-        <p className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{formatRangeFr(period.current)}</span> ({period.days} {period.days > 1 ? "jours" : "jour"})
-          {period.previous ? <> · comparé à {formatRangeFr(period.previous)}</> : period.key === "all" ? " · pas de comparaison pour tout l'historique" : " · sans comparaison"}
-        </p>
-        {endNote ? <p className="text-xs text-muted-foreground">{endNote}</p> : null}
-        <ScopeNote scopeRestricted={overview?.scopeRestricted} />
+        {/* Barre de période : choix, puis plage affichée et fraîcheur des données sur une ou deux lignes. */}
+        <div className="min-w-0 space-y-1.5">
+          <PeriodPicker />
+          <p className="type-caption text-muted-foreground">
+            <span className="font-medium text-foreground">{periodText}</span> · {comparisonText}
+            {endNote ? <> · {endNote}</> : null}
+          </p>
+          {gscReady && gscStoppedAt && (
+            <p className="type-caption flex items-start gap-1.5 text-warning">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0">{sourceStoppedNote("Search Console", gscStoppedAt)}</span>
+            </p>
+          )}
+          <ScopeNote scopeRestricted={overview?.scopeRestricted} />
+        </div>
       </div>
 
-      {archived && <Banner icon={Archive}>Site archivé : historique conservé, plus de mise à jour.</Banner>}
+      {/* Ce qui bloque la lecture passe avant les chiffres. */}
+      {archived && <Alert icon={<Archive />} className="py-3">Site archivé : historique conservé, plus de mise à jour.</Alert>}
       {showSyncBanner && syncState && <SyncBanner siteId={site.id} state={syncState} archived={archived} nowIso={nowIso} />}
 
       {/* Page d'accueil exclue de l'index Google : bandeau critique en tête (inspections déjà enregistrées, aucune lancée). */}
       {!archived && (
         <Suspense fallback={null}>
-          <IndexationOverviewSection siteId={site.id} now={now} />
+          <IndexationOverviewSection siteId={site.id} now={now} part="banner" />
         </Suspense>
+      )}
+
+      {hasProperty && gscFailed && (
+        <Alert variant="error" className="py-3">
+          Les données Search Console n&apos;ont pas pu être lues. Le reste de la page n&apos;est pas concerné ; rechargez la page dans un instant.
+        </Alert>
       )}
 
       {!hasProperty && (
-        <OverviewNotice
-          icon={Search}
+        <EmptyState
+          bordered
+          headingLevel={2}
+          icon={<Search />}
           title="Aucune propriété Search Console n'est reliée à ce site"
+          description="Search Console est l'outil gratuit de Google qui compte vos clics et vos positions. Reliez-le au site pour voir ces chiffres ici."
           action={
-            <Link href={links.settings} className={cn(buttonVariants({ variant: "default" }))}>
+            <Link href={links.settings} className={buttonVariants({ variant: "default" })}>
               Configurer dans les paramètres
             </Link>
           }
-        >
-          <p>Indiquez la propriété Search Console du site pour recevoir ses clics, ses impressions et ses positions dans Google.</p>
-        </OverviewNotice>
-      )}
-      {hasProperty && gscFailed && (
-        <Banner icon={AlertTriangle} tone="error">
-          Les données Search Console n&apos;ont pas pu être lues. Le reste de la page n&apos;est pas concerné ; rechargez la page dans un instant.
-        </Banner>
+        />
       )}
       {hasProperty && !gscFailed && !hasAnyData && !archived && (
-        <OverviewNotice icon={Hourglass} title={syncState?.running ? "La première collecte est en cours…" : "La première collecte est prévue"}>
-          <p>Les chiffres apparaîtront ici dès que Google aura livré les premières données ; la reprise de l&apos;historique peut prendre quelques minutes.</p>
-        </OverviewNotice>
+        <EmptyState
+          bordered
+          headingLevel={2}
+          icon={<Hourglass />}
+          title={syncState?.running ? "La première collecte est en cours…" : "La première collecte est prévue"}
+          description="Les chiffres apparaîtront ici dès que Google aura livré les premières données ; la reprise de l'historique peut prendre quelques minutes."
+        />
       )}
       {hasProperty && !gscFailed && !hasAnyData && archived && (
-        <OverviewNotice icon={Archive} title="Aucune donnée Search Console">
-          <p>Ce site est archivé : aucune donnée n&apos;a été collectée et il n&apos;y aura plus de mise à jour.</p>
-        </OverviewNotice>
+        <EmptyState
+          bordered
+          headingLevel={2}
+          icon={<Archive />}
+          title="Aucune donnée Search Console"
+          description="Ce site est archivé : aucune donnée n'a été collectée et il n'y aura plus de mise à jour."
+        />
       )}
       {showEmptyPeriodNotice(view, gscFailed) && (
-        <OverviewNotice icon={CalendarX} title="Aucune donnée Search Console sur cette période">
-          <p>
-            Les données stockées vont du {formatRangeFr({ from: bounds.earliest ?? bounds.latest!, to: bounds.latest! })}. Choisissez une période qui les recoupe, par exemple « Tout ».
-          </p>
-        </OverviewNotice>
+        <EmptyState
+          bordered
+          headingLevel={2}
+          icon={<CalendarX />}
+          title="Aucune donnée Search Console sur cette période"
+          description={`Les données stockées vont du ${formatRangeFr({ from: bounds.earliest ?? bounds.latest!, to: bounds.latest! })}. Choisissez une période qui les recoupe, par exemple « Tout ».`}
+          action={
+            <Link href={`/seo/${encodeURIComponent(site.id)}?${buildPeriodParams({ ...state, key: "all" }).toString()}`} className={buttonVariants({ variant: "outline" })}>
+              Voir tout l&apos;historique
+            </Link>
+          }
+        />
       )}
 
-      {/* Constats automatiques (sans appel payant), en tête : chaque constat renvoie vers l'écran qui permet d'agir. */}
+      <section aria-label="Indicateurs clés" className="min-w-0 space-y-3">
+        {gscReady && gscOverview && (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <GscKpiCards overview={gscOverview} period={gscPeriod} />
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-3">
+          <Suspense fallback={<KpiCard label="Sessions organiques" value="" loading />}>
+            <SessionsKpiSection siteId={site.id} period={period} settingsHref={links.settings} />
+          </Suspense>
+          <VisitorsKpiCard siteId={site.id} linked={umamiWebsiteId !== null} periodQuery={periodQuery} settingsHref={links.settings} />
+        </div>
+      </section>
+
+      {/* Invitation non bloquante à vérifier la présence de l'accueil dans Google : après les chiffres. */}
+      {!archived && (
+        <Suspense fallback={null}>
+          <IndexationOverviewSection siteId={site.id} now={now} part="invite" />
+        </Suspense>
+      )}
+
+      {/* Constats automatiques (sans appel payant) : chaque constat renvoie vers l'écran qui permet d'agir. */}
       <Suspense fallback={<InsightsSkeleton />}>
         <InsightsSection siteId={site.id} latest={bounds.latest} />
       </Suspense>
-
-      {gscReady && gscStoppedAt && <p className="text-xs text-muted-foreground">{sourceStoppedNote("Search Console", gscStoppedAt)}</p>}
-
-      <section aria-label="Indicateurs clés" className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        {gscReady && gscOverview && <GscKpiCards overview={gscOverview} period={gscPeriod} />}
-        <Suspense fallback={<KpiCard label="Sessions organiques" value="" loading />}>
-          <SessionsKpiSection siteId={site.id} period={period} settingsHref={links.settings} />
-        </Suspense>
-        <VisitorsKpiCard siteId={site.id} linked={umamiWebsiteId !== null} periodQuery={periodQuery} settingsHref={links.settings} />
-      </section>
 
       {gscReady && gscOverview && (
         <>
@@ -197,7 +226,8 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
             <MetricTrend series={gscOverview.series} comparing={comparing} markers={markers} />
           </OverviewPanel>
 
-          <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+          {/* Côte à côte à partir de 1440 px seulement : en dessous, la colonne du texte devient illisible. */}
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 min-[1440px]:grid-cols-2">
             <OverviewPanel title="Meilleures pages" description="Les pages les plus cliquées de la période." href={links.pages}>
               <Suspense fallback={<OverviewSkeleton className="h-72" />}>
                 <TopSection siteId={site.id} period={gscPeriod} dimension="page" />
@@ -244,7 +274,8 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
         </Suspense>
       </div>
 
-      <div className="grid min-w-0 gap-6 lg:grid-cols-2">
+      {/* Deux colonnes à partir de 1280 px seulement : en dessous, les tuiles Santé et Vitesse se chevauchaient. */}
+      <div className="grid min-w-0 gap-6 xl:grid-cols-2">
         <Suspense fallback={<OverviewSkeleton className="h-44" />}>
           <HealthSection siteId={site.id} links={links} />
         </Suspense>
@@ -257,7 +288,7 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
         <OpenAlertsSection siteId={site.id} nowIso={nowIso} />
       </Suspense>
 
-      <nav aria-label="Écrans détaillés" className="flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
+      <nav aria-label="Écrans détaillés" className="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border pt-3">
         <Link href={links.searchConsole} className={OVERVIEW_LINK}>
           Search Console
         </Link>
@@ -271,6 +302,6 @@ export default async function SeoVueEnsemblePage({ params, searchParams }: PageP
           Agent SEO
         </Link>
       </nav>
-    </div>
+    </PageShell>
   );
 }

@@ -4,7 +4,7 @@ import type { LinkedRepoDto } from "@/lib/seo/sites-types";
 /** Dépôt GitHub qui contient le code du site : lecture seule (le lien se règle depuis l'onglet Agent SEO). */
 export function LinkedRepo({ repo }: { repo: LinkedRepoDto | null }) {
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+    <div className="space-y-2">
       <p className="flex items-center gap-2 text-sm font-medium">
         <GitBranch className="size-4 text-muted-foreground" aria-hidden />
         Dépôt GitHub lié

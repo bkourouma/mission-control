@@ -13,6 +13,7 @@ export function OverviewTopList({ result, compare, emptyLabel }: { result: GscDi
     return <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">{emptyLabel}</p>;
   }
   return (
+    <div className="min-w-0 space-y-2">
     <table className="w-full table-fixed text-sm">
       <caption className="sr-only">{isPage ? "Meilleures pages" : "Meilleures requêtes"} de la période, par clics</caption>
       <thead>
@@ -30,8 +31,8 @@ export function OverviewTopList({ result, compare, emptyLabel }: { result: GscDi
             Pos.
           </th>
           {compare && (
-            <th scope="col" className="w-[4.5rem] py-1.5 pl-2 text-right font-medium" title="Variation des clics par rapport à la période précédente">
-              Δ clics
+            <th scope="col" className="w-[4.75rem] py-1.5 pl-2 text-right font-medium" title="Variation des clics par rapport à la période précédente">
+              Évolution
             </th>
           )}
         </tr>
@@ -56,5 +57,7 @@ export function OverviewTopList({ result, compare, emptyLabel }: { result: GscDi
         ))}
       </tbody>
     </table>
+    <p className="type-caption hidden text-muted-foreground sm:block">Impr. : affichages dans Google. Pos. : place moyenne (plus petit = mieux).</p>
+    </div>
   );
 }

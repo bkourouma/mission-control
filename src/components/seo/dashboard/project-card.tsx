@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, Archive } from "lucide-react";
+import { AlertTriangle, Archive, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, formatDecimal, formatPercent, formatShortDate, pointsUnit } from "@/components/seo/ui/format";
@@ -12,13 +12,13 @@ import type { ProjectCard as ProjectCardData, ProjectCardIndexation, TrafficBloc
 import { cn } from "@/lib/utils";
 
 /** Lien d'un bloc : posé AU-DESSUS du lien étiré de la carte (z-10), cible tactile d'au moins 40 px. */
-const BLOCK_LINK = "relative z-10 inline-flex min-h-10 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
-const LABEL_LINK = "relative z-10 -my-2 inline-flex min-h-10 items-center rounded-md outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+const BLOCK_LINK = "relative z-10 inline-flex min-h-10 pointer-coarse:min-h-11 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+const LABEL_LINK = "relative z-10 -my-2 inline-flex min-h-10 pointer-coarse:min-h-11 items-center rounded-md outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
 
 /** Un bloc de la carte : libellé (éventuellement lien vers l'onglet utile) puis contenu. */
 function Block({ label, href, children }: { label: string; href?: string; children: ReactNode }) {
   return (
-    <section aria-label={label} className="min-w-0 border-t border-border px-3 pb-2.5 pt-2 first:border-t-0">
+    <section aria-label={label} className="min-w-0 border-t border-border px-4 pb-3 pt-2.5">
       <h4 className="text-xs font-medium text-muted-foreground">{href ? <Link href={href} className={LABEL_LINK}>{label}</Link> : label}</h4>
       {children}
     </section>
@@ -87,7 +87,7 @@ function TrafficContent({ traffic, siteId, nominalEnd }: { traffic: TrafficBlock
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-1 text-xs text-muted-foreground" title={dateRangeText}>
         <span>clics, {traffic.isPartial ? `${coverage} j` : "28 j"}{endLabel ? ` ${endLabel}` : null}</span>
         {traffic.isPartial && (
-          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+          <span className="rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning">
             {isZeroCoverage ? "aucun jour disponible" : "partiel"}
           </span>
         )}
@@ -148,9 +148,9 @@ export function CardIndexationNotice({ siteId, data }: { siteId: string; data: P
   return (
     <section
       aria-label="Indexation dans Google"
-      className={cn("min-w-0 space-y-1 border-t px-3 pb-2 pt-2", critical ? "border-urgent/40 bg-urgent/5" : "border-amber-500/40 bg-amber-50 dark:bg-amber-950/30")}
+      className={cn("min-w-0 space-y-1 border-t px-4 pb-2 pt-2.5", critical ? "border-urgent/40 bg-urgent/5" : "border-warning/40 bg-warning/10")}
     >
-      <p className={cn("flex items-center gap-1.5 text-sm font-semibold", critical ? "text-urgent" : "text-amber-800 dark:text-amber-300")}>
+      <p className={cn("flex items-center gap-1.5 text-sm font-semibold", critical ? "text-urgent" : "text-warning")}>
         <AlertTriangle className="size-4 shrink-0" aria-hidden />
         {data.title}
       </p>
@@ -172,20 +172,22 @@ export function ProjectCard({ card, trafficEnd }: { card: ProjectCardData; traff
     <article
       className={cn(
         SEO_CHART_VARS,
-        "relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground transition-colors hover:bg-muted/30 has-[a[data-stretch]:focus-visible]:ring-3 has-[a[data-stretch]:focus-visible]:ring-ring/50",
-        card.archived ? "border-dashed border-border opacity-80" : "border-border",
+        "@container relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs transition-colors hover:border-border-strong has-[a[data-stretch]:focus-visible]:ring-3 has-[a[data-stretch]:focus-visible]:ring-ring/50",
+        card.archived ? "border-dashed border-border-strong" : "border-border",
       )}
     >
-      <header className="flex items-start justify-between gap-2 px-3 pb-2 pt-2.5">
+      <header className="flex items-start justify-between gap-2 px-4 pb-3 pt-3">
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-semibold">
-            <Link href={`/seo/${card.id}`} data-stretch className="outline-none after:absolute after:inset-0 after:rounded-xl" title={card.name}>
-              {card.name}
+          <h3 className="type-section-title">
+            <Link href={`/seo/${card.id}`} data-stretch className="group/nom flex min-w-0 items-center gap-1 outline-none after:absolute after:inset-0 after:rounded-xl" title={card.name}>
+              <span className="truncate underline-offset-4 group-hover/nom:underline">{card.name}</span>
+              <ChevronRight className="size-4 shrink-0 text-primary" aria-hidden />
             </Link>
           </h3>
-          <p className="truncate text-xs text-muted-foreground">{card.domain}</p>
+          <p className="truncate text-sm text-muted-foreground">{card.domain}</p>
           {card.openAlerts > 0 && (
-            <Link href={`/seo/${card.id}/alertes`} className={cn(BLOCK_LINK, "-mb-1.5 text-urgent")}>
+            <Link href={`/seo/${card.id}/alertes`} className={cn(BLOCK_LINK, "-mb-1.5 gap-1.5 text-urgent")}>
+              <AlertTriangle className="size-4 shrink-0" aria-hidden />
               {card.openAlerts} {card.openAlerts > 1 ? "alertes ouvertes" : "alerte ouverte"}
             </Link>
           )}
@@ -200,7 +202,8 @@ export function ProjectCard({ card, trafficEnd }: { card: ProjectCardData; traff
 
       {card.indexation && !card.archived ? <CardIndexationNotice siteId={card.id} data={card.indexation} /> : null}
 
-      <div className="border-t border-border">
+      {/* Carte large : les quatre blocs passent sur deux colonnes. */}
+      <div className="grid grid-cols-1 @xl:grid-cols-2">
         <Block label="Santé du site" href={`/seo/${card.id}/audit`}>
           <HealthBlock block={card.health} href={`/seo/${card.id}/audit`} />
         </Block>

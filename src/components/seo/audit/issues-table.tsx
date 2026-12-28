@@ -81,7 +81,7 @@ export function IssuesTable({
               {active && <span className="sr-only"> (sélectionné)</span>}
             </span>
           );
-          return resolveHref ? (
+          const node = resolveHref ? (
             <Link
               href={resolveHref(r.checkId)}
               aria-current={active ? "true" : undefined}
@@ -93,12 +93,23 @@ export function IssuesTable({
           ) : (
             text
           );
+          // Sur téléphone, niveau et pages passent sous le nom : le tableau tient dans l'écran.
+          return (
+            <>
+              {node}
+              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
+                <SeverityBadge severity={r.severity} />
+                <span className="text-xs text-muted-foreground">{pagesText(r)}</span>
+              </span>
+            </>
+          );
         },
       },
       { key: "report", header: "Rapport", accessor: (r) => rowReportLabel(r), hideOnMobile: true },
       {
         key: "severity",
         header: "Niveau",
+        hideOnMobile: true,
         // Tri par gravité (Erreur d'abord) ; l'export CSV porte le libellé.
         accessor: (r) => SEVERITY_RANK[r.severity],
         render: (r) => <SeverityBadge severity={r.severity} />,
@@ -108,6 +119,7 @@ export function IssuesTable({
         key: "pages",
         header: "Pages",
         numeric: true,
+        hideOnMobile: true,
         accessor: (r) => (r.scope === "site" ? -1 : r.pages),
         render: (r) => pagesText(r),
         csv: (r) => (r.scope === "site" ? "Site entier" : r.pages),
@@ -165,11 +177,11 @@ export function IssuesTable({
 
   const toolbar = (
     <>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <label htmlFor={severityId} className="text-xs text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-1.5 max-sm:w-full">
+        <label htmlFor={severityId} className="w-14 text-xs text-muted-foreground sm:w-auto">
           Niveau
         </label>
-        <NativeSelect id={severityId} value={severity} onChange={(e) => setSeverity(e.target.value as SeverityFilter)} className="w-auto min-w-0">
+        <NativeSelect id={severityId} value={severity} onChange={(e) => setSeverity(e.target.value as SeverityFilter)} className="w-auto min-w-0 max-sm:flex-1">
           <option value="all">Tous</option>
           {AUDIT_SEVERITIES.map((s) => (
             <option key={s} value={s}>
@@ -178,11 +190,11 @@ export function IssuesTable({
           ))}
         </NativeSelect>
       </div>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <label htmlFor={reportId} className="text-xs text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-1.5 max-sm:w-full">
+        <label htmlFor={reportId} className="w-14 text-xs text-muted-foreground sm:w-auto">
           Rapport
         </label>
-        <NativeSelect id={reportId} value={report} onChange={(e) => setReport(e.target.value as ReportFilter)} className="w-auto min-w-0">
+        <NativeSelect id={reportId} value={report} onChange={(e) => setReport(e.target.value as ReportFilter)} className="w-auto min-w-0 max-sm:flex-1">
           <option value="all">Tous</option>
           {AUDIT_REPORT_IDS.map((r) => (
             <option key={r} value={r}>
@@ -207,6 +219,7 @@ export function IssuesTable({
       loading={loading}
       toolbar={toolbar}
       onRowClick={onRowClick}
+      stickyFirstColumn
       pageSize={25}
     />
   );

@@ -58,13 +58,6 @@ export function ratingTone(rating: VitalRating | null): RatingTone {
   return rating === "good" ? "good" : rating === "needs-improvement" ? "warn" : rating === "poor" ? "poor" : "none";
 }
 
-export const RATING_TONE_CLASS: Readonly<Record<RatingTone, string>> = {
-  good: "border-emerald-600/40 bg-emerald-600/10 text-emerald-800 dark:text-emerald-300",
-  warn: "border-amber-600/40 bg-amber-600/10 text-amber-800 dark:text-amber-300",
-  poor: "border-urgent/40 bg-urgent/10 text-urgent",
-  none: "border-border bg-muted text-muted-foreground",
-};
-
 /** Libellé de page : le chemin, ou la ligne de regroupement expliquée. */
 export const pageLabel = (p: Pick<WebVitalsPageSummaryDto, "path" | "isOther">): string => (p.isOther || p.path === OTHER_PAGES_PATH ? OTHER_PAGES_LABEL : p.path);
 

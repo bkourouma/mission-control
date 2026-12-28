@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SectionHeader } from "@/components/seo/ui";
+import { buttonVariants } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { RealSpeedPanel } from "@/components/seo/web-vitals";
 import { DeviceToggle } from "@/components/seo/audit/speed/device-toggle";
 import { MissingKeyNotice } from "@/components/seo/audit/speed/missing-key-notice";
@@ -31,9 +33,15 @@ export default async function SeoAuditSpeedPage({ params, searchParams }: PagePr
   const loaded = await loadSpeed(siteId, device, page);
   if (!loaded.ok) {
     return (
-      <p role="alert" className="rounded-xl border border-urgent/40 bg-urgent/5 p-4 text-sm">
-        Les mesures de vitesse n&apos;ont pas pu être lues pour le moment. Réessayez dans un instant.
-      </p>
+      <ErrorState
+        title="Impossible de lire les mesures de vitesse"
+        description="Les mesures de vitesse n'ont pas pu être lues pour le moment. Réessayez dans un instant."
+        action={
+          <Link href={speedHref(siteId, device, page)} className={buttonVariants({ variant: "outline" })}>
+            Réessayer
+          </Link>
+        }
+      />
     );
   }
   const { summary, detail, archived } = loaded;
@@ -44,26 +52,28 @@ export default async function SeoAuditSpeedPage({ params, searchParams }: PagePr
   const home = device === "DESKTOP" ? summary.overview.home.desktop : summary.overview.home.mobile;
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div className="flex min-w-0 flex-col gap-6">
+      <SectionHeader
+        as="h2"
+        title="Vitesse du site"
+        description="Vos pages s'affichent-elles assez vite ? Google en tient compte pour vous classer."
+        actions={
+          isSpeedEmpty(summary) ? undefined : (
+            <DeviceToggle value={device} hrefs={{ MOBILE: speedHref(siteId, "MOBILE", page), DESKTOP: speedHref(siteId, "DESKTOP", page) }} />
+          )
+        }
+      />
       <SpeedMeasurePanel
         siteId={siteId}
         initialRunning={summary.running}
         lastMeasuredAt={summary.lastMeasuredAt}
         archived={archived}
       />
-      {!summary.keyState.configured && <MissingKeyNotice />}
 
       {isSpeedEmpty(summary) ? (
         <SpeedEmptyState />
       ) : (
         <>
-          <SectionHeader
-            as="h2"
-            title="Vitesse du site"
-            description="Core Web Vitals des vrais visiteurs de Chrome et test en laboratoire."
-            actions={<DeviceToggle value={device} hrefs={{ MOBILE: speedHref(siteId, "MOBILE", page), DESKTOP: speedHref(siteId, "DESKTOP", page) }} />}
-          />
-
           {page !== null ? (
             detail ? (
               <SpeedDetail
@@ -87,12 +97,18 @@ export default async function SeoAuditSpeedPage({ params, searchParams }: PagePr
             )
           ) : (
             <>
-              <SpeedOverview device={device} home={home} stats={summary.devices[device]} readings={readingsForDevice(summary, device)} />
+              <SpeedOverview
+                device={device}
+                home={home}
+                stats={summary.devices[device]}
+                readings={readingsForDevice(summary, device)}
+                homeHref={home ? speedHref(siteId, device, home.url) : undefined}
+              />
               <section className="space-y-3" aria-label="Pages mesurées">
                 <SectionHeader
                   as="h2"
                   title="Pages mesurées"
-                  description={`Note de chaque page sur ${deviceLabel.toLowerCase()}. Cliquez sur une page pour voir le détail.`}
+                  description={`Note de chaque page sur${deviceLabel.toLowerCase()}. Ouvrez une page pour savoir quoi améliorer.`}
                 />
                 <SpeedPagesTable rows={buildSpeedRows(summary, device)} deviceLabel={deviceLabel.toLowerCase()} />
               </section>
@@ -103,6 +119,7 @@ export default async function SeoAuditSpeedPage({ params, searchParams }: PagePr
 
       {/* Vitesse mesurée chez les visiteurs du site entier : sous les mesures de laboratoire, hors détail d'une page. Le panneau porte son propre titre. */}
       {page === null && <RealSpeedPanel siteId={siteId} />}
+      {!summary.keyState.configured && <MissingKeyNotice />}
     </div>
   );
 }

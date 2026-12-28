@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { rateVital, type CruxData, type PageSpeedReading } from "@/lib/seo/audit/types-speed";
 import { READINGS_FIXTURE, RECOMMENDATIONS_FIXTURE } from "./fixtures-speed";
 import {
@@ -9,6 +9,7 @@ import {
   formatMeasureDate,
   formatVital,
   labScoreColor,
+  plainSpeedMessage,
   ratePageReading,
   scalePosition,
   scaleSegments,
@@ -41,12 +42,12 @@ describe("seuils aux bornes", () => {
     expect(rateVital("cls", 0.26)).toBe("poor");
   });
   it("note labo 89 / 90 / 49 / 50 : couleurs Lighthouse", () => {
-    expect(labScoreColor(90)).toBe("#0cce6b");
-    expect(labScoreColor(100)).toBe("#0cce6b");
-    expect(labScoreColor(89)).toBe("#ffa400");
-    expect(labScoreColor(50)).toBe("#ffa400");
-    expect(labScoreColor(49)).toBe("#ff4e42");
-    expect(labScoreColor(0)).toBe("#ff4e42");
+    expect(labScoreColor(90)).toBe("var(--ok)");
+    expect(labScoreColor(100)).toBe("var(--ok)");
+    expect(labScoreColor(89)).toBe("var(--high)");
+    expect(labScoreColor(50)).toBe("var(--high)");
+    expect(labScoreColor(49)).toBe("var(--urgent)");
+    expect(labScoreColor(0)).toBe("var(--urgent)");
   });
   it("tons", () => {
     expect(vitalTone("good")).toBe("good");
@@ -209,5 +210,39 @@ describe("formatMeasureDate", () => {
     expect(formatMeasureDate("2026-13-01")).toBe("2026-13-01");
     expect(formatMeasureDate("2026-02-30")).toBe("2026-02-30");
     expect(formatMeasureDate("2026-10-21T10:00:00Z")).toBe("2026-10-21T10:00:00Z");
+  });
+});
+
+describe("plainSpeedMessage (messages réels de pagespeed-client.ts)", () => {
+  const plain = (raw: string) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const out = plainSpeedMessage(raw);
+    const calls = warn.mock.calls.map((c) => c[1]);
+    warn.mockRestore();
+    return { out, calls };
+  };
+  it("quota sans clé : reste un quota atteint, sans nom de variable ; origine en console", () => {
+    const raw = "Le quota PageSpeed est atteint. Renseignez la variable d'environnement PAGESPEED_API_KEY du serveur pour obtenir un quota plus large ; la série reprendra plus tard.";
+    const { out, calls } = plain(raw);
+    expect(out).toContain("La limite de mesures gratuites de Google est atteinte");
+    expect(out).not.toContain("PAGESPEED_API_KEY");
+    expect(calls).toEqual([raw]);
+  });
+  it("clé absente : reste une configuration manquante", () => {
+    const raw = "Aucune clé PageSpeed n'est renseignée : les mesures fonctionnent, mais avec un quota réduit. Pour l'élargir, renseignez la variable d'environnement PAGESPEED_API_KEY du serveur.";
+    expect(plain(raw).out).toMatch(/^Aucune clé PageSpeed n'est renseignée.*prestataire technique/);
+  });
+  it("réponse illisible", () => {
+    expect(plain("La réponse de PageSpeed est illisible (corps non JSON).").out).toBe("La réponse de PageSpeed est illisible.");
+  });
+  it.each([
+    "Le quota journalier de la clé PageSpeed est atteint : la série reprendra plus tard.",
+    "La clé PageSpeed est refusée par Google (code 403) : API key not valid.",
+    "PageSpeed est momentanément indisponible (code 503)",
+    "PageSpeed n'a pas pu analyser cette page (code 400)",
+    "PageSpeed est injoignable : Connexion impossible à PageSpeed",
+    "Variable PAGESPEED_API_KEY : cas inconnu",
+  ])("inchangé : %s", (raw) => {
+    expect(plain(raw)).toEqual({ out: raw, calls: [] });
   });
 });

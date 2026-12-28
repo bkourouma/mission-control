@@ -12,7 +12,7 @@ function RunningLine({ run }: { run: ActiveRunRow }) {
     <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
       <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
       {run.status === "QUEUED" ? "Une nouvelle analyse est en attente de démarrage." : "Une nouvelle analyse est en cours."}{" "}
-      <Link href={`/runs/${run.id}`} className="inline-flex min-h-8 items-center px-1 font-medium text-primary underline-offset-4 hover:underline">
+      <Link href={`/runs/${run.id}`} className="inline-flex min-h-8 pointer-coarse:min-h-11 items-center px-1 font-medium text-primary underline-offset-4 hover:underline">
         Suivre
       </Link>
     </p>
@@ -57,7 +57,7 @@ export function OverviewAgent({ block, links }: { block: AgentBlock | null; link
           icon={Bot}
           title="Aucune analyse pour l'instant"
           action={
-            <Link href={links.agent} className={cn(buttonVariants({ variant: "default" }))}>
+            <Link href={links.agent} className={cn(buttonVariants({ variant: "outline" }))}>
               Lancer une analyse
             </Link>
           }

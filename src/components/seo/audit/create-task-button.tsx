@@ -15,6 +15,7 @@ import {
   CREATE_TASK_UNAVAILABLE_TIP,
   createTaskFromIssue,
   doneState,
+  stopRowKeys,
   usableIssueId,
 } from "./create-task-logic";
 
@@ -22,19 +23,22 @@ import {
  * Bouton « Créer une tâche » : crée (ou retrouve) la tâche du plan d'actions liée à une occurrence du problème.
  * `issueId` est l'occurrence représentative (`sampleIssueId`) ; sans elle ou sans `siteId`, le bouton est désactivé et
  * une infobulle l'explique. `compact` masque le texte visible sur petit écran (le nom accessible reste complet).
- * Le clic et les touches ne remontent pas à la ligne qui le contient (pas de sélection de la ligne).
+ * Le clic, Entrée et Espace ne remontent pas à la ligne qui le contient (pas de sélection de la ligne) ; Échap remonte
+ * et ferme le panneau qui contient le bouton.
  */
 export function CreateTaskButton({
   label,
   siteId,
   issueId,
   compact = false,
+  variant = "outline",
   className,
 }: {
   label: string;
   siteId?: string;
   issueId?: number | null;
   compact?: boolean;
+  variant?: "outline" | "ghost";
   className?: string;
 }) {
   const [pending, setPending] = useState(false);
@@ -68,11 +72,11 @@ export function CreateTaskButton({
     <span
       className={cn("relative z-10 inline-flex items-center gap-0.5", className)}
       onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={stopRowKeys}
     >
       <Button
         type="button"
-        variant="outline"
+        variant={variant}
         size="sm"
         disabled={!available || pending || done !== null}
         aria-disabled={!available || pending || done ? "true" : undefined}

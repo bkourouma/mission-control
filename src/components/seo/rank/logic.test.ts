@@ -70,10 +70,10 @@ describe("seriesFreshnessLine", () => {
   });
   it("appareil sans relevé : le dit et cite l'autre appareil", () => {
     const line = seriesFreshnessLine({ asOf: ASOF, latestWeekAny: null, freshness: series("desktop", ["2026-11-16T04:00:00.000Z", 2], [null, null]) });
-    expect(line).toBe("Aucun relevé Desktop pour ce lieu. Dernier relevé Mobile : 16 nov. (il y a 2 j).");
+    expect(line).toBe("Aucun relevé Ordinateur pour ce lieu. Dernier relevé Mobile : 16 nov. (il y a 2 j).");
   });
   it("aucun relevé nulle part", () => {
-    expect(seriesFreshnessLine({ asOf: ASOF, latestWeekAny: null, freshness: series("desktop", [null, null], [null, null]) })).toBe("Aucun relevé Desktop pour ce lieu.");
+    expect(seriesFreshnessLine({ asOf: ASOF, latestWeekAny: null, freshness: series("desktop", [null, null], [null, null]) })).toBe("Aucun relevé Ordinateur pour ce lieu.");
   });
   it("sans fraîcheur : repli sur la semaine, sans double point", () => {
     const line = seriesFreshnessLine({ latestWeekAny: "2026-10-12", freshness: undefined });

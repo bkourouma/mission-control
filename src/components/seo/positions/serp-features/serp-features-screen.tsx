@@ -3,6 +3,7 @@ import { PositionValue } from "@/components/seo/rank/cells";
 import { Panel } from "@/components/seo/rank/panel";
 import { weekLabel } from "@/components/seo/rank/logic";
 import { formatCount } from "@/components/seo/ui/format";
+import { SectionHeader } from "@/components/seo/ui/section-header";
 import type { SerpFeatureRow, SerpFeaturesView } from "@/lib/seo/rank-metrics-types";
 import { cn } from "@/lib/utils";
 import {
@@ -32,13 +33,25 @@ const STATUS_SYMBOL: Record<FeatureStatus, string> = { absent: "–", "to-conque
 /** Écran Éléments SERP : une carte par élément de la page de résultats, puis la matrice par mot-clé. */
 export function SerpFeaturesScreen({ view }: { view: SerpFeaturesView }) {
   const features = orderFeatures(view.features);
+  const absent = features.filter((f) => featureStatus(f) === "absent");
+  const grid = (rows: SerpFeatureRow[]) => (
+    <ul className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {rows.map((f) => (
+        <li key={f.feature}>
+          <FeatureCard row={f} checked={view.checkedKeywords} competitorDomains={view.competitorDomains} />
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <div className="space-y-6">
-      <Panel
-        title="Éléments de la page de résultats"
-        description={`Sur les ${formatCount(view.checkedKeywords)} mots-clés relevés (${weekLabel(view.week)}), quels éléments Google affiche-t-il, et lesquels occupe votre site ? Cliquez sur « Voir les mots-clés » pour le détail.`}
-      >
-        <p className="text-xs text-muted-foreground">
+      <section className="min-w-0 space-y-3">
+        <SectionHeader
+          as="h2"
+          title="Éléments de la page de résultats"
+          description={`Sur les ${formatCount(view.checkedKeywords)} mots-clés relevés (${weekLabel(view.week)}), quels éléments Google affiche-t-il, et lesquels occupe votre site ? Cliquez sur « Voir les mots-clés » pour le détail.`}
+        />
+        <p className="max-w-prose text-xs text-muted-foreground">
           Les « éléments » sont les blocs spéciaux que Google ajoute à sa page de résultats (la « SERP ») : extrait en vedette (la réponse affichée tout en haut), cartes, vidéos, questions fréquentes… Occuper un élément donne plus de visibilité.
         </p>
         {showOwnerNotice(view) && (
@@ -48,14 +61,14 @@ export function SerpFeaturesScreen({ view }: { view: SerpFeaturesView }) {
           </p>
         )}
         {noFeaturesAtAll(view) && <p className="text-sm text-muted-foreground">Aucun élément particulier n&apos;apparaît dans les résultats de vos mots-clés pour le moment.</p>}
-        <ul className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {features.map((f) => (
-            <li key={f.feature}>
-              <FeatureCard row={f} checked={view.checkedKeywords} competitorDomains={view.competitorDomains} />
-            </li>
-          ))}
-        </ul>
-      </Panel>
+        {grid(features.filter((f) => featureStatus(f) !== "absent"))}
+        {absent.length > 0 && (
+          <details>
+            <summary className="cursor-pointer py-1 text-sm text-muted-foreground pointer-coarse:py-2.5">Éléments absents de vos résultats ({absent.length})</summary>
+            <div className="mt-2">{grid(absent)}</div>
+          </details>
+        )}
+      </section>
 
       <Panel title="Détail par mot-clé" description="Pour chaque mot-clé, les éléments présents et ceux que votre site occupe.">
         <SerpMatrix matrix={view.matrix} competitorDomains={view.competitorDomains} />

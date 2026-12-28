@@ -4,26 +4,37 @@
  */
 import Link from "next/link";
 import { SectionHeader } from "@/components/seo/ui";
+import { Alert } from "@/components/ui/alert";
+import { buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { countsDelta, scoreDelta } from "../compare-logic";
 import { CompareHeader } from "../compare-table";
 import { NoAuditState } from "../empty-states";
 import { ScoreTrend } from "../score-trend";
 import { ChangedPages, ChecksComparison, ComparisonPicker, HistoryTable } from "./comparison-containers";
-import { LOAD_FAILED_MESSAGE, SINGLE_AUDIT_MESSAGE, SITE_NOT_FOUND_MESSAGE, type ComparisonBody, type ComparisonLoad } from "./comparison-logic";
+import { LOAD_FAILED_MESSAGE, SINGLE_AUDIT_MESSAGE, SITE_NOT_FOUND_MESSAGE, comparisonSummary, type ComparisonBody, type ComparisonLoad } from "./comparison-logic";
 
-function MessageCard({ message, alert }: { message: string; alert?: boolean }) {
+const auditHref = (siteId: string) => `/seo/${encodeURIComponent(siteId)}/audit`;
+
+function AuditLink({ siteId }: { siteId: string }) {
   return (
-    <p role={alert ? "alert" : "note"} className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
-      {message}
-    </p>
+    <Link href={auditHref(siteId)} className={buttonVariants({ variant: "outline" })}>
+      Aller à l&apos;audit
+    </Link>
   );
 }
 
 function Result({ siteId, body }: { siteId: string; body: ComparisonBody }) {
-  if (body.kind === "single") return <MessageCard message={SINGLE_AUDIT_MESSAGE} />;
-  if (body.kind === "unavailable") return <MessageCard message={body.message} />;
+  if (body.kind === "single")
+    return <EmptyState bordered title="Il faut deux audits pour comparer" description={SINGLE_AUDIT_MESSAGE} action={<AuditLink siteId={siteId} />} />;
+  if (body.kind === "unavailable") return <EmptyState bordered title="Comparaison indisponible" description={body.message} />;
   const { data } = body;
   return (
     <div className="space-y-6">
+      <Alert variant="info" role="none" title="En clair">
+        {comparisonSummary(scoreDelta(data.from, data.to), countsDelta(data.from, data.to)).join(" ")}
+      </Alert>
       <CompareHeader from={data.from} to={data.to} />
       <section className="space-y-3" aria-label="Problèmes par contrôle">
         <SectionHeader
@@ -43,21 +54,21 @@ function Result({ siteId, body }: { siteId: string; body: ComparisonBody }) {
 
 export function ComparisonScreen({ siteId, load }: { siteId: string; load: ComparisonLoad }) {
   if (load.kind === "no-audit") {
+    return <NoAuditState action={<AuditLink siteId={siteId} />} />;
+  }
+  if (load.kind === "not-found") return <ErrorState title="Site introuvable" description={SITE_NOT_FOUND_MESSAGE} />;
+  if (load.kind === "failed")
     return (
-      <NoAuditState
+      <ErrorState
+        title="Comparaison illisible"
+        description={LOAD_FAILED_MESSAGE}
         action={
-          <Link
-            href={`/seo/${encodeURIComponent(siteId)}/audit`}
-            className="inline-flex min-h-8 items-center rounded-lg border border-border bg-card px-3 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
-          >
-            Aller à l&apos;audit
+          <Link href={`${auditHref(siteId)}/comparaison`} className={buttonVariants({ variant: "outline" })}>
+            Réessayer
           </Link>
         }
       />
     );
-  }
-  if (load.kind === "not-found") return <MessageCard message={SITE_NOT_FOUND_MESSAGE} alert />;
-  if (load.kind === "failed") return <MessageCard message={LOAD_FAILED_MESSAGE} alert />;
 
   const { history, scores, selection, notice, body } = load;
   return (
@@ -83,7 +94,7 @@ export function ComparisonScreen({ siteId, load }: { siteId: string; load: Compa
         <SectionHeader
           as="h2"
           title="Historique des audits"
-          description="Les 10 derniers audits terminés. Cliquez sur une date pour la comparer : elle devient l'audit comparé, ou l'audit de départ si elle est plus ancienne que lui."
+          description="Les 10 derniers audits terminés. Choisissez une date : elle devient l'audit comparé, ou l'audit de départ si elle est plus ancienne que lui."
         />
         <HistoryTable siteId={siteId} audits={history} selection={selection} />
       </section>

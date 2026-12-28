@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { PlacesChange, PositionValue } from "@/components/seo/rank/cells";
 import { IMPRESSIONS_MENTION, impressionDemandTitle } from "@/components/seo/rank/estimation";
 import { PageUrl } from "@/components/seo/rank/panel";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { formatCount, formatPosition } from "@/components/seo/ui/format";
 import { RANKED_AVERAGE_DEFINITION } from "@/lib/seo/rank-metrics-average";
@@ -74,6 +75,7 @@ export function RankedPagesTable({ pages }: { pages: PageRow[] }) {
   return (
     <DataTable
       columns={PAGE_COLUMNS}
+      stickyFirstColumn
       rows={pages}
       getRowId={(r) => r.url}
       defaultSort={{ key: "traffic", direction: "desc" }}
@@ -118,13 +120,13 @@ const TARGET_COLUMNS: DataColumn<TargetRow>[] = [
         {/* Téléphone : les deux pages passent sous le mot-clé. */}
         <dl className="mt-1 space-y-0.5 text-xs text-muted-foreground md:hidden">
           <div className="flex gap-1">
-            <dt>Cible :</dt>
+            <dt className="shrink-0 whitespace-nowrap">Cible :</dt>
             <dd className="min-w-0">
               <PageUrl url={r.targetPage} />
             </dd>
           </div>
           <div className="flex gap-1">
-            <dt>Classée :</dt>
+            <dt className="shrink-0 whitespace-nowrap">Classée :</dt>
             <dd className="min-w-0">
               <PageUrl url={r.rankedUrl} />
             </dd>
@@ -158,7 +160,7 @@ export function TargetsTable({ targets, states }: { targets: TargetRow[]; states
 
   return (
     <div className="space-y-3">
-      <div role="group" aria-label="Filtrer par état" className="flex max-w-full gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+      <ScrollRow role="group" aria-label="Filtrer par état" contentClassName="gap-1.5">
         {options.map((o) => {
           const active = o.value === filter;
           return (
@@ -168,7 +170,7 @@ export function TargetsTable({ targets, states }: { targets: TargetRow[]; states
               aria-pressed={active}
               onClick={() => setFilter(o.value)}
               className={cn(
-                "shrink-0 rounded-full border px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+                "shrink-0 rounded-full border px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
                 active ? "border-primary bg-primary/15 font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
               )}
             >
@@ -176,9 +178,10 @@ export function TargetsTable({ targets, states }: { targets: TargetRow[]; states
             </button>
           );
         })}
-      </div>
+      </ScrollRow>
       <DataTable
         columns={TARGET_COLUMNS}
+        stickyFirstColumn
         rows={rows}
         getRowId={(r) => r.keywordId}
         defaultSort={{ key: "volume", direction: "desc" }}

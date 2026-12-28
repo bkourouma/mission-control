@@ -51,9 +51,9 @@ export function OpenAlertsView({ block, siteId, nowIso }: { block: OpenAlertsBlo
             {openAlertsSummary(block.count)}
           </p>
           {block.items.length > 0 && (
-            <ul className="min-w-0 divide-y divide-border rounded-lg border border-border">
+            <ul className="min-w-0 divide-y divide-border border-t border-border">
               {block.items.map((item) => (
-                <li key={item.id} className="flex min-w-0 flex-col gap-1 px-3 py-2 sm:flex-row sm:items-center sm:gap-3">
+                <li key={item.id} className="flex min-w-0 flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:gap-3">
                   <span className={cn("w-fit shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", SEVERITY_BADGE[item.severity])}>
                     {ALERT_SEVERITY_LABELS[item.severity]}
                   </span>

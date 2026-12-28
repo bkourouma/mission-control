@@ -42,7 +42,7 @@ export function Toolbar({
 
 /**
  * Barre de recherche, filtres et actions d'une liste. Chaque zone est facultative ; le tout tient sur une ligne
- * quand la place le permet, les filtres défilant horizontalement.
+ * quand la place le permet, les filtres défilant horizontalement (ou passant à la ligne avec `wrap`).
  *
  * Avec `collapsible`, sous la largeur « lg » les filtres passent dans un panneau ouvert par « Filtres (n) ».
  * Les filtres doivent alors être CONTRÔLÉS par l'appelant (value + onChange, ou URL) : ils sont démontés de la barre
@@ -53,6 +53,8 @@ export function FilterBar({
   filters,
   actions,
   collapsible = false,
+  wrap = false,
+  searchFullWidth = false,
   activeCount = 0,
   label = "Recherche et filtres",
   className,
@@ -63,6 +65,10 @@ export function FilterBar({
   actions?: ReactNode;
   /** Sous « lg », range les filtres derrière un bouton. */
   collapsible?: boolean;
+  /** Les filtres passent à la ligne au lieu de défiler. */
+  wrap?: boolean;
+  /** Sur téléphone (sous « sm »), la recherche prend toute la largeur. */
+  searchFullWidth?: boolean;
   /** Nombre de filtres actifs, affiché sur le bouton. */
   activeCount?: number;
   label?: string;
@@ -95,6 +101,7 @@ export function FilterBar({
               : filters
                 ? "basis-full sm:w-64 sm:basis-auto"
                 : "basis-full sm:max-w-xs sm:flex-1 sm:basis-56",
+            searchFullWidth && "max-sm:basis-full",
           )}
         >
           {search}
@@ -126,11 +133,17 @@ export function FilterBar({
           </SheetContent>
         </Sheet>
       )}
-      {filters && !inSheet && (
-        <ScrollRow className={cn("flex-1 basis-full sm:basis-48", collapsed && "max-lg:hidden")} contentClassName={ROW}>
-          {filters}
-        </ScrollRow>
-      )}
+      {filters &&
+        !inSheet &&
+        (wrap ? (
+          <div className={cn("flex min-w-0 flex-1 basis-full flex-wrap items-center gap-2 *:max-w-full sm:basis-48", collapsed && "max-lg:hidden")}>
+            {filters}
+          </div>
+        ) : (
+          <ScrollRow className={cn("flex-1 basis-full sm:basis-48", collapsed && "max-lg:hidden")} contentClassName={ROW}>
+            {filters}
+          </ScrollRow>
+        ))}
       {actions && <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">{actions}</div>}
     </div>
   );

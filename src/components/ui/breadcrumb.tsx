@@ -23,17 +23,23 @@ export function Breadcrumb({
         {items.map((item, index) => {
           const current = index === items.length - 1;
           return (
-            <li key={`${index}-${item.label}`} className="inline-flex min-w-0 items-center gap-1">
+            <li key={`${index}-${item.label}`} className="inline-flex max-w-full min-w-0 items-center gap-1">
               {index > 0 && <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
               {item.href && !current ? (
                 <Link
                   href={item.href}
-                  className="inline-flex items-center justify-center rounded-sm underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  title={item.label}
+                  className="inline-flex min-w-0 max-w-40 items-center justify-center rounded-sm sm:max-w-64 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 >
-                  {item.label}
+                  <span className="truncate">{item.label}</span>
                 </Link>
               ) : (
-                <span aria-current={current ? "page" : undefined} className={cn("break-words", current && "text-foreground")}>
+                // La page courante reste lisible en entier (retour à la ligne) ; les étapes intermédiaires sont tronquées.
+                <span
+                  aria-current={current ? "page" : undefined}
+                  title={item.label}
+                  className={cn("min-w-0", current ? "break-words text-foreground [overflow-wrap:anywhere]" : "max-w-40 truncate sm:max-w-64")}
+                >
                   {item.label}
                 </span>
               )}

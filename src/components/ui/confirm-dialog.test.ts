@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog, type ConfirmDialogProps } from "./confirm-dialog";
 
 type ButtonProps = { children: ReactNode; variant?: string; className?: string; disabled?: boolean; onClick: () => unknown };
-type RootProps = { open: boolean; disablePointerDismissal?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode };
+type RootProps = { onOpenChangeComplete: (open: boolean) => void; open: boolean; disablePointerDismissal?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode };
 
 const seen = vi.hoisted(() => ({ buttons: [] as unknown[], root: undefined as unknown, content: undefined as unknown }));
 
@@ -113,5 +113,40 @@ describe("ConfirmDialog", () => {
     finish();
     await settle();
     expect(onOpenChange.mock.calls).toEqual([[false]]);
+  });
+
+  it("double déclenchement d'une action sans promesse : un seul appel, même après la fin de l'action", async () => {
+    const { confirm, onConfirm } = mount();
+    confirm.onClick();
+    confirm.onClick();
+    await settle();
+    confirm.onClick();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("après une action asynchrone réussie : verrouillé jusqu'à la fermeture complète, puis de nouveau cliquable", async () => {
+    const action = vi.fn(() => Promise.resolve());
+    const { confirm, root } = mount({ onConfirm: action });
+    await confirm.onClick();
+    await confirm.onClick();
+    expect(action).toHaveBeenCalledTimes(1);
+    root.onOpenChangeComplete(false);
+    await confirm.onClick();
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it("après un échec : on peut réessayer", async () => {
+    const action = vi.fn(() => Promise.reject(new Error("refus")));
+    const { confirm } = mount({ onConfirm: action });
+    await confirm.onClick();
+    await confirm.onClick();
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirmDisabled désactive le bouton et bloque l'action", async () => {
+    const { confirm, onConfirm } = mount({ confirmDisabled: true });
+    expect(confirm.disabled).toBe(true);
+    await confirm.onClick();
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 });

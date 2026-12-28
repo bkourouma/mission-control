@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { TrendSeries } from "@/lib/seo/types";
 import { cn } from "@/lib/utils";
-import { allIntegers, alignPrevious, areaPath, linePath, nearestIndex, niceScale, placeMarkers, seriesExtent, tickCountForWidth, tickIndices, type ChartMarker, type XY } from "./chart-math";
+import { allIntegers, alignPrevious, areaPath, axisMargin, linePath, nearestIndex, niceScale, placeMarkers, seriesExtent, tickCountForWidth, tickIndices, type ChartMarker, type XY } from "./chart-math";
 import { relativeChange } from "./delta";
 import { DeltaBadge } from "./delta-badge";
 import { DASH, formatCount, formatLongDate, formatShortDate } from "./format";
 
-const M = { top: 12, right: 12, bottom: 26, left: 44 };
+const M = { top: 12, right: 12, bottom: 26 };
 import { SEO_CHART_VARS, seoChartColor } from "./palette";
 const MAX_SERIES = 4;
 
@@ -105,14 +105,16 @@ export function TrendChart({
   const visible = prepared.filter((s) => !hidden.has(s.id));
   const withPrevious = showPrevious !== false;
 
-  const innerW = width - M.left - M.right;
   const innerH = height - M.top - M.bottom;
   const ext = seriesExtent(visible.flatMap((s) => (withPrevious && s.previous ? [s.values, s.previous] : [s.values])));
   const hasData = ext !== null;
   // Comptes (valeurs entières) et petit maximum : graduations entières (0, 1, 2, 3), jamais 0,5 ni 1,5.
   const integerAxis = !invertY && (ext?.max ?? 1) < 4 && allIntegers(visible.flatMap((s) => (withPrevious && s.previous ? [...s.values, ...s.previous] : s.values)));
   const scale = niceScale(ext?.min ?? 0, ext?.max ?? 1, 4, { includeZero: !invertY, integer: integerAxis });
-  const xAt = (i: number) => M.left + (n < 2 ? innerW / 2 : (i * innerW) / (n - 1));
+  // La marge gauche suit la graduation la plus large, pour qu'aucune ne soit coupée.
+  const left = axisMargin(ext === null ? [] : scale.ticks.map((t) => formatValue(t)));
+  const innerW = width - left - M.right;
+  const xAt = (i: number) => left + (n < 2 ? innerW / 2 : (i * innerW) / (n - 1));
   const yAt = (v: number) => {
     const t = (v - scale.min) / (scale.max - scale.min || 1);
     return M.top + (invertY ? t : 1 - t) * innerH;
@@ -125,7 +127,7 @@ export function TrendChart({
   const move = (e: PointerEvent<SVGSVGElement>) => {
     if (n === 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    setHover(nearestIndex(e.clientX - rect.left - M.left, innerW, n));
+    setHover(nearestIndex(e.clientX - rect.left - left, innerW, n));
   };
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
     if (n === 0) return;
@@ -193,13 +195,13 @@ export function TrendChart({
           {/* Quadrillage discret et axe Y à valeurs rondes */}
           {(noData ? [] : scale.ticks).map((t) => (
             <g key={t}>
-              <line x1={M.left} x2={width - M.right} y1={yAt(t)} y2={yAt(t)} stroke="var(--border)" strokeWidth={1} />
-              <text x={M.left - 8} y={yAt(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
+              <line x1={left} x2={width - M.right} y1={yAt(t)} y2={yAt(t)} stroke="var(--border)" strokeWidth={1} />
+              <text x={left - 8} y={yAt(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">
                 {formatValue(t)}
               </text>
             </g>
           ))}
-          {!noData && <line x1={M.left} x2={width - M.right} y1={baseY} y2={baseY} stroke="var(--border-strong)" strokeWidth={1} />}
+          {!noData && <line x1={left} x2={width - M.right} y1={baseY} y2={baseY} stroke="var(--border-strong)" strokeWidth={1} />}
           {labelAt.map((i, k) => (
             <text
               key={i}

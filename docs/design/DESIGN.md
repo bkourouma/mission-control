@@ -123,6 +123,8 @@ import { Separator } from "@/components/ui/separator";
 <Separator orientation="vertical" />
 ```
 Avec `FilterBar collapsible`, les filtres doivent être **contrôlés** (état chez l'appelant ou dans l'URL).
+Options, désactivées par défaut : `wrap` (les filtres passent à la ligne au lieu de défiler) et `searchFullWidth` (recherche en pleine largeur sous 640 px).
+`Breadcrumb` tronque les étapes intermédiaires longues (texte complet en `title`) ; la page courante reste entière.
 
 ### Contenu et données
 
@@ -164,7 +166,11 @@ import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, Dialog
 import { Sheet, SheetTrigger, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetBody, SheetFooter, SheetClose } from "@/components/ui/sheet"; // client
 <Sheet><SheetTrigger render={<Button variant="outline" />}>Détails</SheetTrigger><SheetContent side="right" responsive><SheetHeader><SheetTitle>Fiche</SheetTitle></SheetHeader><SheetBody>…</SheetBody><SheetFooter><SheetClose render={<Button />}>Fermer</SheetClose></SheetFooter></SheetContent></Sheet>
 ```
-`ConfirmDialog` : si `onConfirm` rejette, le dialogue reste ouvert avec le message ; il doit donc renvoyer la promesse.
+`ConfirmDialog` : `confirmDisabled` désactive la confirmation. Le bouton ne se déclenche qu'une fois jusqu'à la fermeture complète du dialogue ; après un rejet, on peut réessayer.
+- Une confirmation qui lance une requête fait l'un des deux : (a) elle renvoie sa promesse — la boîte reste ouverte avec un indicateur au bout de 10 s la boîte devient refermable ; la confirmation reste verrouillée jusqu'à la fin de la requête ; ou (b) elle ferme la boîte tout de suite et l'appelant tient un verrou local (ref) qui ignore tout second déclenchement tant que la requête n'est pas terminée, avec libération en `finally`. Jamais de rappel de libération passé aux options de `mutate()` de TanStack (seul le dernier appel le reçoit) : utiliser `mutateAsync().finally()` ou `onSettled` de `useMutation`.
+- **Échec d'une action confirmée : un seul message, celui de la primitive** (dans la boîte si elle est ouverte, en toast si elle a été refermée). L'appelant ne fait pas de `toast.error` pour cette action : il laisse l'erreur remonter (rejet) et fournit un `errorMessage` qui **nomme l'action** (« La suppression de la tâche a échoué. »), complété du message du serveur quand il est utile : `errorMessage={failureMessage("…")}` (`components/ui/failure-message`). Une fonction partagée avec d'autres boutons garde son toast pour ces boutons seulement.
+- **Suppression qui ferme une fiche ou redirige** : lancer la requête par `elementActions.run("card:<id>", …)` (un seul appel par élément, même fiche fermée puis rouverte), désactiver la confirmation avec `useElementBusy` (`confirmDisabled` et un mot d'explication), déclarer la fiche ou la page avec `useElementSheet`, puis la quitter avec `elementActions.leave(…)` : une réponse tardive ne ferme ni ne redirige rien d'autre. Pour un enregistrement, ne fermer que si `useMounted().current`.
+- **Aucun dialogue de confirmation à l'intérieur d'un `<form>` ou d'un élément qui écoute le clavier** : les événements React traversent le portail. Le poser à côté.
 
 ### Kit SEO (`import { … } from "@/components/seo/ui"`)
 
@@ -180,6 +186,8 @@ const base = useTabIds(); // client
 <EmptyState icon={Search} title="Aucun mot-clé" tone="neutral" action={bouton} /> // icon = composant, pas élément
 <ComingSoon description="Arrive bientôt." />  <InfoTip label="CTR" text="Part des affichages suivis d'un clic." />  <ScopeNote scopeRestricted={restricted} />
 ```
+`DataTable` masque le choix de page quand tout tient sur une page (le décompte reste) ; sa zone de défilement est limitée à `max-h-[70vh]` avec en-tête collant. `TrendChart` élargit sa marge gauche selon la graduation la plus large.
+
 Aussi exportés : `formatCount`, `formatPercent`, `formatPosition`, `formatDelta`, `formatShortDate`, `formatLongDate`, `relativeChange`, `seoChartColor` et `SEO_CHART_VARS`. Dans le module SEO, garder `KpiCard` et `DataTable` ; ailleurs `StatCard` et `Table`.
 
 ## 4. Motifs de page
@@ -198,6 +206,8 @@ Aussi exportés : `formatCount`, `formatPercent`, `formatPosition`, `formatDelta
 - **Formulaires** : `Label` visible, aide en `type-caption text-muted-foreground`, `FieldError`, `Button loading` pendant l'envoi, `ConfirmDialog destructive` avant de supprimer.
 - **Tableaux** : `Table` (statique, `mobileCards` avec `label` sur chaque cellule) ou `DataTable` (tri, recherche ; `hideOnMobile`) ; `numeric` pour les chiffres ; `stickyFirstColumn` si le tableau est large.
 - **Rangées défilantes** (puces, onglets) : `ScrollRow`, jamais un `overflow-x-auto` maison.
+- **Aucun filtre, tri ou action hors champ à 1024, 1200 et 1440 px** : les filtres passent à la ligne (`FilterBar wrap`) au lieu de défiler hors de vue.
+- **`sr-only` dans une puce de `ScrollRow`** : poser `relative` sur la puce (sinon le texte masqué se positionne hors de la rangée et élargit la page).
 - **Mobile** : cibles de 44 px (garanties par les primitives ; à poser seulement sur un élément maison, `pointer-coarse:min-h-11`) ; `Sheet responsive` (tiroir bas sous 768 px) ; respecter `env(safe-area-inset-*)` pour tout élément fixé à un bord.
 
 ## 5. À faire / à ne pas faire

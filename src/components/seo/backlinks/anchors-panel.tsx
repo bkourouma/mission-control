@@ -29,7 +29,7 @@ function ShortList({ title, rows }: { title: string; rows: Array<{ label: string
   const max = Math.max(...rows.map((r) => r.count), 1);
   return (
     <section aria-label={title} className="min-w-0 rounded-xl border border-border bg-card p-4">
-      <h4 className="mb-3 text-sm font-medium">{title}</h4>
+      <h3 className="mb-3 text-sm font-medium">{title}</h3>
       <ul className="space-y-2">
         {rows.slice(0, SHORT_LIST).map((r) => (
           <li key={r.label} className="text-sm">
@@ -106,7 +106,7 @@ export function AnchorsPanel({ distributions, siteId: siteIdProp }: { distributi
           {top.length > 0 ? (
             <section aria-label="Ancres principales" className="flex flex-col gap-3">
               <h3 className="text-sm font-medium">Ancres principales</h3>
-              <TableFrame caption="Ancres les plus utilisées" minWidth="min-w-[30rem]">
+              <TableFrame caption="Ancres les plus utilisées" minWidth="md:min-w-[30rem]">
                 <thead className="bg-card shadow-[0_1px_0_var(--border)]">
                   <tr>
                     <Th title="Texte cliquable du lien">Ancre</Th>
@@ -127,7 +127,7 @@ export function AnchorsPanel({ distributions, siteId: siteIdProp }: { distributi
                 </tbody>
               </TableFrame>
               {top.length > TOP_VISIBLE ? (
-                <Button type="button" variant="outline" size="sm" className="self-start pointer-coarse:min-h-10" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+                <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
                   {showAll ? "Afficher moins" : `Afficher les ${formatCount(top.length)} ancres`}
                 </Button>
               ) : null}

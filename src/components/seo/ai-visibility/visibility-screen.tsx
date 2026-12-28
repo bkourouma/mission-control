@@ -1,9 +1,12 @@
 "use client";
 
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { VisibilityOverviewDto, VisibilityPromptDto, VisibilityResultDetailDto } from "@/lib/seo/ai-visibility/api-types";
 import { SectionHeader } from "../ui/section-header";
 import { AiOverviewsPanel } from "./ai-overviews-panel";
@@ -33,6 +36,7 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
   const api = useMemo(() => injected ?? createVisibilityApi(siteId), [injected, siteId]);
   const [load, setLoad] = useState<Load>(initialOverview ? { phase: "ready", overview: initialOverview } : { phase: "loading" });
   const [detail, setDetail] = useState<DetailState>({ phase: "none" });
+  const [tab, setTab] = useState("resultats");
   const latest = useRef(0);
 
   const refresh = useCallback(
@@ -90,15 +94,7 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
     return (
       <div className="space-y-4">
         <SectionHeader title="Visibilité IA" description="Découvrez si les assistants d'IA citent votre site." />
-        <div role="alert" className="flex flex-col items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
-          <p className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>{load.message}</span>
-          </p>
-          <Button type="button" variant="outline" onClick={() => void refresh(false)} className="pointer-coarse:h-10">
-            Réessayer
-          </Button>
-        </div>
+        <ErrorState title="La visibilité IA n'a pas pu être chargée" description={load.message} onRetry={() => void refresh(false)} />
       </div>
     );
   }
@@ -121,52 +117,77 @@ export function VisibilityScreen({ siteId, initialOverview, api: injected }: { s
         actions={<ExportButton href={api.exportUrl(latestRun?.id)} disabled={!latestRun} />}
       />
 
-      <p className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground">
-        Les réponses viennent de modèles d&apos;IA qui consultent le web : elles peuvent être inexactes et varier d&apos;un relevé à l&apos;autre. Utilisez ces chiffres comme des tendances.
-      </p>
       {overview.site.archived && (
         <p role="status" className="rounded-md border border-border bg-card p-3 text-sm">
           Ce site est archivé : vous pouvez consulter les relevés existants, mais plus en lancer.
         </p>
       )}
 
+      {hasResults && latestRun && <ScoreCards overall={overview.overall} byModel={overview.byModel} trend={overview.trend} models={overview.models} run={latestRun} previousRun={overview.previousRun} />}
+
       <RunPanel overview={overview} api={api} onRunFinished={() => void refresh(true)} />
-      <SchedulePanel siteId={siteId} />
 
-      {hasResults && latestRun ? (
-        <>
-          <ScoreCards overall={overview.overall} byModel={overview.byModel} trend={overview.trend} models={overview.models} run={latestRun} previousRun={overview.previousRun} />
-          <HistoryChart history={overview.history} />
-          <MatrixTable rows={overview.matrix} models={overview.models} selectedResultId={detail.phase === "none" ? null : detail.resultId} onOpen={(id) => void openDetail(id)} />
-          {detail.phase === "loading" && (
-            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" aria-hidden /> Chargement de la réponse…
-            </p>
+      {/* Les panneaux restent montés (keepMounted) : changer d'onglet ne relance rien et ne perd aucune saisie. */}
+      <Tabs value={tab} onValueChange={(v) => setTab(v as string)} className="gap-4">
+        <TabsList variant="line" aria-label="Parties de l'écran">
+          <TabsTrigger value="resultats">Résultats</TabsTrigger>
+          <TabsTrigger value="invites">Mes questions</TabsTrigger>
+          <TabsTrigger value="sources">Sources et visites</TabsTrigger>
+          <TabsTrigger value="auto">Automatisation</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="resultats" keepMounted className="space-y-5">
+          {hasResults && latestRun ? (
+            <>
+              <HistoryChart history={overview.history} />
+              <MatrixTable rows={overview.matrix} models={overview.models} selectedResultId={detail.phase === "none" ? null : detail.resultId} onOpen={(id) => void openDetail(id)} />
+              {detail.phase === "loading" && (
+                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" aria-hidden /> Chargement de la réponse…
+                </p>
+              )}
+              {detail.phase === "error" && (
+                <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+                  {detail.message}
+                </p>
+              )}
+              {detail.phase === "ready" && <AnswerDetail detail={detail.detail} models={overview.models} siteDomain={overview.site.domain} onClose={() => setDetail({ phase: "none" })} />}
+              <BrandInsights insights={overview.brandInsights ?? []} models={overview.models} />
+              <ShareOfVoice rows={overview.shareOfVoice} />
+              <p className="text-xs text-muted-foreground">
+                Les réponses viennent de modèles d&apos;IA qui consultent le web : elles peuvent être inexactes et varier d&apos;un relevé à l&apos;autre. Utilisez ces chiffres comme des tendances.
+              </p>
+            </>
+          ) : (
+            <EmptyState
+              headingLevel={2}
+              bordered
+              title="Aucun relevé pour le moment"
+              description="Ajoutez quelques questions (celles que vos clients poseraient à un assistant d'IA), puis lancez un relevé : vous verrez ici si votre site est cité."
+              action={
+                <Button type="button" variant="outline" onClick={() => setTab("invites")}>
+                  Voir mes questions
+                </Button>
+              }
+            />
           )}
-          {detail.phase === "error" && (
-            <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-              {detail.message}
-            </p>
-          )}
-          {detail.phase === "ready" && <AnswerDetail detail={detail.detail} models={overview.models} siteDomain={overview.site.domain} onClose={() => setDetail({ phase: "none" })} />}
-          <BrandInsights insights={overview.brandInsights ?? []} models={overview.models} />
-          <ShareOfVoice rows={overview.shareOfVoice} />
-        </>
-      ) : (
-        <section className="rounded-xl border border-dashed border-border p-6 text-center">
-          <h2 className="text-base font-semibold">Aucun relevé pour le moment</h2>
-          <p className="mx-auto mt-1 max-w-prose text-sm text-muted-foreground">
-            Ajoutez quelques invites (les questions que vos clients poseraient à un assistant d&apos;IA), puis lancez un relevé : vous verrez ici si votre site est cité.
-          </p>
-        </section>
-      )}
+        </TabsContent>
 
-      {/* Aide aux sites : une section ajoutée ici s'affiche dans tous les cas, avec ou sans relevé. */}
-      <CitedDomains summary={overview.citedDomains ?? { rows: [], totalAnswers: 0, runs: 0 }} />
-      <AiOverviewsPanel siteId={siteId} />
-      <AiReferralsPanel siteId={siteId} />
+        <TabsContent value="invites" keepMounted>
+          <PromptsPanel prompts={overview.prompts} maxPrompts={overview.maxPrompts} archived={overview.site.archived} api={api} onChange={setPrompts} />
+        </TabsContent>
 
-      <PromptsPanel prompts={overview.prompts} maxPrompts={overview.maxPrompts} archived={overview.site.archived} api={api} onChange={setPrompts} />
+        {/* Aide aux sites : ces sections s'affichent dans tous les cas, avec ou sans relevé. */}
+        <TabsContent value="sources" keepMounted className="space-y-5">
+          <CitedDomains summary={overview.citedDomains ?? { rows: [], totalAnswers: 0, runs: 0 }} />
+          <AiOverviewsPanel siteId={siteId} />
+          <AiReferralsPanel siteId={siteId} />
+        </TabsContent>
+
+        <TabsContent value="auto" keepMounted>
+          <SchedulePanel siteId={siteId} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

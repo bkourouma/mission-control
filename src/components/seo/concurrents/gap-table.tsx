@@ -4,6 +4,7 @@
  * Tableau de l'écart de mots-clés. Composant client : les colonnes (accessors, rendus) sont définies ici.
  * Une colonne par domaine (le site d'abord), catégories en pastilles, bouton « Suivre » par ligne.
  */
+import { STICKY_ACTION_WIDE } from "@/components/seo/search-console/sticky-action";
 import { Check, Loader2, Plus } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -154,6 +155,8 @@ export function GapTable({
 
   return (
     <DataTable
+      stickyFirstColumn
+      className={STICKY_ACTION_WIDE}
       columns={columns}
       rows={rows}
       getRowId={(r) => r.keyword}

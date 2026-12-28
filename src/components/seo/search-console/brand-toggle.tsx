@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTransition } from "react";
-import { brandModeParam, withBrandParam, type BrandMode } from "@/lib/seo/gsc-brand";
-import { cn } from "@/lib/utils";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { withBrandParam, type BrandMode } from "@/lib/seo/gsc-brand";
 
 const ITEMS: ReadonlyArray<{ value: BrandMode; label: string }> = [
   { value: "all", label: "Tout" },
@@ -30,27 +30,13 @@ export function BrandToggle({ mode, hasTerms, siteId }: { mode: BrandMode; hasTe
 
   return (
     <div className="min-w-0 space-y-1">
-      <div role="group" aria-label="Type de requêtes" aria-busy={pending} className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1">
-        {ITEMS.map((item) => {
-          const active = item.value === mode;
-          const disabled = !hasTerms && item.value !== "all";
-          return (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={active}
-              disabled={disabled}
-              data-brand-param={brandModeParam(item.value) ?? "tout"}
-              onClick={() => select(item.value)}
-              className={cn(
-                "rounded-md px-3 py-1 text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:py-2",
-                active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {item.label}
-            </button>
-          );
-        })}
+      <div aria-busy={pending}>
+        <SegmentedControl
+          label="Type de requêtes"
+          value={mode}
+          onValueChange={select}
+          options={ITEMS.map((item) => ({ ...item, disabled: !hasTerms && item.value !== "all" }))}
+        />
       </div>
       {!hasTerms ? (
         siteId ? (

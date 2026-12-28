@@ -8,7 +8,7 @@ import type { BacklinkRow, BacklinksDiffCounts, PagedResult, ReferringDomainRow 
 import { PAGE_SIZE_DEFAULT } from "@/lib/seo/backlinks/types";
 import { cn } from "@/lib/utils";
 import { ExportButton } from "./export-button";
-import { EMPTY_CELL, ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
+import { EMPTY_CELL, ErrorBlock, HIDE_ON_MOBILE, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
 import {
   DIFF_APPROXIMATE_WARNING,
   DIFF_NEEDS_TWO_MESSAGE,
@@ -44,8 +44,8 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
       </div>
 
       {diff.approximate ? (
-        <p role="note" className="flex items-start gap-2 rounded-xl border border-high/40 bg-high/10 px-4 py-3 text-sm">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-high" aria-hidden />
+        <p role="note" className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
           <span>{DIFF_APPROXIMATE_WARNING}</span>
         </p>
       ) : null}
@@ -65,7 +65,7 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
               )}
             >
               <span className="block text-xs text-muted-foreground">{t.label}</span>
-              <span className={cn("block text-2xl font-semibold tabular-nums", t.direction === "perdus" ? "text-destructive" : "text-ok")}>
+              <span className={cn("block text-2xl font-semibold tabular-nums", t.direction === "perdus" ? "text-destructive" : "text-success")}>
                 {t.direction === "perdus" ? "−" : "+"}
                 {formatCount(diffCount(diff, t))}
               </span>
@@ -81,13 +81,13 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
         ) : error ? (
           <ErrorBlock message={error} onRetry={retry} />
         ) : tab.genre === "liens" ? (
-          <TableFrame caption={tab.label} minWidth="min-w-[44rem]" busy={loading}>
+          <TableFrame caption={tab.label} minWidth="md:min-w-[44rem]" busy={loading}>
             <thead className="bg-card shadow-[0_1px_0_var(--border)]">
               <tr>
                 <Th title="Page qui contient le lien vers votre site">Page source</Th>
-                <Th title="Page de votre site vers laquelle pointe le lien">Page cible</Th>
-                <Th title="Texte cliquable du lien">Ancre</Th>
-                <Th title="Oui : le lien transmet de l'autorité. Non (nofollow) : il demande aux moteurs de ne pas la transmettre">Dofollow</Th>
+                <Th className={HIDE_ON_MOBILE} title="Page de votre site vers laquelle pointe le lien">Page cible</Th>
+                <Th className={HIDE_ON_MOBILE} title="Texte cliquable du lien">Ancre</Th>
+                <Th className={HIDE_ON_MOBILE} title="Oui : le lien transmet de l'autorité. Non (nofollow) : il demande aux moteurs de ne pas la transmettre">Dofollow</Th>
                 <Th numeric title="Estimation de la force du site qui fait le lien, de 0 à 100">Autorité source</Th>
               </tr>
             </thead>
@@ -103,13 +103,13 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
                         {truncateUrl(row.urlFrom, 60)}
                       </SafeLink>
                     </td>
-                    <td className="max-w-[14rem] px-3 py-2 text-xs">
+                    <td className={`max-w-[14rem] px-3 py-2 text-xs ${HIDE_ON_MOBILE}`}>
                       <SafeLink href={row.urlTo} className="break-all" title={row.urlTo}>
                         {truncateUrl(row.urlTo, 50)}
                       </SafeLink>
                     </td>
-                    <td className={cn("max-w-[14rem] px-3 py-2 break-words", !row.anchor && "text-muted-foreground italic")}>{anchorText(row.anchor)}</td>
-                    <td className="px-3 py-2">{row.dofollow ? "Oui" : "Non"}</td>
+                    <td className={cn("max-w-[14rem] px-3 py-2 break-words", HIDE_ON_MOBILE, !row.anchor && "text-muted-foreground italic")}>{anchorText(row.anchor)}</td>
+                    <td className={cn("px-3 py-2", HIDE_ON_MOBILE)}>{row.dofollow ? "Oui" : "Non"}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.domainRank)}</td>
                   </tr>
                 ))
@@ -117,14 +117,14 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
             </tbody>
           </TableFrame>
         ) : (
-          <TableFrame caption={tab.label} minWidth="min-w-[32rem]" busy={loading}>
+          <TableFrame caption={tab.label} minWidth="md:min-w-[32rem]" busy={loading}>
             <thead className="bg-card shadow-[0_1px_0_var(--border)]">
               <tr>
                 <Th>Domaine</Th>
                 <Th numeric title="Estimation de la force du domaine référent, de 0 à 100">Autorité</Th>
                 <Th numeric title="Nombre de liens que ce domaine fait vers votre site">Liens</Th>
-                <Th title="Date à laquelle le lien a été repéré pour la première fois">Première vue</Th>
-                <Th>Pays</Th>
+                <Th className={HIDE_ON_MOBILE} title="Date à laquelle le lien a été repéré pour la première fois">Première vue</Th>
+                <Th className={HIDE_ON_MOBILE}>Pays</Th>
               </tr>
             </thead>
             <tbody>
@@ -138,8 +138,8 @@ export function DiffPanel({ siteId, diff }: { siteId: string; diff: BacklinksDif
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.rank)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatCount(row.backlinks)}</td>
-                    <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
-                    <td className="px-3 py-2">{row.country ? countryName(row.country) : EMPTY_CELL}</td>
+                    <td className={cn("px-3 py-2 whitespace-nowrap", HIDE_ON_MOBILE)}>{formatIsoDay(row.firstSeen)}</td>
+                    <td className={cn("px-3 py-2", HIDE_ON_MOBILE)}>{row.country ? countryName(row.country) : EMPTY_CELL}</td>
                   </tr>
                 ))
               )}

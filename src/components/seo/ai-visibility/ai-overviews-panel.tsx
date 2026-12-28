@@ -11,6 +11,7 @@ import { InfoTip } from "../ui/info-tip";
 import { KpiCard } from "../ui/kpi-card";
 import { AiOverviewsTrend } from "./ai-overviews-trend";
 import { competitorsLabel, devicesLabel, FILTER_LABELS, filterRows, otherDomainsLabel, summarySentence, weeksToSeries, type AiOverviewsResponse, type OverviewFilter } from "./ai-overviews-panel-logic";
+import { plainMessage, statusMessage } from "./masked-message";
 
 async function load(siteId: string): Promise<AiOverviewsResponse> {
   let res: Response;
@@ -23,9 +24,10 @@ async function load(siteId: string): Promise<AiOverviewsResponse> {
     let message = "Les aperçus générés par l'IA n'ont pas pu être chargés. Réessayez dans un instant.";
     try {
       const b = (await res.json()) as { error?: unknown };
-      if (typeof b.error === "string" && b.error) message = b.error;
+      if (typeof b.error === "string" && b.error) message = plainMessage(b.error) ?? message;
+      else message = statusMessage(res.status, message);
     } catch {
-      /* réponse non JSON */
+      message = statusMessage(res.status, message); // réponse non JSON
     }
     throw new Error(message);
   }
@@ -182,7 +184,7 @@ export function AiOverviewsPanel({ siteId }: { siteId: string }) {
                 <caption className="sr-only">Mots-clés dont la page de résultats affiche un aperçu généré par l&apos;IA</caption>
                 <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
-                    <th scope="col" className="px-3 py-2 font-medium">Mot-clé</th>
+                    <th scope="col" className="sticky left-0 z-1 bg-card shadow-[inset_-1px_0_0_var(--border)] px-3 py-2 font-medium">Mot-clé</th>
                     <th scope="col" className="px-3 py-2 font-medium">Appareil</th>
                     <th scope="col" className="px-3 py-2 font-medium">Votre site cité</th>
                     <th scope="col" className="px-3 py-2 font-medium">Concurrents cités</th>
@@ -194,7 +196,7 @@ export function AiOverviewsPanel({ siteId }: { siteId: string }) {
                     const others = otherDomainsLabel(row);
                     return (
                       <tr key={row.keywordId} className="border-t border-border align-top">
-                        <th scope="row" className="px-3 py-2 text-left font-medium">{row.query}</th>
+                        <th scope="row" className="sticky left-0 z-1 bg-card shadow-[inset_-1px_0_0_var(--border)] max-w-[45vw] px-3 py-2 text-left font-medium break-words">{row.query}</th>
                         <td className="px-3 py-2">{devicesLabel(row.devices)}</td>
                         <td className="px-3 py-2">{row.siteCited ? "Oui" : "Non"}</td>
                         <td className="px-3 py-2">

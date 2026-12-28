@@ -43,3 +43,16 @@ export function groupedDaysNote(groupedDays: number): string | null {
   const lead = n === 1 ? "Sur 1 jour de la période, les passages ont dépassé" : `Sur ${n} jours de la période, les passages ont dépassé`;
   return `${lead} le nombre de pages suivies en détail : une page de cette liste a pu être lue ${n === 1 ? "ce jour-là" : "ces jours-là"}.`;
 }
+
+/** « Quoi faire ensuite » de l'écran Robots : la première situation qui s'applique, sans aucun calcul nouveau. */
+export function nextStep(input: { hasData: boolean; errorHits: number; missedPages: number }): string {
+  if (!input.hasData) return "Demandez à la personne qui administre votre site de mettre en place le suivi des robots (message prêt à copier ci-dessous).";
+  if (input.errorHits > 0) return "Des robots ont reçu une erreur : ouvrez « Pages qui ont répondu par une erreur » et faites corriger ces pages.";
+  if (input.missedPages > 0) return "Des pages très vues sur Google n'ont pas été lues par les robots d'IA : ajoutez des liens vers elles depuis vos autres pages.";
+  return "Rien d'urgent. Après avoir publié ou modifié une page, signalez-la à Bing en bas de cet écran.";
+}
+
+/** Message à envoyer à l'administrateur du site pour mettre en place le suivi (aucune commande). */
+export function adminRequest(domain: string | null, siteId: string): string {
+  return `Bonjour, pouvez-vous mettre en place l'envoi automatique du journal des visites de ${domain ?? "notre site"} vers Mission Control, pour suivre les robots ? La marche à suivre est dans la notice de mise en service, rubrique « Passages des robots ». Identifiant du site : ${siteId}. Merci.`;
+}

@@ -10,6 +10,7 @@ import { TrendChart } from "@/components/seo/ui/trend-chart";
 import { formatCount } from "@/components/seo/ui/format";
 import type { AiReferralPeriod, AiReferralsResponse } from "@/lib/seo/ai-referrals/types";
 import { changeLabel, isEmptyPeriod, linkMessage, PERIOD_OPTIONS, shareLabel, SOURCE_LABELS, visitsLabel } from "./ai-referrals-panel-logic";
+import { plainMessage, statusMessage } from "./masked-message";
 
 const base = (siteId: string) => `/api/seo/${encodeURIComponent(siteId)}/visibilite-ia/visites-ia`;
 
@@ -24,9 +25,10 @@ async function call(siteId: string, days: AiReferralPeriod, method: "GET" | "POS
     let message = "Les visites n'ont pas pu être chargées. Réessayez dans un instant.";
     try {
       const b = (await res.json()) as { error?: unknown };
-      if (typeof b.error === "string" && b.error) message = b.error;
+      if (typeof b.error === "string" && b.error) message = plainMessage(b.error) ?? message;
+      else message = statusMessage(res.status, message);
     } catch {
-      /* réponse non JSON */
+      message = statusMessage(res.status, message); // réponse non JSON
     }
     throw new Error(message);
   }
@@ -142,7 +144,7 @@ export function AiReferralsPanel({ siteId }: { siteId: string }) {
                 ))}
               </NativeSelect>
             </div>
-            <Button type="button" variant="outline" disabled={refreshing} onClick={() => void refresh()} className="pointer-coarse:h-10">
+            <Button type="button" variant="outline" disabled={refreshing} onClick={() => void refresh()}>
               {refreshing ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw aria-hidden />} Actualiser maintenant
             </Button>
             {refreshed && <p role="status" className="text-sm text-muted-foreground">Visites actualisées.</p>}

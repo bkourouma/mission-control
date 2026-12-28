@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { aiErrorFromHttp } from "@/lib/seo/ai/errors";
 import {
   createVisibilityApi,
   describeVisibilityError,
@@ -117,7 +118,19 @@ describe("erreurs", () => {
   it("messages en français", () => {
     expect(describeVisibilityError(new VisibilityApiError(402, "x", "cap_reached"))).toContain("plafond mensuel");
     expect(describeVisibilityError(new VisibilityApiError(503, "x", "not_configured"))).toContain("n'est pas configurée");
-    expect(describeVisibilityError(new VisibilityApiError(400, "Invite trop courte."))).toBe("Invite trop courte.");
+    expect(describeVisibilityError(new VisibilityApiError(400, "Invite trop courte."))).toBe("Question trop courte.");
     expect(describeVisibilityError(new Error("boom"))).toContain("inattendue");
+  });
+
+  it("402 pour un crédit épuisé et 503 d'un intermédiaire : ni plafond, ni réglage manquant", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const credit = describeVisibilityError(new VisibilityApiError(402, aiErrorFromHttp(402).message));
+    expect(credit).toContain("crédit");
+    expect(credit).not.toMatch(/plafond|OpenRouter/i);
+    expect(describeVisibilityError(new VisibilityApiError(503, "Erreur 503"))).toContain("panne passagère");
+    expect(describeVisibilityError(new VisibilityApiError(503, "L'IA n'est pas configurée : ajoutez la clé OPENROUTER_API_KEY dans le fichier .env du serveur."))).toContain("n'est pas configurée");
+    const unknown = aiErrorFromHttp(422, { providerMessage: "Anthropic returned an error" }).message;
+    expect(describeVisibilityError(new VisibilityApiError(502, unknown))).toBe("Une erreur est survenue. Réessayez dans un instant.");
+    warn.mockRestore();
   });
 });

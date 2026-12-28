@@ -1,5 +1,6 @@
 "use client";
 
+import { STICKY_ACTION_WIDE } from "@/components/seo/search-console/sticky-action";
 import { ExternalLink } from "lucide-react";
 import { useMemo } from "react";
 import { DataTable, DeltaBadge, formatCount, type DataColumn } from "@/components/seo/ui";
@@ -44,13 +45,13 @@ export function DiscoveryTable({
           return (
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
               {href ? (
-                <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 break-all font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60">
+                <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-40 items-center gap-1 break-all font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60">
                   {r.domain}
                   <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="sr-only">(nouvel onglet)</span>
                 </a>
               ) : (
-                <span className="break-all font-medium">{r.domain}</span>
+                <span className="inline-block min-w-40 break-all font-medium">{r.domain}</span>
               )}
               {r.tracked && <span className="rounded-md bg-ok/10 px-1.5 py-0.5 text-[0.7rem] font-medium text-ok">Suivi</span>}
             </div>
@@ -95,6 +96,8 @@ export function DiscoveryTable({
 
   return (
     <DataTable
+      stickyFirstColumn
+      className={STICKY_ACTION_WIDE}
       columns={columns}
       rows={rows}
       getRowId={(r) => r.domain}

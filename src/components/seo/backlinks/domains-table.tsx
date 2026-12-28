@@ -10,7 +10,7 @@ import { PAGE_SIZE_DEFAULT } from "@/lib/seo/backlinks/types";
 import { DisavowAddDialog } from "./disavow-add-dialog";
 import { isInDisavow, type DisavowTarget } from "./disavow-logic";
 import { ExportButton } from "./export-button";
-import { EMPTY_CELL, ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
+import { EMPTY_CELL, ErrorBlock, HIDE_ON_MOBILE, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
 import { countryName, domainsUrl, formatAuthority, formatIsoDay, nextSort, nextSpamAvailable, type DomainSort } from "./table-logic";
 import { DisavowPageLink, DisavowRowAction, SpamCell, SpamFilterToggle, SpamNote } from "./spam-parts";
 import { useDisavow } from "./use-disavow";
@@ -55,7 +55,7 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
             Rechercher un domaine référent
           </label>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input id={searchId} type="search" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Rechercher un domaine…" className="pl-8 pointer-coarse:h-10" />
+          <Input id={searchId} type="search" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Rechercher un domaine…" className="pl-8" />
         </div>
         <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
           {data ? `${formatCount(data.total)} domaine${data.total > 1 ? "s" : ""} référent${data.total > 1 ? "s" : ""}` : ""}
@@ -70,7 +70,7 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
       {error ? (
         <ErrorBlock message={error} onRetry={retry} />
       ) : (
-        <TableFrame caption="Domaines référents du relevé" minWidth="min-w-[44rem]" busy={loading}>
+        <TableFrame caption="Domaines référents du relevé" minWidth="md:min-w-[44rem]" busy={loading} stickyAction>
           <thead className="bg-card shadow-[0_1px_0_var(--border)]">
             <tr>
               <Th title="Site qui fait au moins un lien vers le vôtre" {...sortProps("domaine")}>Domaine</Th>
@@ -80,8 +80,8 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
               <Th numeric title="Nombre de liens que ce domaine fait vers votre site" {...sortProps("liens")}>
                 Liens
               </Th>
-              <Th title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
-              <Th title="Pays du domaine référent">Pays</Th>
+              <Th className={HIDE_ON_MOBILE} title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
+              <Th className={HIDE_ON_MOBILE} title="Pays du domaine référent">Pays</Th>
               {spamOn ? (
                 <Th numeric title="Score de spam de 0 à 100 : estimation du fournisseur DataForSEO, pas une mesure de Google" {...sortProps("spam")}>
                   Score de spam
@@ -104,13 +104,13 @@ export function DomainsTable({ siteId, snapshotId }: { siteId: string; snapshotI
             ) : (
               data.items.map((row) => (
                 <tr key={row.domain} className="border-t border-border">
-                  <td className="max-w-[14rem] px-3 py-2 font-medium break-all">
+                  <td className="max-w-[14rem] px-3 py-2 font-medium wrap-anywhere">
                     <SafeLink href={`https://${row.domain}`}>{row.domain}</SafeLink>
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.rank)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatCount(row.backlinks)}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
-                  <td className="px-3 py-2">{row.country ? countryName(row.country) : EMPTY_CELL}</td>
+                  <td className={`px-3 py-2 whitespace-nowrap ${HIDE_ON_MOBILE}`}>{formatIsoDay(row.firstSeen)}</td>
+                  <td className={`px-3 py-2 ${HIDE_ON_MOBILE}`}>{row.country ? countryName(row.country) : EMPTY_CELL}</td>
                   {spamOn ? (
                     <td className="px-3 py-2 text-right">
                       <SpamCell score={row.spamScore} />

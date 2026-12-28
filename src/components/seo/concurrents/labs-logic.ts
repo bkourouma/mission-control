@@ -1,4 +1,5 @@
 /** Logique pure de l'affichage des appels Labs (état du bouton de lancement, dates). Testée dans labs-logic.test.ts. */
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 import type { LabsEnvelope } from "@/lib/seo/competitors-types";
 
 export interface LaunchPlan {
@@ -62,8 +63,9 @@ export function labsErrorMessage(error: unknown): string {
   const generic = "Le service est momentanément indisponible. Réessayez dans un instant.";
   if (!(error instanceof Error) || !error.message) return generic;
   const message = error.message.trim();
-  if (!message || /^Erreur \d+$/.test(message) || /^(TypeError|Failed to fetch|NetworkError|Load failed)/i.test(message)) return generic;
-  return message;
+  if (!message) return generic;
+  const status = "status" in error && typeof error.status === "number" ? error.status : null;
+  return readableMessage("concurrents", status, message);
 }
 
 /** Parts (fractions 0..1) de chaque valeur dans le total ; tout à 0 si le total est nul. */

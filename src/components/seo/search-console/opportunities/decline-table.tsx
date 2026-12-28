@@ -1,5 +1,6 @@
 "use client";
 
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { useMemo } from "react";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
@@ -65,6 +66,8 @@ export function DeclineTable({ siteId, rows, windows }: { siteId: string; rows: 
         <p>{declineThresholdsSentence()}</p>
       </div>
       <DataTable
+        stickyFirstColumn
+        className={STICKY_ACTION}
         columns={columns}
         rows={rows}
         getRowId={(r) => r.page}

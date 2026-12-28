@@ -18,6 +18,8 @@ import {
 } from "@/components/seo/ui";
 import { DASH } from "@/components/seo/ui/format";
 import { ScopeNote } from "@/components/seo/ui/scope-note";
+import { buttonVariants } from "@/components/ui/button";
+import { PageShell } from "@/components/ui/page-shell";
 import {
   formatConversions,
   ga4EndNote,
@@ -81,10 +83,15 @@ export default async function SeoTraficPage({
   );
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
+    <PageShell size="wide">
       <SectionHeader
         title="Trafic organique"
-        description="Les visites issues de la recherche : ce que Google affiche (Search Console), ce que les visiteurs font ensuite (GA4, tous moteurs de recherche) et la fréquentation du site (Umami)."
+        description="Combien de visiteurs arrivent depuis les moteurs de recherche, sur quelles pages, et ce qu'ils y font ensuite."
+        actions={
+          <Link href={`/seo/${siteId}/search-console#a-traiter`} className={buttonVariants()}>
+            Voir quoi améliorer
+          </Link>
+        }
       />
       <div className="flex flex-col gap-2">
         <PeriodPicker />
@@ -96,17 +103,17 @@ export default async function SeoTraficPage({
         </p>
         {periodNote ? <p className="text-xs text-muted-foreground">{periodNote}</p> : null}
         <ScopeNote scopeRestricted={report.scopeRestricted} />
-        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-          <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 text-pretty">
-            Un décalage d&apos;un jour est possible entre GA4, Search Console et
-            Umami : chaque outil compte les jours dans son fuseau horaire
-            (Search Console : heure du Pacifique ; GA4 : fuseau de la propriété
-            ; Umami : fuseau du serveur). Search Console publie avec environ 2
-            jours de retard : la période s&apos;arrête au dernier jour
-            disponible, au plus tard avant-hier.
-          </span>
-        </p>
+        <details className="text-xs text-muted-foreground">
+          <summary className="flex w-fit cursor-pointer items-center gap-1.5 rounded-sm py-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+            <Info className="size-3.5 shrink-0" aria-hidden />
+            D&apos;où viennent ces chiffres, et pourquoi peuvent-ils différer ?
+          </summary>
+          <p className="mt-1 max-w-prose text-pretty">
+            Search Console est l&apos;outil de Google (ce qui s&apos;affiche et ce qui est cliqué), GA4 est Google Analytics (ce que font les visiteurs, tous moteurs de recherche) et Umami compte toutes les
+            visites du site. Un décalage d&apos;un jour est possible : chaque outil compte les jours dans son fuseau horaire (Search Console : heure du Pacifique ; GA4 : fuseau de la propriété ;
+            Umami : fuseau du serveur). Search Console publie avec environ 2 jours de retard : la période s&apos;arrête au dernier jour disponible, au plus tard avant-hier.
+          </p>
+        </details>
       </div>
 
       <Ga4StatusBanner siteId={siteId} status={ga4} />
@@ -146,7 +153,7 @@ export default async function SeoTraficPage({
           help="Actions importantes réalisées par les visiteurs venus de la recherche (événements de conversion GA4 : formulaire envoyé, appel…)."
         />
         <KpiCard
-          label="Taux de conv."
+          label="Taux de conversion"
           value={
             kpis.conversionRate
               ? formatPercent(kpis.conversionRate.current)
@@ -206,7 +213,7 @@ export default async function SeoTraficPage({
             !hasGa4 ? (
               <Link
                 href={settingsHref}
-                className="text-sm underline underline-offset-2 hover:no-underline"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 Relier GA4 pour ajouter sessions et conversions
               </Link>
@@ -228,6 +235,6 @@ export default async function SeoTraficPage({
       </section>
 
       <UmamiSection siteId={siteId} periodQuery={periodQuery} markers={markers} />
-    </div>
+    </PageShell>
   );
 }

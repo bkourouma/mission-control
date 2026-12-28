@@ -44,12 +44,12 @@ export function AddCompetitorButton({ siteId, domain, full, maxTracked }: { site
       size="sm"
       disabled={full || state === "loading"}
       aria-label={full ? `Ajouter ${domain} aux concurrents suivis : ${fullText}` : `Ajouter ${domain} aux concurrents suivis`}
-      title={full ? fullText : undefined}
+      title={full ? fullText : "Ajouter aux concurrents suivis"}
       onClick={() => void add()}
     >
       {state === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
-      <span className="hidden sm:inline">Ajouter aux concurrents suivis</span>
-      <span className="sm:hidden">Ajouter</span>
+      <span className="hidden 2xl:inline">Ajouter aux concurrents suivis</span>
+      <span className="2xl:hidden">Ajouter</span>
     </Button>
   );
 }

@@ -67,7 +67,7 @@ function ExternalUrl({ url }: { url: string }) {
       target="_blank"
       rel="noopener noreferrer"
       title={url}
-      className="inline-flex min-h-6 max-w-full items-center gap-1 text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+      className="inline-flex min-h-6 max-w-full items-center gap-1 text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11"
     >
       <span className="min-w-0 truncate">{text}</span>
       <ExternalLink className="size-3 shrink-0" aria-hidden />
@@ -123,6 +123,7 @@ function Results({ data }: { data: DomainViewData }) {
       <section className="space-y-3">
         <SectionHeader as="h2" title="Pages les plus fortes" description="Classées par trafic estimé." />
         <DataTable
+          stickyFirstColumn
           columns={PAGE_COLUMNS}
           rows={data.topPages}
           getRowId={(r) => r.url}
@@ -136,6 +137,7 @@ function Results({ data }: { data: DomainViewData }) {
       <section className="space-y-3">
         <SectionHeader as="h2" title="Meilleurs mots-clés" description="Classés par trafic estimé." />
         <DataTable
+          stickyFirstColumn
           columns={KEYWORD_COLUMNS}
           rows={data.topKeywords}
           getRowId={(r) => r.keyword}
@@ -244,7 +246,7 @@ export function DomainViewPanel({ siteId, site, competitors, initialDomain }: { 
                 disabled={launching}
                 aria-invalid={inputError ? true : undefined}
                 aria-describedby={inputError ? errorId : undefined}
-                className="min-w-0 flex-1 pointer-coarse:h-10"
+                className="min-w-0 flex-1"
               />
               <Button type="submit" variant="outline" disabled={launching || !custom.trim()}>
                 <Search aria-hidden /> Afficher

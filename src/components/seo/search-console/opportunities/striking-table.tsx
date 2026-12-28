@@ -1,5 +1,6 @@
 "use client";
 
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { useMemo } from "react";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
@@ -40,6 +41,8 @@ export function StrikingTable({
     <div className="min-w-0 space-y-2">
       <p className="text-xs text-muted-foreground">{curveSentence(curveSource, target)}</p>
       <DataTable
+        stickyFirstColumn
+        className={STICKY_ACTION}
         columns={columns}
         rows={rows}
         getRowId={(r) => r.query}

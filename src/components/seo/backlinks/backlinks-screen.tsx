@@ -4,8 +4,12 @@
  * Écran Backlinks : relevé À LA DEMANDE (payant, après confirmation du coût), cartes, courbe d'autorité et onglets.
  * La page n'appelle jamais DataForSEO d'elle-même : l'aperçu lit uniquement les données enregistrées.
  */
+import { Lightbulb, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { SectionHeader, Tabs, tabPanelProps, useTabIds, type TabItem } from "@/components/seo/ui";
+import { SPAM_WATCH_THRESHOLD } from "@/lib/seo/backlinks/toxicity";
+import { Tabs, tabPanelProps, useTabIds, type TabItem } from "@/components/seo/ui";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AnchorsPanel } from "./anchors-panel";
 import { AuthorityChart } from "./authority-chart";
@@ -17,7 +21,7 @@ import { LinkGapPanel } from "./link-gap-panel";
 import { LinksTable } from "./links-table";
 import { EmptyState, LaunchNotice, LoadError, MethodNote, SuccessNotice } from "./notices";
 import { ReclaimPanel } from "./reclaim-panel";
-import { resolveTab, successMessage, TAB_LABELS, visibleTabs, type BacklinksTab } from "./screen-logic";
+import { nextStep, resolveTab, successMessage, TAB_HELP, TAB_LABELS, visibleTabs, type BacklinksTab } from "./screen-logic";
 import { SurveyPanel } from "./survey-panel";
 import { useBacklinks } from "./use-backlinks";
 
@@ -38,63 +42,86 @@ function Loading() {
 export function BacklinksScreen({ siteId }: { siteId: string }) {
   const { overview, loading, refreshing, loadError, launching, launchNotice, lastResult, reload, launch, dismissResult } = useBacklinks(siteId);
   const [tab, setTab] = useState<BacklinksTab>("domaines");
+  const [surveyOpen, setSurveyOpen] = useState(false);
   const base = useTabIds();
 
-  const header = (
-    <SectionHeader title="Backlinks" description="Les sites qui font un lien vers le vôtre, l'autorité estimée de votre domaine et son évolution." />
-  );
-
   if (loadError && !overview) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <LoadError message={loadError} onRetry={reload} />
-      </div>
-    );
+    return <LoadError message={loadError} onRetry={reload} />;
   }
   if (loading || !overview) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <Loading />
-      </div>
-    );
+    return <Loading />;
   }
 
   const latestId = overview.latest?.id ?? null;
   const active = resolveTab(tab, latestId !== null);
   const items: TabItem<BacklinksTab>[] = visibleTabs(latestId !== null).map((value) => ({ value, label: TAB_LABELS[value] }));
 
+  const step = overview.latest
+    ? nextStep({
+        brokenLinks: overview.distributions?.brokenBacklinks ?? null,
+        spamAverage: overview.distributions?.spamScore ?? null,
+        spamWatchFrom: SPAM_WATCH_THRESHOLD,
+        lostDomains: overview.diff?.lostDomains ?? null,
+      })
+    : null;
+  const stepTab = step?.tab && visibleTabs(true).includes(step.tab) ? step.tab : null;
+  // Le panneau payant est replié quand des données existent ; il reste ouvert pendant un lancement ou après un échec.
+  const surveyShown = overview.latest === null || surveyOpen || launching || launchNotice !== null;
+
+  function openTab(value: BacklinksTab) {
+    setTab(value);
+    document.getElementById(`${base}-detail`)?.scrollIntoView({ block: "start" });
+  }
+
   return (
     <div className="space-y-5" aria-busy={refreshing || launching}>
-      {header}
-      <MethodNote />
-
       {lastResult && <SuccessNotice message={successMessage(lastResult)} onClose={dismissResult} />}
       {launchNotice && <LaunchNotice kind={launchNotice.kind} message={launchNotice.message} onReread={reload} rereading={refreshing} />}
       {loadError && <LoadError message={loadError} onRetry={reload} />}
       {!overview.configured && launchNotice?.kind !== "not_configured" && <LaunchNotice kind="not_configured" message="" onReread={reload} />}
 
-      <SurveyPanel
-        quote={overview.quote}
-        configured={overview.configured}
-        paused={overview.spend.paused}
-        launching={launching}
-        onLaunch={(body) => void launch(body)}
-      />
-
-      {overview.latest === null ? (
-        <EmptyState domain={overview.domain} />
-      ) : (
+      {overview.latest !== null && (
         <>
           <KpiCards latest={overview.latest} previous={overview.previous} distributions={overview.distributions} />
-          <AuthorityChart siteId={siteId} series={overview.series} distributions={overview.distributions} />
+          {step && (
+            <Alert
+              variant="info"
+              role="none"
+              icon={<Lightbulb />}
+              title="Que faire ensuite"
+              action={
+                stepTab ? (
+                  <Button type="button" variant="outline" size="sm" onClick={() => openTab(stepTab)}>
+                    Voir « {TAB_LABELS[stepTab]} »
+                  </Button>
+                ) : null
+              }
+            >
+              <p>{step.text}</p>
+            </Alert>
+          )}
+          <Button type="button" variant="outline" aria-expanded={surveyShown} onClick={() => setSurveyOpen((v) => !v)} disabled={launching || launchNotice !== null}>
+            <RefreshCw aria-hidden /> {surveyShown ? "Masquer le relevé" : "Actualiser mes backlinks"}
+          </Button>
         </>
       )}
 
-      <div className="space-y-3">
-        <Tabs base={base} label="Détail des backlinks" items={items} value={active} onChange={setTab} />
-        <div {...tabPanelProps(base, active)} className="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+      {surveyShown && (
+        <SurveyPanel
+          quote={overview.quote}
+          configured={overview.configured}
+          paused={overview.spend.paused}
+          launching={launching}
+          onLaunch={(body) => void launch(body)}
+        />
+      )}
+
+      {overview.latest === null ? <EmptyState domain={overview.domain} /> : <AuthorityChart siteId={siteId} series={overview.series} distributions={overview.distributions} />}
+
+      <div id={`${base}-detail`} className="scroll-mt-32 space-y-3">
+        <Tabs base={base} label="Détail des backlinks" items={items} value={active} onChange={setTab} className="lg:[&_[data-slot=scroll-row-content]]:w-full lg:[&_[role=tablist]]:flex-wrap" />
+        <p className="type-body text-muted-foreground">{TAB_HELP[active]}</p>
+        <div {...tabPanelProps(base, active)} className="min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {active === "domaines" && latestId && <DomainsTable siteId={siteId} snapshotId={latestId} />}
           {active === "liens" && latestId && <LinksTable siteId={siteId} snapshotId={latestId} />}
           {active === "ancres" && overview.distributions && <AnchorsPanel siteId={siteId} distributions={overview.distributions} />}
@@ -104,6 +131,8 @@ export function BacklinksScreen({ siteId }: { siteId: string }) {
           {active === "ecart" && <LinkGapPanel siteId={siteId} />}
         </div>
       </div>
+
+      <MethodNote />
     </div>
   );
 }

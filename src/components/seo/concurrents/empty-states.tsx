@@ -17,7 +17,7 @@ function Notice({ icon, title, children, className, role }: { icon: ReactNode; t
   );
 }
 
-const linkClass = "inline-flex min-h-6 items-center font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10";
+const linkClass = "inline-flex min-h-6 items-center font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11";
 
 /** Aucun relevé à comparer : une raison précise par cas (voir `rankingsEmptyKind`). */
 export function NoRankings({ siteId, kind, trackedKeywords, deviceLabel }: { siteId: string; kind: RankingsEmptyKind; trackedKeywords: number; deviceLabel?: string }) {
@@ -43,8 +43,8 @@ export function NoRankings({ siteId, kind, trackedKeywords, deviceLabel }: { sit
       )}
       {kind === "not-configured" && (
         <p>
-          {trackedSentence(trackedKeywords)}, mais aucun relevé n&apos;est possible tant que DataForSEO n&apos;est pas relié : les identifiants du service ne sont pas renseignés sur le
-          serveur. Contactez l&apos;administrateur du dashboard.
+          {trackedSentence(trackedKeywords)}, mais aucun relevé n&apos;est possible : le service qui relève les positions (DataForSEO) n&apos;est pas encore relié au tableau de bord. Demandez à la
+          personne qui l&apos;administre de le relier.
         </p>
       )}
       {kind === "archived" && <p>Ce site est archivé : {trackedKeywords > 1 ? `ses ${trackedKeywords} mots-clés ne sont plus relevés` : "son mot-clé n'est plus relevé"} et aucun relevé n&apos;est enregistré. Désarchivez le site pour reprendre la collecte.</p>}

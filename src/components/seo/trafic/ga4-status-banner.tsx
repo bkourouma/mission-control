@@ -71,9 +71,9 @@ export function Ga4StatusBanner({
       break;
     case "NO_CREDENTIALS":
       level = "warning";
-      title = "La clé du compte Google n'est pas configurée sur le serveur";
+      title = "La connexion au compte Google n'est pas encore installée";
       body =
-        "La collecte GA4 est impossible tant que la clé n'est pas renseignée côté serveur. Les autres données restent disponibles.";
+        "Les chiffres GA4 (Google Analytics) ne peuvent pas être collectés : demandez à la personne qui administre le tableau de bord de relier le compte Google. Les autres données restent disponibles.";
       break;
     case "PENDING":
       title = "Première collecte en attente";

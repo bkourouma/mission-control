@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BacklinksOverview, LaunchBody, SurveyResponse } from "@/lib/seo/backlinks/types";
 import { hardNavigate } from "@/lib/navigate";
+import { logHidden, readableMessage } from "./hidden-message";
 import { NETWORK_ERROR_MESSAGE, noticeKind, type Failure, type NoticeKind } from "./screen-logic";
 
 export interface Notice {
@@ -44,7 +45,12 @@ async function call<T>(url: string, init: RequestInit & { signal?: AbortSignal }
 
 const isFailure = (e: unknown): e is Failure => typeof e === "object" && e !== null && "status" in e && "message" in e;
 const toNotice = (e: unknown): Notice => {
-  if (isFailure(e)) return { kind: noticeKind(e), message: e.message };
+  if (isFailure(e)) {
+    const kind = noticeKind(e);
+    // Ce cas affiche un texte fixe : le message du serveur reste dans la console.
+    if (kind === "not_configured") logHidden("backlinks", e.message);
+    return { kind, message: readableMessage("backlinks", e.status, e.message) };
+  }
   return { kind: "generic", message: "Une erreur inattendue est survenue." };
 };
 
@@ -98,7 +104,7 @@ export function useBacklinks(siteId: string): UseBacklinksResult {
       })
       .catch((err: unknown) => {
         if (!live || epoch !== epochRef.current || controller.signal.aborted) return;
-        setSettled({ key, error: isFailure(err) ? err.message : "Impossible de lire les backlinks." });
+        setSettled({ key, error: isFailure(err) ? readableMessage("backlinks", err.status, err.message) : "Impossible de lire les backlinks." });
       });
     return () => {
       live = false;

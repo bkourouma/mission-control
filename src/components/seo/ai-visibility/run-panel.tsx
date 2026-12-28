@@ -11,6 +11,7 @@ import type { VisibilityModelDto, VisibilityOverviewDto, VisibilityQuoteDto, Vis
 import { describeVisibilityError, isCostChanged, type VisibilityApi } from "./api-source";
 import { canResumeRun, canStartRun, formatUsd, modelLabelOf, resumeQuoteLabel, runProgress, runStateLabel } from "./logic";
 import { initialRunFlow, pollRun, runFlowReducer } from "./run-flow";
+import { plainMessage } from "./masked-message";
 
 type RunApi = Pick<VisibilityApi, "quote" | "startRun" | "runStatus" | "cancelRun">;
 type RunOverview = Pick<VisibilityOverviewDto, "site" | "ai" | "prompts" | "activeRun" | "models">;
@@ -110,11 +111,11 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
         Relevé de visibilité
         <InfoTip
           label="relevé de visibilité"
-          text="Un relevé, c'est une série de questions (les invites) posées à chaque assistant d'IA. On note ensuite si les réponses citent votre site. Plus il y a d'invites et de modèles, plus le relevé coûte cher."
+          text="Un relevé, c'est une série de questions posées à chaque assistant d'IA. On note ensuite si les réponses citent votre site. Plus il y a de questions et de modèles, plus le relevé coûte cher."
         />
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Un relevé pose vos invites actives à chaque modèle d&apos;IA. Il consomme du crédit d&apos;IA : le coût estimé vous est présenté avant tout lancement.
+        Un relevé pose vos questions actives à chaque modèle d&apos;IA. Il consomme du crédit d&apos;IA : le coût estimé vous est présenté avant tout lancement.
       </p>
 
       {flow.phase === "quoting" && (
@@ -152,7 +153,7 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
           <Progress run={flow.run} stalled={flow.phase === "stalled"} />
           {flow.run.cancellable && (
             <div className="mt-3">
-              <Button type="button" variant="outline" onClick={() => setConfirmCancelId(flow.run.id)} disabled={cancelling} className="pointer-coarse:h-10">
+              <Button type="button" variant="outline" onClick={() => setConfirmCancelId(flow.run.id)} disabled={cancelling}>
                 {cancelling ? <Loader2 className="animate-spin" aria-hidden /> : <XCircle aria-hidden />} Annuler le relevé
               </Button>
             </div>
@@ -176,27 +177,26 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
       {flow.phase === "error" && (
         <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{flow.message}</span>
+          <span>{plainMessage(flow.message)}</span>
         </p>
       )}
 
       {resumable && flow.phase !== "done" && flow.phase !== "cancelled" && (
         <p className="mt-3 text-sm">
           Le dernier relevé est <strong>{runStateLabel(resumable.state).toLowerCase()}</strong> ({runProgress(resumable).label}).
-          {resumable.message ? ` ${resumable.message}` : ""}
+          {resumable.message ? ` ${plainMessage(resumable.message)}` : ""}
         </p>
       )}
 
       {idleLike && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button type="button" className="pointer-coarse:h-10" onClick={ask} disabled={!startGate.allowed} aria-describedby={startGate.allowed ? undefined : `${uid}-gate`}>
+          <Button type="button" onClick={ask} disabled={!startGate.allowed} aria-describedby={startGate.allowed ? undefined : `${uid}-gate`}>
             <Play aria-hidden /> Lancer un relevé
           </Button>
           {resumable && (
             <Button
               type="button"
               variant="outline"
-              className="pointer-coarse:h-10"
               onClick={() => {
                 dispatch({ type: "resume" });
                 void start({ resumeRunId: resumable.id });
@@ -232,10 +232,10 @@ export function RunPanel({ overview, api, onRunFinished }: { overview: RunOvervi
             <DialogDescription>Les réponses déjà obtenues sont conservées et vous pourrez reprendre le relevé plus tard.</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setConfirmCancelId(null)} className="pointer-coarse:h-10">
+            <Button type="button" variant="outline" onClick={() => setConfirmCancelId(null)}>
               Continuer le relevé
             </Button>
-            <Button type="button" variant="destructive" onClick={() => confirmCancelId && void cancelRun(confirmCancelId)} className="pointer-coarse:h-10">
+            <Button type="button" variant="destructive" onClick={() => confirmCancelId && void cancelRun(confirmCancelId)}>
               Oui, annuler le relevé
             </Button>
           </DialogFooter>
@@ -271,7 +271,7 @@ function QuoteSummary({
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Appels</dt>
         <dd className="tabular-nums">
-          {quote.calls} ({quote.prompts} invite{quote.prompts > 1 ? "s" : ""} × {quote.models.length} modèle{quote.models.length > 1 ? "s" : ""})
+          {quote.calls} ({quote.prompts} question{quote.prompts > 1 ? "s" : ""} × {quote.models.length} modèle{quote.models.length > 1 ? "s" : ""})
         </dd>
         <dt className="text-muted-foreground">Modèles</dt>
         <dd className="min-w-0 break-words">{quote.models.map((m) => modelLabelOf(models, m)).join(", ") || "—"}</dd>
@@ -286,14 +286,14 @@ function QuoteSummary({
       {block && (
         <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-destructive/10 p-2 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{block.message}</span>
+          <span>{plainMessage(block.message)}</span>
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" onClick={onConfirm} disabled={block !== null} className="pointer-coarse:h-10">
+        <Button type="button" onClick={onConfirm} disabled={block !== null}>
           Confirmer et lancer ({formatUsd(quote.totalUsd)} au plus)
         </Button>
-        <Button type="button" variant="outline" onClick={onCancel} className="pointer-coarse:h-10">
+        <Button type="button" variant="outline" onClick={onCancel}>
           Annuler
         </Button>
       </div>
@@ -343,7 +343,7 @@ function DoneNotice({ run }: { run: VisibilityRunDto }) {
     <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
       <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
       <span>
-        Relevé {runStateLabel(run.state).toLowerCase()} : {p.label}. {run.message ?? ""}
+        Relevé {runStateLabel(run.state).toLowerCase()} : {p.label}. {plainMessage(run.message) ?? ""}
       </span>
     </p>
   );

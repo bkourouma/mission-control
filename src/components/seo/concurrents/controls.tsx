@@ -24,7 +24,7 @@ function LinkGroup({ label, options }: { label: string; options: Option[] }) {
             {o.href && !o.active ? (
               <Link
                 href={o.href}
-                className="flex items-center rounded-md px-2.5 py-1 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+                className="flex items-center rounded-md px-2.5 py-1 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11"
               >
                 {o.label}
               </Link>
@@ -33,8 +33,8 @@ function LinkGroup({ label, options }: { label: string; options: Option[] }) {
                 aria-current={o.active ? "true" : undefined}
                 aria-disabled={o.note ? true : undefined}
                 className={cn(
-                  "flex items-center rounded-md px-2.5 py-1 text-xs whitespace-nowrap pointer-coarse:min-h-10",
-                  o.active ? "bg-card font-medium text-foreground shadow-sm" : "text-muted-foreground/70",
+                  "flex items-center rounded-md px-2.5 py-1 text-xs whitespace-nowrap pointer-coarse:min-h-11",
+                  o.active ? "bg-surface-raised font-medium text-foreground shadow-xs dark:bg-accent" : "text-muted-foreground line-through decoration-muted-foreground",
                 )}
               >
                 {o.label}

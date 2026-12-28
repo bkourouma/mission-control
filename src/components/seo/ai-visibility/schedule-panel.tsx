@@ -10,6 +10,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { FREQUENCY_LABELS, maxDayFor, SCHEDULE_FREQUENCIES, WEEKDAY_LABELS, type ScheduleFrequency, type ScheduleResponse } from "@/lib/seo/ai-visibility/schedule-logic";
 import { formatUsd } from "./logic";
 import { describeSchedule, formatDateTimeFr, formFromSchedule, isDirty, validateForm, withFrequency, type ScheduleForm } from "./schedule-panel-logic";
+import { plainMessage, statusMessage } from "./masked-message";
 
 const base = (siteId: string) => `/api/seo/${encodeURIComponent(siteId)}/visibilite-ia/planification`;
 
@@ -29,9 +30,10 @@ async function call(siteId: string, init?: { method: "PUT"; body: unknown }): Pr
     let message = "La planification n'a pas pu être traitée. Réessayez dans un instant.";
     try {
       const b = (await res.json()) as { error?: unknown };
-      if (typeof b.error === "string" && b.error) message = b.error;
+      if (typeof b.error === "string" && b.error) message = plainMessage(b.error) ?? message;
+      else message = statusMessage(res.status, message);
     } catch {
-      /* réponse non JSON */
+      message = statusMessage(res.status, message); // réponse non JSON
     }
     throw new Error(message);
   }
@@ -109,7 +111,7 @@ export function SchedulePanel({ siteId }: { siteId: string }) {
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>{loadError}</span>
         </p>
-        <Button type="button" variant="outline" className="mt-3" 
+        <Button type="button" variant="outline" className="mt-3"
           onClick={() => {
             setLoadError(null);
             setAttempt((n) => n + 1);
@@ -222,7 +224,7 @@ export function SchedulePanel({ siteId }: { siteId: string }) {
         <FieldError id={errId}>{saveError}</FieldError>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={saving || !dirty} className="pointer-coarse:h-10">
+          <Button type="submit" variant="secondary" disabled={saving || !dirty}>
             {saving ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <Save aria-hidden />} Enregistrer
           </Button>
           {saved && !dirty && (
@@ -242,7 +244,7 @@ export function SchedulePanel({ siteId }: { siteId: string }) {
           <dt className="font-medium">Prochain passage</dt>
           <dd className="text-muted-foreground">{next ?? "Aucun : la planification est désactivée."}</dd>
           <dt className="font-medium">Dernière erreur</dt>
-          <dd className={s.lastError ? "text-destructive" : "text-muted-foreground"}>{s.lastError ?? "Aucune."}</dd>
+          <dd className={s.lastError ? "text-destructive" : "text-muted-foreground"}>{plainMessage(s.lastError) ?? "Aucune."}</dd>
         </dl>
       )}
     </section>

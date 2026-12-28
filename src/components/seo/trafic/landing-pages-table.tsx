@@ -13,6 +13,8 @@ import {
 } from "@/components/seo/ui";
 import { relativeChange } from "@/components/seo/ui/delta";
 import { DASH } from "@/components/seo/ui/format";
+import { buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   conversionsCsvValue,
   formatConversions,
@@ -259,47 +261,34 @@ export function LandingPagesTable({
 
   if (rows.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-10 text-center">
-        <SearchX className="size-6 text-muted-foreground" aria-hidden />
-        <p className="font-medium">
-          {hasGscData
-            ? "Aucune page d'arrivée sur cette période"
-            : "Aucune donnée Search Console sur cette période"}
-        </p>
-        <p className="max-w-prose text-sm text-muted-foreground">
-          {hasGscProperty ? (
-            <>
-              La propriété Search Console est reliée, mais aucune donnée
-              n&apos;est arrivée pour ces dates. Essayez une période plus longue
-              ou consultez le{" "}
-              <Link
-                href={`/seo/${siteId}/search-console`}
-                className="underline underline-offset-2 hover:no-underline"
-              >
-                journal des collectes
-              </Link>
-              .
-            </>
+      <EmptyState
+        bordered
+        icon={<SearchX />}
+        title={hasGscData ? "Aucune page d'arrivée sur cette période" : "Aucune donnée Search Console sur cette période"}
+        description={
+          hasGscProperty
+            ? "La propriété Search Console est reliée, mais aucune donnée n'est arrivée pour ces dates. Essayez une période plus longue."
+            : "Aucune propriété Search Console n'est reliée à ce site. Reliez-la pour croiser les clics Google avec le trafic."
+        }
+        action={
+          hasGscProperty ? (
+            <Link href={`/seo/${siteId}/search-console`} className={buttonVariants({ variant: "outline" })}>
+              Voir le journal des collectes
+            </Link>
           ) : (
-            <>
-              Aucune propriété Search Console n&apos;est reliée à ce site.{" "}
-              <Link
-                href={`/seo/${siteId}/parametres`}
-                className="underline underline-offset-2 hover:no-underline"
-              >
-                Renseignez-la dans les Paramètres
-              </Link>{" "}
-              pour croiser les clics Google avec le trafic.
-            </>
-          )}
-        </p>
-      </div>
+            <Link href={`/seo/${siteId}/parametres`} className={buttonVariants({ variant: "outline" })}>
+              Ouvrir les paramètres
+            </Link>
+          )
+        }
+      />
     );
   }
 
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <DataTable
+        stickyFirstColumn
         columns={columns}
         rows={rows}
         getRowId={(r) => r.key}

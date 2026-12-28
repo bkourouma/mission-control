@@ -16,7 +16,7 @@ import type { CompetitorPagesCard, CompetitorPagesReport } from "@/lib/seo/compe
 import { competitorsSettingsHref, discoveryHref } from "./empty-logic";
 import { cardReferenceText, emptyListText, FREE_WATCH_NOTE, formatCheckedAt, formatDay, hiddenPagesText, knownPagesText, NEW_PAGES_TITLE, SITEMAP_HELP } from "./pages-logic";
 
-const linkClass = "inline-flex min-h-6 items-center font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10 break-all";
+const linkClass = "inline-flex min-h-6 items-center font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11 break-all";
 
 const STATUS_TONE: Record<string, string> = {
   ok: "bg-ok/10 text-ok",

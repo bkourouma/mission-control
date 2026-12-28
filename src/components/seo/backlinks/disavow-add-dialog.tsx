@@ -1,8 +1,8 @@
 "use client";
 
 /** Boîte de dialogue « Ajouter au désaveu » : choix de la cible, note facultative, rappel de prudence. */
-import { Loader2 } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -52,6 +52,7 @@ function Form({ siteId, target, onClose, onAdded }: { siteId: string; target: Di
         body: { type: chosen.type, value: chosen.value, note: note.trim() || undefined },
       });
       onAdded(res.entry);
+      toast.success("Ajouté à la liste de désaveu. Rien n'est envoyé à Google.");
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -100,12 +101,12 @@ function Form({ siteId, target, onClose, onAdded }: { siteId: string; target: Di
         </p>
       ) : null}
 
-      <DialogFooter className="gap-2 pointer-coarse:flex-col-reverse">
+      <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Annuler
         </Button>
-        <Button type="submit" disabled={busy} aria-busy={busy || undefined}>
-          {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Ajouter à la liste
+        <Button type="submit" loading={busy}>
+          Ajouter à la liste
         </Button>
       </DialogFooter>
     </form>

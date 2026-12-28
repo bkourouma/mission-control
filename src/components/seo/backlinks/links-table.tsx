@@ -11,7 +11,7 @@ import { PAGE_SIZE_DEFAULT } from "@/lib/seo/backlinks/types";
 import { DisavowAddDialog } from "./disavow-add-dialog";
 import { isInDisavow, type DisavowTarget } from "./disavow-logic";
 import { ExportButton } from "./export-button";
-import { ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
+import { ErrorBlock, HIDE_ON_MOBILE, Pager, SafeLink, SkeletonRows, TableFrame, Th, usePageForKey } from "./parts";
 import { anchorText, formatAuthority, formatIsoDay, linksUrl, nextSort, nextSpamAvailable, truncateUrl, type DofollowFilter, type LinkSort } from "./table-logic";
 import { DisavowPageLink, DisavowRowAction, SpamCell, SpamFilterToggle, SpamNote } from "./spam-parts";
 import { useDisavow } from "./use-disavow";
@@ -58,7 +58,7 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
             Rechercher dans les liens (source, cible ou ancre)
           </label>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input id={searchId} type="search" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Rechercher un lien…" className="pl-8 pointer-coarse:h-10" />
+          <Input id={searchId} type="search" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Rechercher un lien…" className="pl-8" />
         </div>
         <label htmlFor={filterId} className="sr-only">
           Filtrer par type de lien
@@ -81,17 +81,17 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
       {error ? (
         <ErrorBlock message={error} onRetry={retry} />
       ) : (
-        <TableFrame caption="Liens entrants du relevé" minWidth="min-w-[64rem]" busy={loading}>
+        <TableFrame caption="Liens entrants du relevé" minWidth="md:min-w-[64rem]" busy={loading} stickyAction>
           <thead className="bg-card shadow-[0_1px_0_var(--border)]">
             <tr>
               <Th title="Page qui contient le lien vers votre site" {...sortProps("source")}>Page source</Th>
-              <Th title="Page de votre site vers laquelle pointe le lien">Page cible</Th>
-              <Th title="Texte cliquable du lien, tel qu'il apparaît sur la page source">Ancre</Th>
-              <Th title="Oui : le lien transmet de l'autorité. Non (nofollow) : il demande aux moteurs de ne pas la transmettre">Dofollow</Th>
+              <Th className={HIDE_ON_MOBILE} title="Page de votre site vers laquelle pointe le lien">Page cible</Th>
+              <Th className={HIDE_ON_MOBILE} title="Texte cliquable du lien, tel qu'il apparaît sur la page source">Ancre</Th>
+              <Th className={HIDE_ON_MOBILE} title="Oui : le lien transmet de l'autorité. Non (nofollow) : il demande aux moteurs de ne pas la transmettre">Dofollow</Th>
               <Th numeric title="Estimation de la force du site qui fait le lien, de 0 à 100" {...sortProps("rang")}>
                 Autorité source
               </Th>
-              <Th title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
+              <Th className={HIDE_ON_MOBILE} title="Date à laquelle le lien a été repéré pour la première fois" {...sortProps("premiere-vue")}>Première vue</Th>
               {spamOn ? (
                 <Th numeric title="Score de spam de 0 à 100 : estimation du fournisseur DataForSEO, pas une mesure de Google" {...sortProps("spam")}>
                   Score de spam
@@ -120,15 +120,15 @@ export function LinksTable({ siteId, snapshotId }: { siteId: string; snapshotId:
                       {truncateUrl(row.urlFrom, 60)}
                     </SafeLink>
                   </td>
-                  <td className="max-w-[14rem] px-3 py-2 text-xs">
+                  <td className={`max-w-[14rem] px-3 py-2 text-xs ${HIDE_ON_MOBILE}`}>
                     <SafeLink href={row.urlTo} className="break-all" title={row.urlTo}>
                       {truncateUrl(row.urlTo, 50)}
                     </SafeLink>
                   </td>
-                  <td className={`max-w-[14rem] px-3 py-2 break-words ${row.anchor ? "" : "text-muted-foreground italic"}`}>{anchorText(row.anchor)}</td>
-                  <td className="px-3 py-2">{row.dofollow ? "Oui" : "Non"}</td>
+                  <td className={`max-w-[14rem] px-3 py-2 break-words ${HIDE_ON_MOBILE} ${row.anchor ? "" : "text-muted-foreground italic"}`}>{anchorText(row.anchor)}</td>
+                  <td className={`px-3 py-2 ${HIDE_ON_MOBILE}`}>{row.dofollow ? "Oui" : "Non"}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatAuthority(row.domainRank)}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
+                  <td className={`px-3 py-2 whitespace-nowrap ${HIDE_ON_MOBILE}`}>{formatIsoDay(row.firstSeen)}</td>
                   {spamOn ? (
                     <td className="px-3 py-2 text-right">
                       <SpamCell score={row.spamScore} />

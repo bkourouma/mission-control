@@ -35,23 +35,39 @@ export const SHORTCUT_IGNORE = "input, textarea, select, [contenteditable], [rol
 /** Dialogue ouvert (hors animation de fermeture). */
 export const OPEN_DIALOG = "[role=dialog]:not([data-closed]), [role=alertdialog]:not([data-closed])";
 
+/** Réponse en cours d'écriture avec du texte : changer de message la perdrait. */
+export const DRAFT_OPEN = "[data-reply-draft]";
+
 /**
- * Raccourcis globaux : muets pendant une saisie et tant qu'un dialogue est ouvert, même si le focus
- * a quitté le dialogue (boutons désactivés pendant une action : le focus retombe sur la page).
+ * Raccourcis globaux : muets pendant une saisie, tant qu'un dialogue est ouvert et tant qu'une réponse non vide
+ * est en cours, même si le focus a quitté le dialogue ou le formulaire.
  */
 export function shortcutBlocked(target: { closest: (selector: string) => unknown }, doc: { querySelector: (selector: string) => unknown }): boolean {
-  return !!target.closest(SHORTCUT_IGNORE) || !!doc.querySelector(OPEN_DIALOG);
+  return !!target.closest(SHORTCUT_IGNORE) || !!doc.querySelector(OPEN_DIALOG) || !!doc.querySelector(DRAFT_OPEN);
 }
 
 /**
- * Ctrl (ou Cmd) + Entrée n'envoie que si la frappe vient du formulaire lui-même (les événements d'un portail
- * React remontent jusqu'à lui alors qu'ils viennent d'ailleurs) et qu'aucune question n'est affichée.
+ * Ctrl (ou Cmd) + Entrée n'envoie que si la frappe vient d'un champ de saisie du formulaire (jamais d'un bouton,
+ * ni d'un portail React dont les événements remontent jusqu'à lui) et qu'aucune question n'est affichée.
  */
-export function isSendShortcut(key: { ctrlKey: boolean; metaKey: boolean; key: string }, targetInForm: boolean, dialogOpen: boolean): boolean {
-  return targetInForm && !dialogOpen && (key.ctrlKey || key.metaKey) && key.key === "Enter";
+export function isSendShortcut(key: { ctrlKey: boolean; metaKey: boolean; key: string }, targetInField: boolean, dialogOpen: boolean): boolean {
+  return targetInField && !dialogOpen && (key.ctrlKey || key.metaKey) && key.key === "Enter";
 }
 
 /** Page suivante automatique : jamais après un échec, sinon la sentinelle en bas de liste relance sans fin. */
 export function canLoadMore(hasNextPage: boolean, isFetchingNextPage: boolean, failed: boolean): boolean {
   return hasNextPage && !isFetchingNextPage && !failed;
+}
+
+/** Échec retenu d'une demande : `key` identifie la requête, `pages` le nombre de pages déjà reçues. */
+export type FailureMemory = { key: string; pages: number; message: string } | null;
+
+/**
+ * L'actualisation périodique efface l'erreur de react-query : on la retient tant que la même demande n'a pas abouti
+ * (même clé, pas de page de plus). Renvoie `memory` tel quel si rien ne change.
+ */
+export function rememberFailure(memory: FailureMemory, key: string, pages: number, error: string | null): FailureMemory {
+  const kept = memory && memory.key === key && memory.pages === pages ? memory : null;
+  if (error === null || kept?.message === error) return kept;
+  return { key, pages, message: error };
 }

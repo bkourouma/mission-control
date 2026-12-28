@@ -67,8 +67,9 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
   // Fermer avec du texte saisi : on demande confirmation (un tap raté ne doit pas effacer une réponse).
   const close = () => {
     if (busy) return;
-    if (bodyWithoutSignature(text)) return setConfirmDiscard(true);
-    onClose();
+    if (!bodyWithoutSignature(text)) return onClose();
+    area.current?.focus(); // « Continuer à écrire » rend le focus à l'élément actif avant le dialogue : le texte
+    setConfirmDiscard(true);
   };
 
   // Une erreur de validation amène le focus sur le champ en cause (clavier, lecteur d'écran, mobile).
@@ -79,8 +80,11 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
     else errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error, errorField]);
 
+  // Verrou immédiat : deux gestes rapprochés arrivent avant le nouveau rendu, `busy` serait encore faux.
+  const sending = useRef(false);
+
   const send = async (confirmed = false) => {
-    if (busy) return; // Ctrl+Entrée répété pendant l'envoi ne doit pas partir deux fois
+    if (sending.current) return;
     setError(null);
     if (!bodyWithoutSignature(text)) return setError("Le message est vide : écrivez votre réponse au-dessus de la signature.", "text");
     const parsed = replySchema.safeParse({ to: parseRecipients(to), cc: parseRecipients(cc), subject, text, includeQuote, markWaiting });
@@ -91,6 +95,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
     }
     const people = parsed.data.to.length + parsed.data.cc.length;
     if (people > 3 && !confirmed) return setRecipients(people);
+    sending.current = true;
     setBusy(true);
     try {
       const res = await api<{ simulated: boolean; savedToSent: boolean }>(`/api/emails/${email.id}/reply`, { method: "POST", body: parsed.data });
@@ -103,28 +108,31 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
       setError((err as Error).message);
       toast.error("L'envoi a échoué : votre texte est conservé, vous pouvez réessayer.");
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
 
   const from = email.reply.senderName ? `${email.reply.senderName} <${email.reply.accountEmail}>` : email.reply.accountEmail;
 
+  // Aucun bouton de soumission dans le formulaire : sinon Entrée (champ, ou case à cocher Base UI qui clique ce bouton)
+  // enverrait l'email. On n'envoie que par le bouton « Envoyer » ou Ctrl/Cmd+Entrée depuis un champ ou ce bouton.
   // Les dialogues sont hors du <form> : une touche frappée dedans ne doit jamais atteindre le raccourci d'envoi.
   return (
     <>
       <form
         ref={root}
         data-reply-composer // boutons compris : j, k, Échap… ne doivent pas faire perdre le brouillon
+        data-reply-draft={bodyWithoutSignature(text) ? true : undefined} // idem quand le focus a quitté le formulaire
         aria-label="Répondre"
         className="mx-4 mb-6 space-y-3 rounded-xl border border-border-strong bg-card p-4 shadow-md md:mx-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
+        onSubmit={(e) => e.preventDefault()}
         onKeyDown={(e) => {
-          if (isSendShortcut(e, e.currentTarget.contains(e.target as Node), confirmDiscard || recipients !== null)) {
+          const target = e.target as Element;
+          const inField = e.currentTarget.contains(target) && target.hasAttribute("data-field");
+          if (isSendShortcut(e, inField, confirmDiscard || recipients !== null)) {
             e.preventDefault();
-            void send();
+            if (!e.repeat) void send();
           }
         }}
       >
@@ -198,7 +206,19 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
         )}
 
         <div className="flex items-center gap-3">
-          <Button type="submit" loading={busy}>
+          <Button
+            type="button"
+            loading={busy}
+            onClick={() => void send()}
+            onKeyDown={(e) => {
+              if (e.repeat) return e.preventDefault(); // touche maintenue : un seul envoi
+              // Le navigateur n'active pas un bouton sur Ctrl/Cmd+Entrée : le raccourci annoncé vaut aussi ici.
+              if (isSendShortcut(e, true, false)) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          >
             <Send data-icon="inline-start" aria-hidden />
             {busy ? "Envoi…" : "Envoyer"}
           </Button>
@@ -226,9 +246,7 @@ export function ReplyComposer({ email, mode, onClose }: { email: EmailDetail; mo
         title={`Envoyer cette réponse à ${recipients} personnes ?`}
         description="Vérifiez les destinataires : un email envoyé ne peut pas être repris."
         confirmLabel="Envoyer"
-        onConfirm={() => {
-          void send(true); // l'envoi affiche lui-même son avancement et ses erreurs dans le formulaire
-        }}
+        onConfirm={() => send(true)} // la promesse verrouille le dialogue ; les erreurs s'affichent dans le formulaire
       />
     </>
   );

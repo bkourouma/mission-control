@@ -44,7 +44,7 @@ export function ShortcutHelp() {
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>Raccourcis clavier</DialogTitle>
-          <DialogDescription>Ils fonctionnent quand aucun champ n&apos;est en cours de saisie.</DialogDescription>
+          <DialogDescription>Ils fonctionnent quand aucun champ n&apos;est en cours de saisie et qu&apos;aucune réponse n&apos;est commencée.</DialogDescription>
         </DialogHeader>
         <ShortcutList className="justify-start" />
       </DialogContent>

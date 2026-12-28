@@ -5,9 +5,9 @@ import type { CiStatus, RepoDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const CI_META: Record<CiStatus, { label: string; cls: string; icon: typeof CircleCheck }> = {
-  SUCCESS: { label: "CI verte", cls: "text-ok", icon: CircleCheck },
+  SUCCESS: { label: "CI verte", cls: "text-success", icon: CircleCheck },
   FAILURE: { label: "CI en échec", cls: "text-urgent", icon: CircleX },
-  PENDING: { label: "CI en cours", cls: "text-high", icon: Clock },
+  PENDING: { label: "CI en cours", cls: "text-warning", icon: Clock },
   NONE: { label: "Pas de CI", cls: "text-muted-foreground", icon: CircleDashed },
 };
 
@@ -16,7 +16,7 @@ export function CiIcon({ status, className }: { status: CiStatus | null; classNa
   const meta = status ? CI_META[status] : null;
   const Icon = meta?.icon ?? CircleDashed;
   return (
-    <span className={cn("inline-flex shrink-0", meta?.cls ?? "text-muted-foreground/60", className)} title={meta?.label ?? "CI inconnue"}>
+    <span className={cn("inline-flex shrink-0", meta?.cls ?? "text-muted-foreground", className)} title={meta?.label ?? "CI inconnue"}>
       <Icon className="size-3.5" aria-hidden />
       <span className="sr-only">{meta?.label ?? "CI inconnue"}</span>
     </span>
@@ -27,6 +27,7 @@ export function CiIcon({ status, className }: { status: CiStatus | null; classNa
 export function RepoSummary({ projectName, repos, lastCommitAt }: { projectName: string; repos: RepoDto[]; lastCommitAt: string | null }) {
   const shown = repos.slice(0, 3);
   const stale = activityOf(lastCommitAt) === "stale";
+  const since = stale ? ago(lastCommitAt).replace(/^il y a /, "") : "";
   // Un seul dépôt qui porte le nom du projet : le répéter n'apprend rien, on n'affiche que son état.
   const nameless = repos.length === 1 && shortRepoName(repos[0].fullName).toLowerCase() === projectName.trim().toLowerCase();
   return (
@@ -36,7 +37,9 @@ export function RepoSummary({ projectName, repos, lastCommitAt }: { projectName:
           <li key={r.id} className="flex items-center gap-1.5">
             <CiIcon status={r.ci?.status ?? null} />
             {nameless ? (
-              <span className="min-w-0 truncate text-muted-foreground">{r.lastCommit ? `Dernier commit ${ago(r.lastCommit.at)}` : "Pas encore relevé par OpenClaw"}</span>
+              <span className={cn("min-w-0 break-words", stale ? "font-medium text-warning" : "text-muted-foreground")}>
+                {!r.lastCommit ? "Pas encore relevé par OpenClaw" : stale ? `Sans commit depuis ${since}` : `Dernier commit ${ago(r.lastCommit.at)}`}
+              </span>
             ) : (
               <>
                 <span className="min-w-0 truncate font-medium">{shortRepoName(r.fullName)}</span>
@@ -52,7 +55,7 @@ export function RepoSummary({ projectName, repos, lastCommitAt }: { projectName:
         ))}
       </ul>
       {repos.length > shown.length && <p className="text-muted-foreground">+ {repos.length - shown.length} autre{repos.length - shown.length > 1 ? "s" : ""} dépôt{repos.length - shown.length > 1 ? "s" : ""}</p>}
-      {stale && <p className="font-medium text-high">Sans commit depuis {ago(lastCommitAt).replace(/^il y a /, "")}</p>}
+      {stale && !nameless && <p className="font-medium text-warning">Sans commit depuis {since}</p>}
     </div>
   );
 }
@@ -61,12 +64,12 @@ export function RepoSummary({ projectName, repos, lastCommitAt }: { projectName:
 export function RepoPanel({ repos }: { repos: RepoDto[] }) {
   if (!repos.length) return null;
   return (
-    <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Dépôts GitHub du projet">
+    <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Dépôts GitHub du projet">
       {repos.map((r) => (
-        <li key={r.id} className="space-y-1.5 rounded-lg border border-border bg-card p-2.5 text-xs">
-          <div className="flex items-center gap-2">
+        <li key={r.id} className="min-w-0 space-y-1.5 rounded-xl border border-border bg-card p-3 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <CiIcon status={r.ci?.status ?? null} />
-            <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 font-medium underline-offset-2 hover:underline" title={r.fullName}>
+            <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 rounded font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11" title={r.fullName}>
               <span className="truncate">{r.fullName}</span>
               <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
               <span className="sr-only">(ouvre GitHub)</span>
@@ -79,7 +82,7 @@ export function RepoPanel({ repos }: { repos: RepoDto[] }) {
           </div>
 
           {r.lastCommit ? (
-            <p className="truncate" title={r.lastCommit.message}>
+            <p className="line-clamp-2 break-words" title={r.lastCommit.message}>
               {r.lastCommit.message || "(sans message)"}
             </p>
           ) : (
@@ -88,6 +91,7 @@ export function RepoPanel({ repos }: { repos: RepoDto[] }) {
 
           {(r.lastCommit || r.commits7d !== null || r.openPrs !== null || r.ci?.status === "FAILURE") && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-muted-foreground">
+              {r.ci && <span>{CI_META[r.ci.status].label}</span>}
               {r.lastCommit && (
                 <span>
                   {r.lastCommit.author ? `${r.lastCommit.author} · ` : ""}
@@ -105,7 +109,7 @@ export function RepoPanel({ repos }: { repos: RepoDto[] }) {
                 </span>
               )}
               {r.ci?.status === "FAILURE" && r.ci.url && (
-                <a href={r.ci.url} target="_blank" rel="noopener noreferrer" className="font-medium text-urgent underline-offset-2 hover:underline">
+                <a href={r.ci.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded font-medium text-urgent underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
                   Voir l&apos;échec de la CI
                 </a>
               )}

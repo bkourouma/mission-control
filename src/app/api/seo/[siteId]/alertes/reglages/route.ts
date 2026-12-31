@@ -15,7 +15,8 @@ export const GET = apiHandler(async (_req: Request, ctx: RouteContext<"/api/seo/
 
 /**
  * Enregistre les réglages. Le corps peut être PARTIEL : seuls les champs fournis sont modifiés (fusion avec l'existant), au
- * moins un champ est exigé. Réponse : `{ settings }` complets. Valeur hors bornes = 400.
+ * moins un champ est exigé. Lorsqu'un ou plusieurs types d'alertes sont désactivés, leurs alertes OPEN/SEEN sont résolues
+ * immédiatement en base dans la même transaction. Réponse : `{ settings }` complets. Valeur hors bornes = 400.
  */
 export const PUT = apiHandler(async (req: Request, ctx: RouteContext<"/api/seo/[siteId]/alertes/reglages">) => {
   const { siteId } = await ctx.params;

@@ -79,6 +79,39 @@ describe("GET /alertes", () => {
     expect((await json(bad)).error).toMatch(/zzz/);
     expect((await call(list, "GET", { siteId: "inconnu" })).status).toBe(404);
   });
+
+  it("cohérence réglages : PUT /reglages { leaveTop10: false } résout immédiatement OPEN/SEEN, GET /alertes filtre par défaut et includeDisabled=true réaffiche", async () => {
+    const openLeave = await mkAlert(siteId, { kind: "leave_top10", status: "OPEN", title: "sortie-open" });
+    const seenLeave = await mkAlert(siteId, { kind: "leave_top10", status: "SEEN", title: "sortie-seen" });
+    const openDrop = await mkAlert(siteId, { kind: "position_drop", status: "OPEN", title: "chute-open" });
+
+    const put = await call(putSettings, "PUT", { siteId }, { body: { leaveTop10: false } });
+    expect(put.status).toBe(200);
+    expect((await json(put)).settings.leaveTop10).toBe(false);
+
+    // Résolution immédiate et synchrone en base pour OPEN et SEEN du type désactivé.
+    for (const id of [openLeave.id, seenLeave.id]) {
+      const row = await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id } });
+      expect(row.status).toBe("RESOLVED");
+      expect(row.autoResolved).toBe(true);
+      expect(row.resolvedAt).not.toBeNull();
+      expect(JSON.parse(row.detail).note).toContain("Règle désactivée dans les réglages");
+    }
+    expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: openDrop.id } })).status).toBe("OPEN");
+
+    // GET /alertes sans includeDisabled exclut leave_top10 (même avec status=RESOLVED ou kind=leave_top10).
+    const def = await json(await call(list, "GET", { siteId }));
+    expect(def.total).toBe(1);
+    expect(def.alerts.map((a: { title: string }) => a.title)).toEqual(["chute-open"]);
+    expect((await json(await call(list, "GET", { siteId }, { qs: "?status=RESOLVED" }))).total).toBe(0);
+    expect((await json(await call(list, "GET", { siteId }, { qs: "?kind=leave_top10" }))).total).toBe(0);
+
+    // GET /alertes?includeDisabled=true réaffiche l'historique complet.
+    const withDisabled = await json(await call(list, "GET", { siteId }, { qs: "?includeDisabled=true" }));
+    expect(withDisabled.total).toBe(3);
+    expect(withDisabled.alerts.map((a: { title: string }) => a.title).sort()).toEqual(["chute-open", "sortie-open", "sortie-seen"]);
+    expect((await json(await call(list, "GET", { siteId }, { qs: "?kind=leave_top10&includeDisabled=true" }))).total).toBe(2);
+  });
 });
 
 describe("reglages/email", () => {

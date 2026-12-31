@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { dayLabel } from "@/lib/seo/alerts/anomaly";
 import { indexationAlertAdvice } from "@/lib/seo/alerts/indexation-eval";
-import { parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
+import { disabledAlertKinds, parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import type { RecommendationCandidate, RecommendationKind, RecommendationPriority } from "../types";
 import { contentKind, unchangedResult, type CollectSite, type Collector } from "./types";
 
@@ -86,20 +86,31 @@ function rationaleOf(d: AlertDetail): string {
 }
 
 export const collecteAlertes: Collector = async (ctx) => {
+  const settings = await prisma.seoSiteAlertSettings.findUnique({ where: { siteId: ctx.site.id } });
+  const disabled = settings ? disabledAlertKinds(settings) : [];
+
   if (ctx.since !== null) {
     const since = ctx.since;
-    const modifiees = await prisma.seoAlert.count({
-      where: {
-        siteId: ctx.site.id,
-        NOT: SILENT_ALERT_WHERE, // une hausse inhabituelle du trafic n'est pas un problème à traiter
-        OR: [{ lastSeenAt: { gt: since } }, { resolvedAt: { gt: since } }, { firstSeenAt: { gt: since } }],
-      },
-    });
-    if (modifiees === 0) return unchangedResult("ALERT");
+    const settingsChanged = settings !== null && settings.updatedAt > since;
+    if (!settingsChanged) {
+      const modifiees = await prisma.seoAlert.count({
+        where: {
+          siteId: ctx.site.id,
+          NOT: SILENT_ALERT_WHERE, // une hausse inhabituelle du trafic n'est pas un problème à traiter
+          OR: [{ lastSeenAt: { gt: since } }, { resolvedAt: { gt: since } }, { firstSeenAt: { gt: since } }],
+        },
+      });
+      if (modifiees === 0) return unchangedResult("ALERT");
+    }
   }
 
+  if (settings && !settings.enabled) {
+    return { source: "ALERT", unchanged: false, candidates: [] };
+  }
+
+  const excludedKinds = [...new Set<string>(["digest", ...disabled])];
   const rows = await prisma.seoAlert.findMany({
-    where: { siteId: ctx.site.id, status: { in: ["OPEN", "SEEN"] }, kind: { not: "digest" }, NOT: SILENT_ALERT_WHERE },
+    where: { siteId: ctx.site.id, status: { in: ["OPEN", "SEEN"] }, kind: { notIn: excludedKinds }, NOT: SILENT_ALERT_WHERE },
     orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
   });
 

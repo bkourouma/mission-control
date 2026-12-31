@@ -2,7 +2,15 @@ import type { Prisma, SeoAlert } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import type { AlertListRouteQuery } from "./list-query";
-import { alertStatusUpdateSchema, parseAlertDetail, type AlertSeverity, type AlertStatus, type SeoAlertDto, type SeoAlertKind } from "./types";
+import {
+  alertStatusUpdateSchema,
+  disabledAlertKinds,
+  parseAlertDetail,
+  type AlertSeverity,
+  type AlertStatus,
+  type SeoAlertDto,
+  type SeoAlertKind,
+} from "./types";
 
 /** Lecture et changement de statut des alertes d'un site. */
 
@@ -45,8 +53,22 @@ export async function listAlerts(siteId: string, query: AlertListRouteQuery): Pr
   await assertSiteExists(siteId);
   const where: Prisma.SeoAlertWhereInput = { siteId };
   if (query.status) where.status = query.status;
-  if (query.kind) where.kind = query.kind;
   if (query.severity) where.severity = query.severity;
+
+  let disabled: SeoAlertKind[] = [];
+  if (query.includeDisabled !== true) {
+    const settings = await prisma.seoSiteAlertSettings.findUnique({ where: { siteId } });
+    if (settings) disabled = disabledAlertKinds(settings);
+  }
+  if (query.kind) {
+    if (disabled.includes(query.kind)) {
+      return { alerts: [], total: 0, page: query.page, pageSize: query.limit };
+    }
+    where.kind = query.kind;
+  } else if (disabled.length > 0) {
+    where.kind = { notIn: disabled };
+  }
+
   if (query.from || query.to) {
     where.lastSeenAt = {
       ...(query.from ? { gte: new Date(`${query.from}T00:00:00.000Z`) } : {}),

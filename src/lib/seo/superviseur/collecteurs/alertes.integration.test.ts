@@ -32,6 +32,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.prisma.seoAlert.deleteMany();
+  await db.prisma.seoSiteAlertSettings.deleteMany();
   await db.prisma.site.deleteMany();
 });
 
@@ -260,5 +261,30 @@ describe("collecteAlertes", () => {
 
     await mkAlert(site.id, { firstSeenAt: T2, lastSeenAt: T0 });
     expect((await mod.collecteAlertes(ctxOf(site.id, { since: T1 }))).candidates).toHaveLength(1);
+  });
+
+  it("ignore les alertes dont le type est désactivé dans SeoSiteAlertSettings (et réévalue si les réglages changent après since)", async () => {
+    const site = await mkSite();
+    const keepDrop = await mkAlert(site.id, { kind: "position_drop", title: "Chute active" });
+    await mkAlert(site.id, { kind: "leave_top10", title: "Sortie coupée" });
+    await mkAlert(site.id, { kind: "page_error", title: "Erreur page coupée" });
+    await mkAlert(site.id, { kind: "page_not_indexed", title: "Non indexée coupée" });
+    await mkAlert(site.id, { kind: "traffic_drop", title: "Trafic coupé" });
+    await mkAlert(site.id, { kind: "traffic_anomaly", title: "Anomalie coupée", severity: "warning" });
+
+    await db.prisma.seoSiteAlertSettings.create({
+      data: { siteId: site.id, leaveTop10: false, pageError: false, trafficDrop: false, updatedAt: T2 },
+    });
+
+    // Même avec since = T1 (alertes antérieures à T0), la modification des réglages à T2 force la relecture.
+    const filtered = await mod.collecteAlertes(ctxOf(site.id, { since: T1 }));
+    expect(filtered.unchanged).toBe(false);
+    expect(filtered.candidates.map((c) => c.sourceRef)).toEqual([keepDrop.id]);
+
+    // Interrupteur global coupé : aucune candidate.
+    await db.prisma.seoSiteAlertSettings.update({ where: { siteId: site.id }, data: { enabled: false } });
+    const disabledAll = await mod.collecteAlertes(ctxOf(site.id));
+    expect(disabledAll.unchanged).toBe(false);
+    expect(disabledAll.candidates).toEqual([]);
   });
 });

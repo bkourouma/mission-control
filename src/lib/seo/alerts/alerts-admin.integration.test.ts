@@ -83,6 +83,31 @@ describe("listAlerts", () => {
     expect((await q.listAlerts(siteId, { page: 1, limit: 50 })).total).toBe(0);
     await expect(q.listAlerts("inconnu", { page: 1, limit: 50 })).rejects.toMatchObject({ status: 404 });
   });
+
+  it("exclut par défaut les types désactivés dans les réglages et les réaffiche avec includeDisabled=true", async () => {
+    await mkAlert(siteId, { kind: "position_drop", title: "chute" });
+    await mkAlert(siteId, { kind: "leave_top10", title: "sortie", status: "RESOLVED" });
+    await mkAlert(siteId, { kind: "page_not_indexed", title: "non-indexee", status: "RESOLVED" });
+    await settings.updateSiteAlertSettings(siteId, { leaveTop10: false, pageError: false });
+
+    const def = await q.listAlerts(siteId, { page: 1, limit: 50 });
+    expect(def.alerts.map((a) => a.title)).toEqual(["chute"]);
+    expect(def.total).toBe(1);
+
+    // Filtre explicite sur un type désactivé sans includeDisabled : vide.
+    expect((await q.listAlerts(siteId, { page: 1, limit: 50, kind: "leave_top10" })).total).toBe(0);
+
+    // includeDisabled=true : tout l'historique revient, y compris filtré par type.
+    const all = await q.listAlerts(siteId, { page: 1, limit: 50, includeDisabled: true });
+    expect(all.total).toBe(3);
+    expect(all.alerts.map((a) => a.title).sort()).toEqual(["chute", "non-indexee", "sortie"]);
+    expect((await q.listAlerts(siteId, { page: 1, limit: 50, kind: "leave_top10", includeDisabled: true })).total).toBe(1);
+
+    // Interrupteur global coupé : tout est caché par défaut, réaffiché avec includeDisabled=true.
+    await settings.updateSiteAlertSettings(siteId, { enabled: false });
+    expect((await q.listAlerts(siteId, { page: 1, limit: 50 })).total).toBe(0);
+    expect((await q.listAlerts(siteId, { page: 1, limit: 50, includeDisabled: true })).total).toBe(3);
+  });
 });
 
 describe("setAlertStatus", () => {
@@ -136,6 +161,33 @@ describe("réglages", () => {
     }
     expect(await t.db.prisma.seoSiteAlertSettings.count()).toBe(0);
     await expect(settings.updateSiteAlertSettings("inconnu", { enabled: false })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("désactiver un type résout immédiatement ses alertes OPEN/SEEN sans toucher aux autres types, aux résolues manuelles ni à un autre site", async () => {
+    const manualDate = D("2026-10-05T10:00:00Z");
+    const resolveNow = D("2026-10-20T12:00:00Z");
+    const openLeave = await mkAlert(siteId, { kind: "leave_top10", status: "OPEN", detail: JSON.stringify({ before: 4, after: 14, note: "Baisse confirmée." }) });
+    const seenLeave = await mkAlert(siteId, { kind: "leave_top10", status: "SEEN" });
+    const manualLeave = await mkAlert(siteId, { kind: "leave_top10", status: "RESOLVED", autoResolved: false, resolvedAt: manualDate, lastSeenAt: manualDate });
+    const openDrop = await mkAlert(siteId, { kind: "position_drop", status: "OPEN" });
+    const otherLeave = await mkAlert(otherId, { kind: "leave_top10", status: "OPEN" });
+
+    await settings.updateSiteAlertSettings(siteId, { leaveTop10: false }, resolveNow);
+
+    const aOpen = await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: openLeave.id } });
+    expect(aOpen).toMatchObject({ status: "RESOLVED", autoResolved: true, resolvedAt: resolveNow });
+    expect(JSON.parse(aOpen.detail).note).toContain("Baisse confirmée.");
+    expect(JSON.parse(aOpen.detail).note).toContain("Règle désactivée dans les réglages");
+
+    const aSeen = await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: seenLeave.id } });
+    expect(aSeen).toMatchObject({ status: "RESOLVED", autoResolved: true, resolvedAt: resolveNow });
+    expect(JSON.parse(aSeen.detail).note).toContain("Règle désactivée dans les réglages");
+
+    const aManual = await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: manualLeave.id } });
+    expect(aManual).toMatchObject({ status: "RESOLVED", autoResolved: false, resolvedAt: manualDate, lastSeenAt: manualDate });
+
+    expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: openDrop.id } })).status).toBe("OPEN");
+    expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: otherLeave.id } })).status).toBe("OPEN");
   });
 });
 

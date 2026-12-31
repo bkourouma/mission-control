@@ -8,6 +8,7 @@ import { alertListQuerySchema } from "./types";
  *  - `kind`     : type d'alerte (page_error, position_drop, … custom, digest) ;
  *  - `severity` : info | warning | critical ;
  *  - `from`, `to` : période AAAA-MM-JJ (jours UTC inclus), appliquée à la dernière constatation (`lastSeenAt`) ;
+ *  - `includeDisabled` : true | false | 1 | 0 (défaut false : exclut les types désactivés dans les réglages du site) ;
  *  - `page`     : numéro de page, à partir de 1 (défaut 1) ;
  *  - `limit`    : taille de page, 1 à 200 (défaut 50).
  * Un paramètre absent ou vide ne filtre pas ; un paramètre inconnu ou répété est refusé (400).
@@ -21,11 +22,16 @@ const day = z
     return !Number.isNaN(t) && new Date(t).toISOString().startsWith(s);
   }, "Date inexistante.");
 
+const boolFlag = z
+  .union([z.boolean(), z.enum(["true", "false", "1", "0"], { error: "Booléen attendu (true ou false)." })])
+  .transform((v) => (typeof v === "boolean" ? v : v === "true" || v === "1"));
+
 export const alertListRouteQuerySchema = alertListQuerySchema
   .extend({
     page: z.coerce.number().int("Entier attendu.").min(1, "La page commence à 1.").default(1),
     from: day.optional(),
     to: day.optional(),
+    includeDisabled: boolFlag.optional(),
     limit: z.coerce.number().int("Entier attendu.").min(1, "Au moins 1.").max(200, "200 au plus.").default(50),
   })
   .refine((v) => !v.from || !v.to || v.from <= v.to, { message: "La date de début doit précéder la date de fin.", path: ["from"] });

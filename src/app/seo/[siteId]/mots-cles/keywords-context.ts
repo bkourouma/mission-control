@@ -3,8 +3,8 @@ import type { KeywordsScreenContext } from "@/components/seo/keywords-research/a
 import { prisma } from "@/lib/db";
 import { languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo/locations";
 
-/** Code de lieu proposé quand le pays du site n'est pas connu : la France. */
-const FALLBACK_LOCATION_CODE = 2250;
+/** Code de lieu proposé quand le pays du site n'est pas connu : la Côte d'Ivoire. */
+const FALLBACK_LOCATION_CODE = 2384;
 
 /**
  * Contexte commun des pages de recherche de mots-clés : lieu et langue du site, proposés par défaut dans la barre de

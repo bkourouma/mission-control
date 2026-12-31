@@ -115,7 +115,7 @@ describe("getSerpTop10", () => {
     expect(transport.calls[0]).toMatchObject({
       method: "POST",
       path: "/serp/google/organic/live/advanced",
-      body: [{ keyword: "logiciel immo", location_code: 2250, language_code: "fr", device: "desktop", depth: 10 }],
+      body: [{ keyword: "logiciel immo", location_code: 2250, language_code: "fr", se_domain: "google.fr", device: "desktop", os: "windows", depth: 10, resolve_poisoned_results: true }],
     });
     expect(res).toMatchObject({ keyword: "logiciel immo", fromCache: false, costUsd: 0.0021, collectedAt: NOW.toISOString() });
     expect(res.rows).toHaveLength(3);

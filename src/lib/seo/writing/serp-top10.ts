@@ -18,6 +18,7 @@
  */
 import { DEFAULT_MONTHLY_CAP_USD, loadCredentials, roundUsd, type EnvLike } from "@/lib/dataforseo/config";
 import { resolveOrganicLink } from "@/lib/dataforseo/domain";
+import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import {
   DataForSeoApiError,
   DataForSeoCapReachedError,
@@ -341,10 +342,22 @@ export async function getSerpTop10(
 
     let res: Awaited<ReturnType<Transport>>;
     try {
+      const seDomain = seDomainForLocationCode(locationCode);
       res = await send({
         method: "POST",
         path: SERP_LIVE_PATH,
-        body: [{ keyword, location_code: locationCode, language_code: languageCode, device: "desktop", depth: SERP_TOP_SIZE }],
+        body: [
+          {
+            keyword,
+            location_code: locationCode,
+            language_code: languageCode,
+            ...(seDomain ? { se_domain: seDomain } : {}),
+            device: "desktop",
+            os: "windows",
+            depth: SERP_TOP_SIZE,
+            resolve_poisoned_results: true,
+          },
+        ],
       });
     } catch (err) {
       if (err instanceof DataForSeoApiError) throw err;

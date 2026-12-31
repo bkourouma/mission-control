@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { SeoAlertDto } from "@/lib/seo/alerts/types";
+import { DEFAULT_SITE_ALERT_SETTINGS, type SeoAlertDto } from "@/lib/seo/alerts/types";
 import { AlertCard, AlertDetailView } from "./alert-card";
 import { AlertsList } from "./alerts-list";
 import { createDemoAlertsListApi } from "./demo-alerts-list";
@@ -32,10 +32,24 @@ describe("AlertsList (premier rendu)", () => {
     expect(h).toContain("Récapitulatif hebdomadaire");
     expect(h).toContain("Toute la période");
   });
-  it("état de chargement", () => {
+  it("état de chargement et interrupteur « Afficher les types désactivés »", () => {
     expect(h).toContain('aria-busy="true"');
     expect(h).toContain("Chargement des alertes");
+    expect(h).toContain("Afficher les types désactivés");
+    expect(h).toContain('role="switch"');
+    expect(h).toContain('aria-checked="false"');
     expect(h).not.toContain("<article");
+  });
+  it("indique « (désactivée) » dans le filtre de type pour les règles coupées", () => {
+    const withDisabled = html(
+      createElement(AlertsList, {
+        context: { siteId: "demo-site" },
+        api: createDemoAlertsListApi({ now: NOW }),
+        initialSettings: { ...DEFAULT_SITE_ALERT_SETTINGS, leaveTop10: false },
+      }),
+    );
+    expect(withDisabled).toContain("Sortie du top 10 (désactivée)");
+    expect(withDisabled).not.toContain("Chute de position (désactivée)");
   });
 });
 
@@ -75,13 +89,44 @@ describe("AlertCard", () => {
     expect(h).not.toContain("Voir le détail");
     expect(h).toContain('href="/seo/s1/positions/vue-ensemble"');
   });
+  it("affiche firstSeenAt, distingue lastSeenAt si différent, affiche beforeWeek → weekStart, ?appareil= et (désactivée)", () => {
+    const h = card(
+      alert({
+        kind: "position_drop",
+        firstSeenAt: "2026-10-12T08:00:00.000Z",
+        lastSeenAt: "2026-10-19T12:00:00.000Z",
+        detail: { before: 3, after: 14, beforeWeek: "2026-10-05", weekStart: "2026-10-19", device: "desktop", keyword: "logiciel syndic" },
+      }),
+      { disabledKind: true },
+    );
+    expect(h).toContain("Chute de position (désactivée)");
+    expect(h).toContain("Apparue");
+    expect(h).toContain('dateTime="2026-10-12T08:00:00.000Z"');
+    expect(h).toContain("12 octobre 2026");
+    expect(h).toContain("Dernier constat");
+    expect(h).toContain('dateTime="2026-10-19T12:00:00.000Z"');
+    expect(h).toContain("19 octobre 2026");
+    expect(h).toContain("Référence : semaine du");
+    expect(h).toContain('dateTime="2026-10-05"');
+    expect(h).toContain("5 octobre 2026");
+    expect(h).toContain('dateTime="2026-10-19"');
+    expect(h).toContain('href="/seo/s1/positions/vue-ensemble?appareil=ordinateur"');
+  });
 });
 
 describe("AlertDetailView", () => {
-  it("avant → après, page, lignes et note", () => {
-    const h = html(createElement(AlertDetailView, { alert: alert(), id: "d" }));
+  it("avant → après, semaines comparées, page, lignes et note", () => {
+    const h = html(
+      createElement(AlertDetailView, {
+        alert: alert({ detail: { ...alert().detail, beforeWeek: "2026-10-05", weekStart: "2026-10-19" } }),
+        id: "d",
+      }),
+    );
     expect(h).toContain("Avant");
     expect(h).toContain("Après");
+    expect(h).toContain("Semaines comparées");
+    expect(h).toContain("5 octobre 2026");
+    expect(h).toContain("19 octobre 2026");
     expect(h).toContain("503");
     expect(h).toContain("overflow-x-auto");
     expect(h).toContain('scope="col"');

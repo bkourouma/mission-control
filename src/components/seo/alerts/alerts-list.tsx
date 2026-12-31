@@ -1,22 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { AlertStatus, SeoAlertDto } from "@/lib/seo/alerts/types";
+import { Switch } from "@/components/ui/switch";
+import { isAlertKindDisabled, type AlertStatus, type SeoAlertDto, type SiteAlertSettings } from "@/lib/seo/alerts/types";
 import { AlertCard } from "./alert-card";
-import type { AlertsListApi, AlertsScreenContext } from "./api-types";
+import type { AlertSettingsApi, AlertsListApi, AlertsScreenContext } from "./api-types";
 import {
   DEFAULT_FILTER_STATE,
-  KIND_FILTER_OPTIONS,
   PERIOD_FILTER_OPTIONS,
   SEVERITY_FILTER_OPTIONS,
   STATUS_FILTER_OPTIONS,
   countsLabel,
   emptyMessage,
+  kindFilterOptions,
   matchesStatusFilter,
   pickChoice,
   statusChangeNotice,
@@ -51,8 +52,17 @@ function FilterField({ label, value, options, onChange }: { label: string; value
  * Liste des alertes d'un site : filtres (statut, type, gravité, période), compteurs du filtre courant, cartes avec détail
  * avant / après, changement de statut optimiste et création d'une tâche. Le bandeau de démonstration est celui du conteneur.
  */
-export function AlertsList({ context, api }: { context: AlertsScreenContext; api: AlertsListApi }) {
+export function AlertsList({
+  context,
+  api,
+  initialSettings = null,
+}: {
+  context: AlertsScreenContext;
+  api: AlertsListApi & Partial<Pick<AlertSettingsApi, "getSettings">>;
+  initialSettings?: SiteAlertSettings | null;
+}) {
   const [filters, setFilters] = useState<AlertsFilterState>(DEFAULT_FILTER_STATE);
+  const [settings, setSettings] = useState<SiteAlertSettings | null>(initialSettings);
   const [alerts, setAlerts] = useState<SeoAlertDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -60,9 +70,29 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [now] = useState(() => new Date());
+  const includeDisabledId = useId();
   // Le filtre courant, lu par les réponses tardives d'un changement de statut.
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
+
+  const kindOptions = useMemo(() => kindFilterOptions(settings), [settings]);
+
+  // Lecture non bloquante des réglages du site pour signaler les types désactivés dans le filtre.
+  useEffect(() => {
+    if (!api.getSettings) return;
+    let current = true;
+    api
+      .getSettings()
+      .then((s) => {
+        if (current) setSettings(s);
+      })
+      .catch(() => {
+        // La liste reste utilisable même si les réglages ne répondent pas.
+      });
+    return () => {
+      current = false;
+    };
+  }, [api]);
 
   // Chaque changement de filtre relance la lecture ; la réponse d'un filtre périmé est ignorée.
   useEffect(() => {
@@ -115,9 +145,19 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
     <div className="min-w-0 space-y-4">
       <form className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4" aria-label="Filtrer les alertes" onSubmit={(e) => e.preventDefault()}>
         <FilterField label="Statut" value={filters.status} options={STATUS_FILTER_OPTIONS} onChange={(v) => update({ status: pickChoice(v, STATUS_FILTER_OPTIONS, "all") })} />
-        <FilterField label="Type" value={filters.kind} options={KIND_FILTER_OPTIONS} onChange={(v) => update({ kind: pickChoice(v, KIND_FILTER_OPTIONS, "all") })} />
+        <FilterField label="Type" value={filters.kind} options={kindOptions} onChange={(v) => update({ kind: pickChoice(v, kindOptions, "all") })} />
         <FilterField label="Gravité" value={filters.severity} options={SEVERITY_FILTER_OPTIONS} onChange={(v) => update({ severity: pickChoice(v, SEVERITY_FILTER_OPTIONS, "all") })} />
         <FilterField label="Période" value={filters.period} options={PERIOD_FILTER_OPTIONS} onChange={(v) => update({ period: pickChoice(v, PERIOD_FILTER_OPTIONS, "30") })} />
+        <div className="flex items-center gap-2.5 min-[420px]:col-span-2 lg:col-span-4">
+          <Switch
+            id={includeDisabledId}
+            checked={Boolean(filters.includeDisabled)}
+            onCheckedChange={(checked) => update({ includeDisabled: checked })}
+          />
+          <Label htmlFor={includeDisabledId} className="cursor-pointer text-sm font-normal text-muted-foreground">
+            Afficher les types désactivés
+          </Label>
+        </div>
       </form>
 
       <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
@@ -157,6 +197,7 @@ export function AlertsList({ context, api }: { context: AlertsScreenContext; api
                 siteId={context.siteId}
                 now={now}
                 pending={pending.has(alert.id)}
+                disabledKind={settings ? isAlertKindDisabled(alert.kind, settings) : false}
                 error={rowErrors[alert.id] || null}
                 onChangeStatus={changeStatus}
                 onCreateTask={(a) => api.createTaskFromAlert(a)}

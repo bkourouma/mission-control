@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { SeoAlertDto } from "@/lib/seo/alerts/types";
+import { DEFAULT_SITE_ALERT_SETTINGS, type SeoAlertDto } from "@/lib/seo/alerts/types";
+import { parseRankSettingsInput } from "@/lib/seo/rank-settings";
 import {
   DEFAULT_FILTER_STATE,
   KIND_FILTER_OPTIONS,
@@ -12,12 +13,14 @@ import {
   emptyMessage,
   formatDetailValue,
   hasDetail,
+  kindFilterOptions,
   matchesStatusFilter,
   pickChoice,
   relativeDateLabel,
   tasksLink,
   toAlertsFilter,
   upsertAlert,
+  weekDateLabel,
   withOptimisticStatus,
 } from "./alerts-logic";
 
@@ -41,9 +44,19 @@ describe("filtres", () => {
       status: "RESOLVED", kind: "traffic_drop", severity: "critical", sinceDays: 7,
     });
   });
-  it("le type propose Tous + les 12 libellés", () => {
+  it("le type propose Tous + les 12 libellés et marque « (désactivée) » selon les réglages", () => {
     expect(KIND_FILTER_OPTIONS).toHaveLength(13);
     expect(KIND_FILTER_OPTIONS[0]).toEqual({ value: "all", label: "Tous" });
+    expect(kindFilterOptions(null)).toBe(KIND_FILTER_OPTIONS);
+    const opts = kindFilterOptions({ ...DEFAULT_SITE_ALERT_SETTINGS, leaveTop10: false, pageError: false });
+    expect(opts.find((o) => o.value === "leave_top10")?.label).toBe("Sortie du top 10 (désactivée)");
+    expect(opts.find((o) => o.value === "page_error")?.label).toBe("Page importante en erreur (désactivée)");
+    expect(opts.find((o) => o.value === "page_not_indexed")?.label).toBe("Page importante non indexée (désactivée)");
+    expect(opts.find((o) => o.value === "position_drop")?.label).toBe("Chute de position");
+  });
+  it("includeDisabled est transmis seulement quand coché", () => {
+    expect(toAlertsFilter({ ...DEFAULT_FILTER_STATE, includeDisabled: true })).toEqual({ status: "OPEN", sinceDays: 30, includeDisabled: true });
+    expect(toAlertsFilter({ ...DEFAULT_FILTER_STATE, includeDisabled: false })).toEqual({ status: "OPEN", sinceDays: 30 });
   });
   it("pickChoice refuse une valeur inconnue", () => {
     expect(pickChoice("zzz", KIND_FILTER_OPTIONS, "all")).toBe("all");
@@ -87,6 +100,21 @@ describe("alertObjectLink", () => {
     expect(link("traffic_anomaly")).toEqual({ href: "/seo/s1/trafic", label: "Voir le trafic", external: false });
     expect(link("new_blocking_issue").href).toBe("/seo/s1/audit/problemes");
   });
+  it("liens Positions : ajoute ?appareil=ordinateur|mobile (compatible avec parseRankSettingsInput) dès que detail.device est défini", () => {
+    const posDesktop = alertObjectLink({ kind: "position_drop", detail: { device: "desktop" } }, "s1");
+    const posMobile = alertObjectLink({ kind: "leave_top10", detail: { device: "mobile" } }, "s1");
+    const canniDesktop = alertObjectLink({ kind: "cannibalisation", detail: { device: "desktop" } }, "s1");
+    const canniMobile = alertObjectLink({ kind: "cannibalisation", detail: { device: "mobile" } }, "s1");
+    expect(posDesktop.href).toBe("/seo/s1/positions/vue-ensemble?appareil=ordinateur");
+    expect(posMobile.href).toBe("/seo/s1/positions/vue-ensemble?appareil=mobile");
+    expect(canniDesktop.href).toBe("/seo/s1/positions/cannibalisation?appareil=ordinateur");
+    expect(canniMobile.href).toBe("/seo/s1/positions/cannibalisation?appareil=mobile");
+    // Vérification aller-retour avec le parseur réel des écrans Positions.
+    expect(parseRankSettingsInput(new URLSearchParams(posDesktop.href.split("?")[1])).device).toBe("desktop");
+    expect(parseRankSettingsInput(new URLSearchParams(posMobile.href.split("?")[1])).device).toBe("mobile");
+    // Les liens hors Positions ne reçoivent pas ?appareil=.
+    expect(alertObjectLink({ kind: "traffic_drop", detail: { device: "desktop" } }, "s1").href).toBe("/seo/s1/trafic");
+  });
   it("page non indexée : bandeau de la vue d'ensemble pour l'accueil, détail de l'écran Opérations pour une autre page", () => {
     const home = { href: "/seo/s1#indexation", label: "Voir pourquoi et que faire", external: false };
     const detail = { href: "/seo/operations?site=s1#indexation", label: "Voir pourquoi et que faire", external: false };
@@ -121,9 +149,11 @@ describe("dates", () => {
     expect(relativeDateLabel(ago(90 * 24 * H), NOW)).toBe("il y a 3 mois");
     expect(relativeDateLabel("n'importe quoi", NOW)).toBe("date inconnue");
   });
-  it("date absolue", () => {
+  it("date absolue et semaine de référence", () => {
     expect(absoluteDateLabel("2026-10-12T08:00:00.000Z")).toBe("12 octobre 2026");
     expect(absoluteDateLabel("x")).toBe("—");
+    expect(weekDateLabel("2026-10-12")).toBe("12 octobre 2026");
+    expect(weekDateLabel("autre")).toBe("autre");
   });
 });
 
@@ -146,6 +176,7 @@ describe("avant / après", () => {
   it("hasDetail", () => {
     expect(hasDetail({ detail: {} })).toBe(false);
     expect(hasDetail({ detail: { note: "x" } })).toBe(true);
+    expect(hasDetail({ detail: { beforeWeek: "2026-10-12" } })).toBe(true);
     expect(hasDetail({ detail: { items: [{ label: "a" }] } })).toBe(true);
   });
 });

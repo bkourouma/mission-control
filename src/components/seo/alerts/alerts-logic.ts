@@ -8,13 +8,18 @@ import {
   ALERT_SEVERITIES,
   ALERT_SEVERITY_LABELS,
   ALERT_STATUSES,
+  isAlertKindDisabled,
   type AlertDetailValue,
+  type AlertRuleDevice,
   type AlertSeverity,
   type AlertStatus,
+  type AlertSwitchKey,
   type SeoAlertDto,
   type SeoAlertKind,
+  type SiteAlertSettings,
 } from "@/lib/seo/alerts/types";
 import { indexationDetailHref } from "@/lib/seo/indexation/labels";
+import { RANK_DEVICE_PARAM_VALUES, RANK_PARAMS } from "@/lib/seo/rank-metrics-types";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { AlertsFilter } from "./api-types";
 
@@ -27,12 +32,13 @@ export type KindChoice = SeoAlertKind | "all";
 export type SeverityChoice = AlertSeverity | "all";
 export type PeriodChoice = "7" | "30" | "90" | "all";
 
-/** État des quatre listes déroulantes (« all » = pas de filtre). */
+/** État des quatre listes déroulantes (« all » = pas de filtre) et de l'option d'affichage des types désactivés. */
 export interface AlertsFilterState {
   status: StatusChoice;
   kind: KindChoice;
   severity: SeverityChoice;
   period: PeriodChoice;
+  includeDisabled?: boolean;
 }
 
 export const DEFAULT_FILTER_STATE: AlertsFilterState = { status: "OPEN", kind: "all", severity: "all", period: "30" };
@@ -48,6 +54,18 @@ export const KIND_FILTER_OPTIONS: { value: KindChoice; label: string }[] = [
   { value: "all", label: "Tous" },
   ...ALERT_KINDS.map((k) => ({ value: k as KindChoice, label: ALERT_KIND_LABELS[k] })),
 ];
+
+/** Options du filtre « Type », enrichies de la mention « (désactivée) » pour les types coupés dans les réglages du site. */
+export function kindFilterOptions(settings?: Pick<SiteAlertSettings, "enabled" | AlertSwitchKey> | null): { value: KindChoice; label: string }[] {
+  if (!settings) return KIND_FILTER_OPTIONS;
+  return [
+    { value: "all", label: "Tous" },
+    ...ALERT_KINDS.map((k) => ({
+      value: k as KindChoice,
+      label: isAlertKindDisabled(k, settings) ? `${ALERT_KIND_LABELS[k]} (désactivée)` : ALERT_KIND_LABELS[k],
+    })),
+  ];
+}
 
 export const SEVERITY_FILTER_OPTIONS: { value: SeverityChoice; label: string }[] = [
   { value: "all", label: "Toutes" },
@@ -72,6 +90,7 @@ export function toAlertsFilter(state: AlertsFilterState): AlertsFilter {
   if (state.status !== "all") filter.status = state.status;
   if (state.kind !== "all") filter.kind = state.kind;
   if (state.severity !== "all") filter.severity = state.severity;
+  if (state.includeDisabled) filter.includeDisabled = true;
   return filter;
 }
 
@@ -146,6 +165,12 @@ function isHomeAddress(raw: string | undefined): boolean {
   }
 }
 
+/** Ajoute `?appareil=mobile|ordinateur` aux liens vers les écrans Positions (aligné sur `parseRankSettingsInput`). */
+function withPositionDevice(href: string, device: AlertRuleDevice | undefined): string {
+  if (!device) return href;
+  return `${href}?${RANK_PARAMS.device}=${RANK_DEVICE_PARAM_VALUES[device]}`;
+}
+
 /** Où aller pour traiter l'alerte. Une page en erreur pointe vers la page elle-même si son adresse est un lien sûr. */
 export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, siteId: string): AlertLink {
   const base = `/seo/${encodeURIComponent(siteId)}`;
@@ -157,7 +182,7 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
       return { href: `${base}/trafic`, label: "Voir le trafic", external: false };
     case "cannibalisation":
       // Écran des pages qui se disputent un même mot-clé : même sujet, le plus utile pour vérifier l'hypothèse.
-      return { href: `${base}/positions/cannibalisation`, label: "Voir la cannibalisation", external: false };
+      return { href: withPositionDevice(`${base}/positions/cannibalisation`, alert.detail.device), label: "Voir la cannibalisation", external: false };
     case "new_blocking_issue":
       return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };
     case "page_not_indexed":
@@ -172,7 +197,7 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
       return { href: `${base}/audit`, label: "Ouvrir l'audit", external: false };
     }
     default:
-      return { href: `${base}/positions/vue-ensemble`, label: "Voir les positions", external: false };
+      return { href: withPositionDevice(`${base}/positions/vue-ensemble`, alert.detail.device), label: "Voir les positions", external: false };
   }
 }
 
@@ -214,6 +239,12 @@ export function absoluteDateLabel(iso: string): string {
   return Number.isNaN(d.getTime()) ? "—" : ABSOLUTE.format(d);
 }
 
+/** Date lisible d'une semaine ISO (AAAA-MM-JJ), ex. « 12 octobre 2026 ». */
+export function weekDateLabel(isoDay: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) return isoDay;
+  return absoluteDateLabel(`${isoDay}T00:00:00.000Z`);
+}
+
 // ─────────────────────────────────────────────────────────────
 // Avant / après
 // ─────────────────────────────────────────────────────────────
@@ -246,7 +277,7 @@ export function beforeAfterText(d: { before?: AlertDetailValue; after?: AlertDet
 /** Y a-t-il quelque chose à déplier pour cette alerte ? */
 export function hasDetail(alert: Pick<SeoAlertDto, "detail">): boolean {
   const d = alert.detail;
-  return beforeAfterText(d) !== null || !!d.device || !!d.page || !!d.keyword || !!d.note || (d.items?.length ?? 0) > 0;
+  return beforeAfterText(d) !== null || !!d.beforeWeek || !!d.weekStart || !!d.device || !!d.page || !!d.keyword || !!d.note || (d.items?.length ?? 0) > 0;
 }
 
 export const DEVICE_LABELS = { desktop: "Ordinateur", mobile: "Mobile" } as const;

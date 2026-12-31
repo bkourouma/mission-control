@@ -16,6 +16,7 @@ import {
   hasDetail,
   relativeDateLabel,
   tasksLink,
+  weekDateLabel,
 } from "./alerts-logic";
 
 /** Teintes lisibles en thème sombre ; le libellé texte accompagne toujours la couleur. */
@@ -48,8 +49,26 @@ export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detai
           <span className="font-medium tabular-nums">{ba.after}</span>
         </p>
       )}
-      {(d.device || d.keyword || d.page) && (
+      {(d.beforeWeek || d.weekStart || d.device || d.keyword || d.page) && (
         <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
+          {(d.beforeWeek || d.weekStart) && (
+            <>
+              <dt className="text-xs text-muted-foreground">Semaines comparées</dt>
+              <dd>
+                {d.beforeWeek && d.weekStart ? (
+                  <>
+                    <time dateTime={d.beforeWeek}>{weekDateLabel(d.beforeWeek)}</time>
+                    <span aria-hidden="true"> → </span>
+                    <time dateTime={d.weekStart}>{weekDateLabel(d.weekStart)}</time>
+                  </>
+                ) : d.beforeWeek ? (
+                  <time dateTime={d.beforeWeek}>{weekDateLabel(d.beforeWeek)}</time>
+                ) : (
+                  d.weekStart && <time dateTime={d.weekStart}>{weekDateLabel(d.weekStart)}</time>
+                )}
+              </dd>
+            </>
+          )}
           {d.device && (
             <>
               <dt className="text-xs text-muted-foreground">Appareil</dt>
@@ -105,6 +124,8 @@ export interface AlertCardProps {
   now: Date;
   /** Un changement de statut est en cours pour cette alerte. */
   pending?: boolean;
+  /** Le type de cette alerte est désactivé dans les réglages du site. */
+  disabledKind?: boolean;
   /** Message d'échec du dernier changement de statut. */
   error?: string | null;
   onChangeStatus: (alert: SeoAlertDto, target: AlertStatus) => void;
@@ -113,7 +134,7 @@ export interface AlertCardProps {
 }
 
 /** Une alerte : gravité, type, titre, dates, statut, détail dépliable, lien vers l'objet et actions. */
-export function AlertCard({ alert, siteId, now, pending = false, error = null, onChangeStatus, onCreateTask }: AlertCardProps) {
+export function AlertCard({ alert, siteId, now, pending = false, disabledKind = false, error = null, onChangeStatus, onCreateTask }: AlertCardProps) {
   const titleId = useId();
   const detailId = useId();
   const [open, setOpen] = useState(false);
@@ -142,7 +163,10 @@ export function AlertCard({ alert, siteId, now, pending = false, error = null, o
     <article aria-labelledby={titleId} className="min-w-0 rounded-xl border border-border bg-card p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
         <span className={cn("rounded-md border px-2 py-0.5 font-medium", SEVERITY_TONE[alert.severity])}>{ALERT_SEVERITY_LABELS[alert.severity]}</span>
-        <span className="text-muted-foreground">{ALERT_KIND_LABELS[alert.kind]}</span>
+        <span className="text-muted-foreground">
+          {ALERT_KIND_LABELS[alert.kind]}
+          {disabledKind ? " (désactivée)" : ""}
+        </span>
         <span className="text-muted-foreground" aria-hidden="true">·</span>
         <span className={cn("font-medium", STATUS_TONE[alert.status])}>{ALERT_STATUS_LABELS[alert.status]}</span>
         {alert.autoResolved && alert.status === "RESOLVED" && <span className="text-muted-foreground">Résolue automatiquement</span>}
@@ -150,8 +174,33 @@ export function AlertCard({ alert, siteId, now, pending = false, error = null, o
       <h3 id={titleId} className="mt-2 break-words text-base font-semibold leading-snug">{alert.title}</h3>
       <p className="mt-1 break-words text-sm text-muted-foreground">{alert.subject}</p>
       <p className="mt-1 text-xs text-muted-foreground">
-        <time dateTime={alert.lastSeenAt}>{relativeDateLabel(alert.lastSeenAt, now)}</time> · {absoluteDateLabel(alert.lastSeenAt)}
+        Apparue <time dateTime={alert.firstSeenAt}>{relativeDateLabel(alert.firstSeenAt, now)}</time> · {absoluteDateLabel(alert.firstSeenAt)}
+        {alert.lastSeenAt !== alert.firstSeenAt && (
+          <>
+            {" · "}Dernier constat : <time dateTime={alert.lastSeenAt}>{relativeDateLabel(alert.lastSeenAt, now)}</time> ({absoluteDateLabel(alert.lastSeenAt)})
+          </>
+        )}
       </p>
+      {(alert.detail.beforeWeek || alert.detail.weekStart) && (
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {alert.detail.beforeWeek && alert.detail.weekStart ? (
+            <>
+              Référence : semaine du <time dateTime={alert.detail.beforeWeek}>{weekDateLabel(alert.detail.beforeWeek)}</time> →{" "}
+              <time dateTime={alert.detail.weekStart}>{weekDateLabel(alert.detail.weekStart)}</time>
+            </>
+          ) : alert.detail.beforeWeek ? (
+            <>
+              Référence : semaine du <time dateTime={alert.detail.beforeWeek}>{weekDateLabel(alert.detail.beforeWeek)}</time>
+            </>
+          ) : (
+            alert.detail.weekStart && (
+              <>
+                Semaine du <time dateTime={alert.detail.weekStart}>{weekDateLabel(alert.detail.weekStart)}</time>
+              </>
+            )
+          )}
+        </p>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {hasDetail(alert) && (

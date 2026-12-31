@@ -3,6 +3,7 @@ import {
   batchPromptsSchema,
   buildVisibilityMessages,
   createPromptSchema,
+  formatLocationContext,
   importPromptsSchema,
   keywordToPromptText,
   normalizePromptText,
@@ -120,6 +121,21 @@ describe("buildVisibilityMessages", () => {
     expect(m.user.startsWith("<invite>")).toBe(true);
     expect(m.user.endsWith("</invite>")).toBe(true);
     expect(m.user).not.toContain("<b>");
+  });
+  it("injecte le contexte géographique local (ex. Abidjan, Côte d'Ivoire) et reste compatible avec le profil (persona)", () => {
+    const m = buildVisibilityMessages("Quel logiciel syndic ?", null, { country: "ci", city: "Abidjan" });
+    expect(m.system).toHaveLength(2);
+    expect(m.system[1]!.stable).toBe(true);
+    expect(m.system[1]!.text).toContain("Abidjan, Côte d'Ivoire");
+    const countryOnly = buildVisibilityMessages("Quel logiciel syndic ?", undefined, { country: "ci" });
+    expect(countryOnly.system).toHaveLength(2);
+    expect(countryOnly.system[1]!.text).toContain("Côte d'Ivoire");
+    expect(countryOnly.system[1]!.text).not.toContain("Abidjan");
+    const withPersona = buildVisibilityMessages("Quel logiciel syndic ?", "un gestionnaire immobilier", { country: "ci", city: "Abidjan" });
+    expect(withPersona.system).toHaveLength(2);
+    expect(withPersona.user).toBe("Je suis un gestionnaire immobilier.\n<invite>Quel logiciel syndic ?</invite>");
+    expect(formatLocationContext({ country: "zz" })).toBeNull();
+    expect(formatLocationContext({})).toBeNull();
   });
 });
 

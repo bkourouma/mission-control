@@ -45,7 +45,7 @@ import { estimateCallCostUsd, getAvailableVisibilityModels, modelLabel } from ".
 import { brandInsightsByModel, parseBrandRank, parseSentiment } from "./brand-insights";
 import { aggregateCitedDomains, hostsOfSources } from "./cited-domains";
 import { generatePromptSuggestions } from "./prompt-generator";
-import { buildVisibilityMessages, normalizePromptText, personaSchema, planKeywordImport, promptKey, promptTextSchema } from "./prompts";
+import { buildVisibilityMessages, normalizePromptText, personaSchema, planKeywordImport, promptKey, promptTextSchema, type VisibilityLocationContext } from "./prompts";
 import { buildQuote, checkQuote } from "./quote";
 import { executeRun, pairKey, isModelUnavailableMessage, type RunnerPair, type RunnerSearch, type RunnerStore, type RunReport, type SavedResult } from "./runner";
 import { buildMatrix, computeTrend, scoreByModel, shareOfVoice, summarize } from "./scores";
@@ -81,7 +81,7 @@ export interface VisibilityDeps {
   /** Worker/tests only: execute here after the persistent lease has been acquired. */
   inline?: boolean;
   /** Appel au modèle (par défaut `aiSearch` d'OpenRouter). */
-  search?: (pair: RunnerPair, signal?: AbortSignal, siteId?: string) => ReturnType<RunnerSearch>;
+  search?: (pair: RunnerPair, signal?: AbortSignal, siteId?: string, location?: VisibilityLocationContext) => ReturnType<RunnerSearch>;
   getAiState?: () => AiState;
   /** Reste du plafond mensuel d'IA, en dollars. */
   remainingUsd?: () => Promise<number>;
@@ -89,8 +89,8 @@ export interface VisibilityDeps {
   now?: () => Date;
 }
 
-const defaultSearch: NonNullable<VisibilityDeps["search"]> = async (pair, signal, siteId) => {
-  const messages = buildVisibilityMessages(pair.promptText, pair.persona);
+const defaultSearch: NonNullable<VisibilityDeps["search"]> = async (pair, signal, siteId, location) => {
+  const messages = buildVisibilityMessages(pair.promptText, pair.persona, location);
   const result = await aiSearch({
     usage: "visibility",
     system: messages.system,
@@ -212,11 +212,13 @@ interface VisibilitySite {
   id: string;
   name: string;
   domain: string;
+  country: string;
+  city: string | null;
   archivedAt: Date | null;
 }
 
 export async function loadVisibilitySite(siteId: string, opts: { write?: boolean } = {}): Promise<VisibilitySite> {
-  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, name: true, domain: true, archivedAt: true } });
+  const site = await prisma.site.findUnique({ where: { id: siteId }, select: { id: true, name: true, domain: true, country: true, city: true, archivedAt: true } });
   if (!site) throw notFound("Site");
   if (opts.write && site.archivedAt) {
     throw new VisibilityHttpError(409, "Ce site est archivé : désarchivez-le pour modifier ses invites ou lancer un relevé.", "site_archived");
@@ -812,7 +814,7 @@ function launch(d: ReturnType<typeof resolve>, site: VisibilitySite, runId: stri
         site: { domain: site.domain, brandTerms: site.name ? [site.name] : [] },
         competitors,
         store: createStore(runId, snapshot),
-        search: (pair, signal) => d.search(pair, signal, site.id),
+        search: (pair, signal) => d.search(pair, signal, site.id, { country: site.country, city: site.city }),
         remainingUsd: d.remainingUsd,
         signal: controller.signal,
       });
@@ -976,7 +978,7 @@ export async function processDurableVisibilityRun(siteId: string, runId: string,
         callSignal?.throwIfAborted();
         const mark = await prisma.seoCollectionJob.updateMany({ where: { id: lease.id, leaseToken: lease.leaseToken, status: "RUNNING", stage: { not: "CANCEL_REQUESTED" } }, data: { stage: "DISPATCHING", payload: JSON.stringify({ runId, pendingPair: pairKey(pair) }) } });
         if (!mark.count) throw new AiError("aborted", "Bail perdu ou annulation demandée");
-        try { return await d.search(pair, callSignal, siteId); }
+        try { return await d.search(pair, callSignal, siteId, { country: site.country, city: site.city }); }
         catch (error) {
           // Une absence de réponse ne constitue pas une preuve d'absence de facturation.
           if (!(error instanceof AiError) || (["network", "timeout", "server", "aborted"].includes(error.code) && !error.costUsd)) {

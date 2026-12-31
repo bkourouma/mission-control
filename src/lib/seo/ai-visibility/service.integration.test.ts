@@ -358,6 +358,25 @@ describe("startRun : succès", () => {
     expect(new Set(results.map((r) => r.promptText))).toEqual(new Set(prompts.map((p) => p.text)));
     expect((await svc.getRun(site.id, started.id)).state).toBe("DONE");
   });
+
+  it("transmet le contexte géographique du site (country, city) à search", async () => {
+    const site = await mkSite("geo", { country: "CI", city: "Abidjan" });
+    await mkPrompt(site.id, "Meilleur architecte à Abidjan ?");
+    const seenLocations: Array<{ country?: string | null; city?: string | null } | undefined> = [];
+    const customDeps: VisibilityDeps = {
+      ...deps(),
+      search: async (pair, _signal, _siteId, location) => {
+        seenLocations.push(location);
+        return { text: PLAIN, citations: [], costUsd: 0.01 };
+      },
+    };
+    const started = await svc.startRun(site.id, {}, customDeps);
+    await svc.waitForRun(started.id);
+    expect(seenLocations).toEqual([
+      { country: "CI", city: "Abidjan" },
+      { country: "CI", city: "Abidjan" },
+    ]);
+  });
 });
 
 describe("exécution partielle et reprise", () => {

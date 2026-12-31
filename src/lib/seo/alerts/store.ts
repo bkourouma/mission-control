@@ -128,6 +128,10 @@ export async function reconcileAlerts(o: {
           continue;
         }
         if (row.siteId !== siteId) continue; // clé d'un autre site : on n'y touche jamais
+        if (row.status === "RESOLVED" && !row.autoResolved) {
+          // Résolue à la main : la ligne reste strictement intacte (ne jamais écraser lastSeenAt ni le contenu).
+          continue;
+        }
         if (row.status === "RESOLVED" && row.autoResolved && c.reentry && parseAlertDetail(row.detail).returnedToIndex === true) {
           // Retour à la normale constaté, puis la condition revient : nouvel épisode, un nouveau message part (une fois).
           await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
@@ -141,7 +145,7 @@ export async function reconcileAlerts(o: {
           await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, status: "OPEN", resolvedAt: null, autoResolved: false } });
           summary.reopened++;
         } else {
-          // OPEN ou SEEN : statut inchangé. Résolue à la main : reste résolue (on rafraîchit seulement le contenu).
+          // OPEN ou SEEN : statut inchangé, contenu et lastSeenAt rafraîchis.
           await tx.seoAlert.update({ where: { id: row.id }, data: common });
           summary.updated++;
         }

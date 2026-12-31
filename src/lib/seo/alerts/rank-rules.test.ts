@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  IMPLAUSIBLE_DROP_PLACES,
   assessDecline,
   conditionHolds,
   digestStats,
@@ -44,14 +45,22 @@ function pair(over: Partial<RankPair> & { keywordId: string }): RankPair {
 const OLDER = "2026-10-05";
 const OLDEST = "2026-09-28";
 
-/** Paire dont la variation est recoupée : l'autre appareil a relevé les mêmes positions les deux semaines. */
+/** Paire dont la position de départ est établie (S-2 + S-1) et la variation recoupée sur les deux appareils. */
 function both(over: Partial<RankPair> & { keywordId: string }): RankPair {
   const p = pair(over);
   return {
     ...p,
+    history: p.hasPrevious
+      ? [
+          { weekStart: p.weekStart, position: p.position },
+          { weekStart: PREV, position: p.previousPosition },
+          { weekStart: OLDER, position: p.previousPosition },
+        ]
+      : [{ weekStart: p.weekStart, position: p.position }],
     otherDevice: [
       { weekStart: p.weekStart, position: p.position },
       { weekStart: PREV, position: p.previousPosition },
+      { weekStart: OLDER, position: p.previousPosition },
     ],
   };
 }
@@ -90,13 +99,13 @@ function rule(over: Partial<SeoAlertRuleDto> & { id: string }): SeoAlertRuleDto 
 }
 
 describe("position_drop", () => {
-  it("alerte à la perte exacte du seuil, pas en dessous", () => {
+  it("alerte à la perte exacte du seuil, pas en dessous, avec beforeWeek et weekStart", () => {
     const out = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 4, position: 9 }), both({ keywordId: "b", previousPosition: 4, position: 8 })], CTX);
     expect(out.map((c) => c.subject)).toEqual(["a"]);
     expect(out[0].kind).toBe("position_drop");
     expect(out[0].severity).toBe("warning");
     expect(out[0].dedupKey).toBe(positionDropKey({ siteId: "s1", keywordId: "a", device: "mobile", weekStart: WEEK }));
-    expect(out[0].detail).toMatchObject({ before: 4, after: 9, unit: "place", device: "mobile", keyword: "a" });
+    expect(out[0].detail).toMatchObject({ before: 4, after: 9, beforeWeek: PREV, weekStart: WEEK, unit: "place", device: "mobile", keyword: "a" });
     expect(out[0].detail.note).toContain("ordinateur");
   });
 
@@ -108,14 +117,38 @@ describe("position_drop", () => {
     expect(out).toEqual([]);
   });
 
-  it("non classé vaut 100 et passe en critique", () => {
-    const out = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 10, position: null })], CTX);
-    expect(out).toHaveLength(1);
-    expect(out[0].severity).toBe("critical");
-    expect(out[0].detail.after).toBeNull();
+  it("non classé (null) ou chute > 50 places : plafonné à warning sur 1 seul relevé (both_devices), critique seulement sur 2 relevés (two_readings)", () => {
+    expect(IMPLAUSIBLE_DROP_PLACES).toBe(50);
+
+    // 1 seul relevé (both_devices) avec position === null : jamais critical -> warning + mention explicite.
+    const singleNull = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 10, position: null })], CTX);
+    expect(singleNull).toHaveLength(1);
+    expect(singleNull[0].severity).toBe("warning");
+    expect(singleNull[0].detail.after).toBeNull();
+    expect(singleNull[0].detail.note).toContain("Chute brutale sur un seul relevé");
+
+    // Borne exacte : 50 places (5 -> 55) sur 1 relevé reste critique ; 51 places (5 -> 56) est plafonné à warning.
+    const drop50 = evaluatePositionDrop([both({ keywordId: "b", previousPosition: 5, position: 55 })], CTX);
+    const drop51 = evaluatePositionDrop([both({ keywordId: "c", previousPosition: 5, position: 56 })], CTX);
+    expect(drop50[0].severity).toBe("critical");
+    expect(drop50[0].detail.note).not.toContain("Chute brutale");
+    expect(drop51[0].severity).toBe("warning");
+    expect(drop51[0].detail.note).toContain("Chute brutale sur un seul relevé");
+
+    // 2 relevés consécutifs sur le même appareil (two_readings) : null et > 50 places passent bien en critical.
+    const twoNull = evaluatePositionDrop([series("d", [null, null, 6, 6], [6, 6, 6, 6])], CTX);
+    expect(twoNull).toHaveLength(1);
+    expect(twoNull[0].severity).toBe("critical");
+    expect(twoNull[0].detail).toMatchObject({ before: 6, after: null, beforeWeek: OLDER, weekStart: WEEK });
+    expect(twoNull[0].detail.note).not.toContain("Chute brutale");
+
+    const twoOver50 = evaluatePositionDrop([series("e", [60, 62, 5, 5], [5, 5, 5, 5])], CTX);
+    expect(twoOver50).toHaveLength(1);
+    expect(twoOver50[0].severity).toBe("critical");
+    expect(twoOver50[0].detail).toMatchObject({ before: 5, after: 60, beforeWeek: OLDER, weekStart: WEEK });
   });
 
-  it("critique quand la perte atteint 3 fois le seuil", () => {
+  it("critique quand la perte atteint 3 fois le seuil (sous le plafond de 50 places)", () => {
     const warn = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 16 })], CTX);
     const crit = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 17 })], CTX);
     expect(warn[0].severity).toBe("warning");
@@ -154,13 +187,30 @@ describe("baisse confirmée par un second relevé", () => {
     expect(evaluatePositionDrop([pair({ keywordId: "a", previousPosition: 1, position: 46 })], CTX)).toEqual([]);
   });
 
-  it("les deux appareils en baisse la même semaine : alerte immédiate", () => {
-    const p = series("a", [46, 1], [40, 2], { device: "desktop" });
+  it("les deux appareils en baisse la même semaine (depuis une base établie en S-2) : alerte immédiate", () => {
+    const p = series("a", [46, 1, 1], [40, 2, 2], { device: "desktop" });
     expect(assessDecline(p, drop)).toEqual({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV });
     const out = evaluatePositionDrop([p], CTX);
     expect(out).toHaveLength(1);
     expect(out[0].title).toBe("« a » perd 45 places sur ordinateur (position 1 vers position 46)");
+    expect(out[0].detail).toMatchObject({ before: 1, after: 46, beforeWeek: PREV, weekStart: WEEK });
     expect(out[0].detail.note).toBe("Baisse confirmée : le relevé mobile de la même semaine la montre aussi.");
+  });
+
+  it("scénario réel Immotopia « logiciel syndic » (61 -> 5 -> null mobile + 57 -> 4 -> 11 desktop) : pic isolé d'1 semaine jamais validé", () => {
+    const mobile = series("syndic", [null, 5, 61], [11, 4, 57], { device: "mobile", query: "logiciel syndic", tags: ["prioritaire"] });
+    const desktop = series("syndic", [11, 4, 57], [null, 5, 61], { device: "desktop", query: "logiciel syndic", tags: ["prioritaire"] });
+    expect(assessDecline(mobile, drop)).toEqual({ status: "unconfirmed" });
+    expect(assessDecline(desktop, drop)).toEqual({ status: "unconfirmed" });
+    expect(assessDecline(mobile, leftTop10)).toEqual({ status: "unconfirmed" });
+    expect(assessDecline(desktop, leftTop10)).toEqual({ status: "unconfirmed" });
+    expect(evaluatePositionDrop([mobile, desktop], CTX)).toEqual([]);
+    expect(evaluateLeaveTop10([mobile, desktop], CTX)).toEqual([]);
+
+    // Même la semaine suivante, le pic isolé (S-2 = 5 après S-3 = 61) ne doit pas déclencher via two_readings.
+    const mobileNext = series("syndic", [null, null, 5, 61], [12, 11, 4, 57], { device: "mobile", tags: ["prioritaire"] });
+    expect(evaluatePositionDrop([mobileNext], CTX)).toEqual([]);
+    expect(evaluateLeaveTop10([mobileNext], CTX)).toEqual([]);
   });
 
   it("la bonne position d'avant n'a été vue qu'une fois : pas de chute (1 isolé, puis 55 sur les deux appareils)", () => {
@@ -171,13 +221,26 @@ describe("baisse confirmée par un second relevé", () => {
     expect(evaluateLeaveTop10([p], CTX)).toEqual([]);
   });
 
-  it("le niveau d'avant est recoupé par le relevé précédent du même appareil", () => {
-    // Deux semaines à 1 sur ordinateur, mobile jamais bon : la chute sur les deux appareils est retenue.
-    const p = series("a", [55, 1, 1], [55, 56], { device: "desktop" });
-    expect(assessDecline(p, drop)).toMatchObject({ status: "confirmed", proof: "both_devices", before: 1 });
+  it("both_devices exige une baisse réelle de l'autre appareil (twinPrev -> twinCurr) depuis une base comparable", () => {
+    // Ordinateur : 1 -> 1 -> 55 ; mobile : 56 -> 55 (le mobile n'a PAS baissé, il a même gagné 1 place).
+    const noOtherDrop = series("a", [55, 1, 1], [55, 56], { device: "desktop" });
+    expect(assessDecline(noOtherDrop, drop)).toEqual({ status: "unconfirmed" });
+    expect(evaluatePositionDrop([noOtherDrop], CTX)).toEqual([]);
+
+    // Ordinateur : 1 -> 1 -> 55 ; mobile : 55 -> 65 (baisse de 10 places mais mobile était déjà 55e, base non comparable).
+    const nonComparable = series("a", [55, 1, 1], [65, 55], { device: "desktop" });
+    expect(assessDecline(nonComparable, drop)).toEqual({ status: "unconfirmed" });
+
+    // Ordinateur : 1 -> 1 -> 55 ; mobile sans relevé précédent (seulement S0=55) : impossible de constater une baisse mobile.
+    const noTwinPrev = series("a", [55, 1, 1], [55], { device: "desktop" });
+    expect(assessDecline(noTwinPrev, drop)).toEqual({ status: "unconfirmed" });
+
+    // Ordinateur : 1 -> 1 -> 45 ; mobile : 3 -> 40 (base comparable dans le top 10 + baisse réelle du mobile) : confirmé.
+    const realBoth = series("a", [45, 1, 1], [40, 3], { device: "desktop" });
+    expect(assessDecline(realBoth, drop)).toEqual({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV });
   });
 
-  it("deux relevés de suite en baisse sur le même appareil : alerte au second, depuis la position de départ", () => {
+  it("deux relevés de suite en baisse sur le même appareil : alerte au second, depuis la position de départ (S-2)", () => {
     const first = series("a", [46, 1, 2], [2, 3, 3], { device: "desktop" });
     expect(evaluatePositionDrop([first], CTX)).toEqual([]);
     const second = series("a", [44, 46, 1, 2], [2, 2, 3, 3], { device: "desktop" });
@@ -185,9 +248,15 @@ describe("baisse confirmée par un second relevé", () => {
     const out = evaluatePositionDrop([second], CTX);
     expect(out).toHaveLength(1);
     expect(out[0].title).toBe("« a » perd 43 places sur ordinateur (position 1 vers position 44)");
-    expect(out[0].detail).toMatchObject({ before: 1, after: 44 });
+    expect(out[0].detail).toMatchObject({ before: 1, after: 44, beforeWeek: OLDER, weekStart: WEEK });
     expect(out[0].detail.note).toContain(OLDER);
     expect(out[0].severity).toBe("critical");
+  });
+
+  it("two_readings se déclenche bien quand both_devices avait refusé au relevé précédent faute de baisse sur l'autre appareil", () => {
+    // S-1 avait desktop 1->55 mais mobile 56->55 (non confirmé) ; à S0 desktop reste à 55 -> confirmé par two_readings.
+    const p = series("a", [55, 55, 1, 1], [55, 55, 56, 56], { device: "desktop" });
+    expect(assessDecline(p, drop)).toEqual({ status: "confirmed", proof: "two_readings", before: 1, beforeWeek: OLDER });
   });
 
   it("deux relevés de suite : rien si la position est revenue entre-temps", () => {
@@ -231,14 +300,23 @@ describe("priorityPairs", () => {
 
 describe("leave_top10", () => {
   const tagged = (over: Partial<RankPair> & { keywordId: string }) => both({ tags: ["prioritaire"], ...over });
-  it("alerte quand un prioritaire quitte le top 10", () => {
+  it("alerte quand un prioritaire quitte le top 10, avec beforeWeek et weekStart", () => {
     const out = evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 10, position: 11 })], CTX);
     expect(out).toHaveLength(1);
     expect(out[0].severity).toBe("warning");
+    expect(out[0].detail).toMatchObject({ before: 10, after: 11, beforeWeek: PREV, weekStart: WEEK });
     expect(out[0].dedupKey).toBe(leaveTop10Key({ siteId: "s1", keywordId: "a", device: "mobile", weekStart: WEEK }));
   });
-  it("critique s'il n'est plus classé du tout", () => {
-    expect(evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 4, position: null })], CTX)[0].severity).toBe("critical");
+  it("non classé (null) : warning sur 1 seul relevé (both_devices), critique seulement sur 2 relevés (two_readings)", () => {
+    const single = evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 4, position: null })], CTX);
+    expect(single).toHaveLength(1);
+    expect(single[0].severity).toBe("warning");
+    expect(single[0].detail.note).toContain("Chute brutale sur un seul relevé");
+
+    const two = evaluateLeaveTop10([series("a", [null, null, 4, 4], [4, 4, 4, 4], { tags: ["prioritaire"] })], CTX);
+    expect(two).toHaveLength(1);
+    expect(two[0].severity).toBe("critical");
+    expect(two[0].detail).toMatchObject({ before: 4, after: null, beforeWeek: OLDER, weekStart: WEEK });
   });
   it("rien s'il reste dans le top 10, s'il était déjà dehors ou s'il est nouveau", () => {
     const out = evaluateLeaveTop10(
@@ -282,26 +360,37 @@ describe("competitor_ahead", () => {
     expect(evaluateCompetitorAhead([withComp({ "rival.com": 9 }, { "rival.com": null })], CTX)).toEqual([]);
   });
   it("site non classé : tout concurrent classé est devant", () => {
+    const history = [
+      { weekStart: WEEK, position: null },
+      { weekStart: PREV, position: 6 },
+      { weekStart: OLDER, position: 6 },
+    ];
     const twin = [
       { weekStart: WEEK, position: null },
       { weekStart: PREV, position: 6 },
+      { weekStart: OLDER, position: 6 },
     ];
-    const out = evaluateCompetitorAhead([withComp({ "rival.com": 99 }, { "rival.com": null }, { position: null, previousPosition: 6, otherDevice: twin })], CTX);
+    const out = evaluateCompetitorAhead([withComp({ "rival.com": 99 }, { "rival.com": null }, { position: null, previousPosition: 6, history, otherDevice: twin })], CTX);
     expect(out).toHaveLength(1);
   });
   it("recul du site vu sur un seul relevé : le dépassement n'est pas établi", () => {
     // Le concurrent n'a pas bougé (3e) ; seul le site passe de 2 à 46 sur cet appareil, l'autre appareil le voit toujours 2e.
+    const ownHistory = [
+      { weekStart: WEEK, position: 46 },
+      { weekStart: PREV, position: 2 },
+      { weekStart: OLDER, position: 2 },
+    ];
     const stable = [
       { weekStart: WEEK, position: 2 },
       { weekStart: PREV, position: 2 },
     ];
-    const alone = withComp({ "rival.com": 3 }, { "rival.com": 3 }, { previousPosition: 2, position: 46, otherDevice: stable });
+    const alone = withComp({ "rival.com": 3 }, { "rival.com": 3 }, { previousPosition: 2, position: 46, history: ownHistory, otherDevice: stable });
     expect(evaluateCompetitorAhead([alone], CTX)).toEqual([]);
     const fallen = [
       { weekStart: WEEK, position: 40 },
       { weekStart: PREV, position: 2 },
     ];
-    const confirmed = withComp({ "rival.com": 3 }, { "rival.com": 3 }, { previousPosition: 2, position: 46, otherDevice: fallen });
+    const confirmed = withComp({ "rival.com": 3 }, { "rival.com": 3 }, { previousPosition: 2, position: 46, history: ownHistory, otherDevice: fallen });
     expect(evaluateCompetitorAhead([confirmed], CTX)).toHaveLength(1);
   });
   it("sans résultats précédents exploitables ou sans relevé précédent : rien", () => {

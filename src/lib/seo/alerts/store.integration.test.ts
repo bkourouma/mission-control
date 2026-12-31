@@ -89,14 +89,67 @@ describe("reconcileAlerts", () => {
     expect(await find("seo:a")).toMatchObject({ status: "OPEN", resolvedAt: null, autoResolved: false, notifiedAt: T0 });
   });
 
-  it("ne rouvre pas une alerte résolue à la main", async () => {
+  it("gèle strictement une alerte résolue à la main (ne rouvre pas, ne modifie ni contenu ni lastSeenAt)", async () => {
     await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [cand("seo:a")], keepKeys: [], now: T0 });
     await prisma().seoAlert.update({ where: { dedupKey: "seo:a" }, data: { status: "RESOLVED", resolvedAt: T0, autoResolved: false } });
-    const r = await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [cand("seo:a", { title: "Frais" })], keepKeys: [], now: T1 });
-    expect(r.reopened).toBe(0);
+    const r = await store.reconcileAlerts({
+      siteId,
+      kinds: ["page_error"],
+      candidates: [cand("seo:a", { title: "Frais", severity: "critical", detail: { after: 500 } })],
+      keepKeys: [],
+      now: T1,
+    });
+    expect(r).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
     const a = await find("seo:a");
-    expect(a).toMatchObject({ status: "RESOLVED", autoResolved: false, title: "Frais" });
-    expect(a.lastSeenAt).toEqual(T1);
+    expect(a).toMatchObject({ status: "RESOLVED", autoResolved: false, title: "Titre seo:a", severity: "warning" });
+    expect(a.lastSeenAt).toEqual(T0);
+    expect(a.resolvedAt).toEqual(T0);
+    expect(JSON.parse(a.detail)).toEqual({ after: 503, unit: "HTTP" });
+  });
+
+  it("scénario réel (21/12 → résolu manuellement 23/12 → tick 28/12 00:00Z) : lastSeenAt reste gelé via candidats et keepKeys", async () => {
+    const dec21 = new Date("2026-12-21T06:00:00.000Z");
+    const dec23 = new Date("2026-12-23T14:30:00.000Z");
+    const dec28 = new Date("2026-12-28T00:00:00.000Z");
+    await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [cand("seo:position_drop:s:k1:mobile:2026-12-21", { kind: "position_drop", title: "Chute initiale" })],
+      keepKeys: [],
+      now: dec21,
+    });
+    await prisma().seoAlert.update({
+      where: { dedupKey: "seo:position_drop:s:k1:mobile:2026-12-21" },
+      data: { status: "RESOLVED", resolvedAt: dec23, autoResolved: false },
+    });
+
+    // Passage du 28/12 avec le même candidat : ligne strictement intacte.
+    const r1 = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [cand("seo:position_drop:s:k1:mobile:2026-12-21", { kind: "position_drop", title: "Chute rafraîchie" })],
+      keepKeys: [],
+      now: dec28,
+    });
+    expect(r1).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+    const afterCandidate = await find("seo:position_drop:s:k1:mobile:2026-12-21");
+    expect(afterCandidate.lastSeenAt).toEqual(dec21);
+    expect(afterCandidate.resolvedAt).toEqual(dec23);
+    expect(afterCandidate.status).toBe("RESOLVED");
+    expect(afterCandidate.title).toBe("Chute initiale");
+
+    // Passage du 28/12 avec la clé dans keepKeys : ne réactive ni ne rajeunit jamais une alerte RESOLVED.
+    const r2 = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [],
+      keepKeys: ["seo:position_drop:s:k1:mobile:2026-12-21"],
+      now: dec28,
+    });
+    expect(r2).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+    const afterKeep = await find("seo:position_drop:s:k1:mobile:2026-12-21");
+    expect(afterKeep.lastSeenAt).toEqual(dec21);
+    expect(afterKeep.status).toBe("RESOLVED");
   });
 
   it("garde les clés de keepKeys ouvertes et rafraîchit seulement lastSeenAt", async () => {

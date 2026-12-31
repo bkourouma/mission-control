@@ -111,6 +111,18 @@ export const ALERT_KIND_SWITCH: Record<Exclude<SeoAlertKind, "custom">, AlertSwi
   digest: "weeklyDigest",
 };
 
+/** Vrai si le type d'alerte est désactivé dans les réglages du site (interrupteur global ou interrupteur du type coupé). */
+export function isAlertKindDisabled(kind: SeoAlertKind, settings: Pick<SiteAlertSettings, "enabled" | AlertSwitchKey>): boolean {
+  if (!settings.enabled) return true;
+  if (kind === "custom") return false;
+  return !settings[ALERT_KIND_SWITCH[kind]];
+}
+
+/** Liste des types d'alertes désactivés selon les réglages du site. */
+export function disabledAlertKinds(settings: Pick<SiteAlertSettings, "enabled" | AlertSwitchKey>): SeoAlertKind[] {
+  return ALERT_KINDS.filter((kind) => isAlertKindDisabled(kind, settings));
+}
+
 /** Textes de l'écran des réglages : un libellé et une phrase pour chaque interrupteur. */
 export const ALERT_SWITCH_TEXTS: Record<AlertSwitchKey, { label: string; description: string }> = {
   pageError: {
@@ -306,9 +318,12 @@ export type AlertDetailValue = string | number | boolean | null;
 
 const detailValue = z.union([z.string().max(500), z.number().finite(), z.boolean(), z.null()]);
 
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
 /**
  * Format de `SeoAlert.detail` (texte JSON). Tout est facultatif : chaque type d'alerte remplit ce qui le concerne.
  *  - `before` / `after` : la valeur principale avant et après (position 4 → 12, clics 320 → 180, code 200 → 503) ;
+ *  - `beforeWeek` / `weekStart` : semaines de référence (AAAA-MM-JJ) comparées pour les alertes de positions ;
  *  - `unit` : unité de la valeur (« place », « clic », « % ») ;
  *  - `device`, `page`, `keyword` : l'objet concerné ;
  *  - `items` : lignes détaillées d'une alerte groupée (nouveaux mots-clés, pages d'un problème, récapitulatif) ;
@@ -317,6 +332,8 @@ const detailValue = z.union([z.string().max(500), z.number().finite(), z.boolean
 export const alertDetailSchema = z.strictObject({
   before: detailValue.optional(),
   after: detailValue.optional(),
+  beforeWeek: isoDay.optional(),
+  weekStart: isoDay.optional(),
   unit: z.string().max(20).optional(),
   device: z.enum(ALERT_RULE_DEVICES).optional(),
   page: z.string().max(2000).optional(),

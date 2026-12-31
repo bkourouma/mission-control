@@ -154,30 +154,45 @@ function readingsOf(p: RankPair): RankReading[] {
 }
 
 /**
+ * Seuil de plausibilité sur un seul relevé : une chute de plus de 50 places ou une disparition complète (`null`)
+ * confirmée uniquement par `both_devices` (et non par `two_readings` sur le même appareil) ne passe jamais `critical`.
+ */
+export const IMPLAUSIBLE_DROP_PLACES = 50;
+
+const IMPLAUSIBLE_SINGLE_READING_NOTE = "Chute brutale sur un seul relevé — en attente de confirmation au prochain relevé.";
+
+/**
  * Une baisse depuis le top 10 est-elle établie ? Deux preuves sont acceptées, et dans les deux cas le niveau d'avant doit
- * lui-même avoir été vu deux fois (relevé d'avant du même appareil, ou autre appareil la même semaine) : une position isolée,
- * bonne ou mauvaise, ne prouve rien.
- *  1. `both_devices` : la baisse de cette semaine se voit aussi sur l'autre appareil ;
+ * lui-même être corroboré par le relevé précédent du même appareil (`older` / `oldest`) : un pic isolé d'une semaine
+ * (même présent simultanément sur les deux appareils) ne valide jamais une position de départ.
+ *  1. `both_devices` : l'autre appareil a lui-même baissé par rapport à sa propre position précédente sur une base comparable ;
  *  2. `two_readings` : la baisse date du relevé précédent, n'avait pas été recoupée par l'autre appareil, et tient toujours.
  */
 export function assessDecline(p: RankPair, declined: DeclineTest): DeclineVerdict {
   const [current, previous, older, oldest] = readingsOf(p);
   if (!p.hasPrevious || !current || !previous) return { status: "none" };
   const other = (week: string): RankReading | undefined => p.otherDevice?.find((r) => r.weekStart === week);
-  const seenTwice = (base: RankReading, earlier: RankReading | undefined): boolean =>
-    [earlier, other(base.weekStart)].some((r) => r !== undefined && !declined(base.position, r.position));
+  // Corroboration temporelle sur le même appareil : interdit de valider un pic isolé d'1 semaine via le seul twin de la même semaine.
+  const seenTwice = (base: RankReading, earlier: RankReading | undefined, target: RankReading): boolean =>
+    earlier !== undefined && (!declined(base.position, earlier.position) || (inTop(earlier.position, 10) && declined(earlier.position, target.position)));
+  // L'autre appareil doit lui-même avoir baissé entre les deux mêmes semaines, depuis une base comparable.
+  const otherDeclined = (base: RankReading, target: RankReading): boolean => {
+    const twin = other(target.weekStart);
+    const twinPrev = other(base.weekStart);
+    if (!twin || !twinPrev || twinPrev.position === null) return false;
+    const comparableBase = inTop(twinPrev.position, 10) || !declined(base.position, twinPrev.position);
+    return comparableBase && declined(twinPrev.position, twin.position);
+  };
 
   const fresh = inTop(previous.position, 10) && declined(previous.position, current.position);
   if (fresh) {
-    const twin = other(current.weekStart);
-    if (twin && declined(previous.position, twin.position) && seenTwice(previous, older)) {
+    if (otherDeclined(previous, current) && seenTwice(previous, older, current)) {
       return { status: "confirmed", proof: "both_devices", before: previous.position, beforeWeek: previous.weekStart };
     }
   }
-  if (older && inTop(older.position, 10) && declined(older.position, previous.position) && declined(older.position, current.position) && seenTwice(older, oldest)) {
+  if (older && inTop(older.position, 10) && declined(older.position, previous.position) && declined(older.position, current.position) && seenTwice(older, oldest, current)) {
     // Si l'autre appareil recoupait déjà la baisse au relevé précédent, l'alerte est partie ce jour-là : pas de doublon.
-    const twin = other(previous.weekStart);
-    if (!(twin && declined(older.position, twin.position))) {
+    if (!otherDeclined(older, previous)) {
       return { status: "confirmed", proof: "two_readings", before: older.position, beforeWeek: older.weekStart };
     }
   }
@@ -186,11 +201,17 @@ export function assessDecline(p: RankPair, declined: DeclineTest): DeclineVerdic
 
 const otherDeviceText = (d: AlertRuleDevice): string => deviceText(d === "mobile" ? "desktop" : "mobile");
 
+function isImplausibleSingleReading(lost: number, position: number | null, proof: "both_devices" | "two_readings"): boolean {
+  return proof !== "two_readings" && (lost > IMPLAUSIBLE_DROP_PLACES || position === null);
+}
+
 /** Phrase de preuve portée par le détail de l'alerte. */
-function proofNote(p: RankPair, v: Extract<DeclineVerdict, { status: "confirmed" }>): string {
-  return v.proof === "both_devices"
-    ? `Baisse confirmée : le relevé ${otherDeviceText(p.device)} de la même semaine la montre aussi.`
-    : `Baisse confirmée par deux relevés de suite sur ${deviceText(p.device)} (position de départ relevée la semaine du ${v.beforeWeek}).`;
+function proofNote(p: RankPair, v: Extract<DeclineVerdict, { status: "confirmed" }>, implausible = false): string {
+  const base =
+    v.proof === "both_devices"
+      ? `Baisse confirmée : le relevé ${otherDeviceText(p.device)} de la même semaine la montre aussi.`
+      : `Baisse confirmée par deux relevés de suite sur ${deviceText(p.device)} (position de départ relevée la semaine du ${v.beforeWeek}).`;
+  return implausible ? `${base} ${IMPLAUSIBLE_SINGLE_READING_NOTE}` : base;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -203,13 +224,21 @@ export function evaluatePositionDrop(pairs: readonly RankPair[], ctx: RankRuleCo
     const verdict = assessDecline(p, lostAtLeast(ctx.positionDropPlaces));
     if (verdict.status !== "confirmed") continue;
     const lost = at100(p.position) - at100(verdict.before);
-    const critical = p.position === null || lost >= 3 * ctx.positionDropPlaces;
+    const implausible = isImplausibleSingleReading(lost, p.position, verdict.proof);
+    const critical = !implausible && (p.position === null || lost >= 3 * ctx.positionDropPlaces);
     out.push({
       dedupKey: positionDropKey({ siteId: ctx.siteId, keywordId: p.keywordId, device: p.device, weekStart: p.weekStart }),
       kind: "position_drop",
       subject: p.query,
       title: `« ${p.query} » perd ${placesText(lost)} sur ${deviceText(p.device)} (${placeText(verdict.before)} vers ${placeText(p.position)})`,
-      detail: baseDetail(p, { before: verdict.before, after: p.position, unit: "place", note: proofNote(p, verdict) }),
+      detail: baseDetail(p, {
+        before: verdict.before,
+        after: p.position,
+        beforeWeek: verdict.beforeWeek,
+        weekStart: p.weekStart,
+        unit: "place",
+        note: proofNote(p, verdict, implausible),
+      }),
       severity: critical ? "critical" : "warning",
     });
   }
@@ -243,13 +272,22 @@ export function evaluateLeaveTop10(pairs: readonly RankPair[], ctx: RankRuleCont
   for (const p of leaveTop10Pairs(pairs, ctx).sort(byQuery)) {
     const verdict = assessDecline(p, leftTop10);
     if (verdict.status !== "confirmed") continue;
+    const lost = at100(p.position) - at100(verdict.before);
+    const implausible = isImplausibleSingleReading(lost, p.position, verdict.proof);
     out.push({
       dedupKey: leaveTop10Key({ siteId: ctx.siteId, keywordId: p.keywordId, device: p.device, weekStart: p.weekStart }),
       kind: "leave_top10",
       subject: p.query,
       title: `« ${p.query} » sort du top 10 sur ${deviceText(p.device)} (${placeText(verdict.before)} vers ${placeText(p.position)})`,
-      detail: baseDetail(p, { before: verdict.before, after: p.position, unit: "place", note: proofNote(p, verdict) }),
-      severity: p.position === null ? "critical" : "warning",
+      detail: baseDetail(p, {
+        before: verdict.before,
+        after: p.position,
+        beforeWeek: verdict.beforeWeek,
+        weekStart: p.weekStart,
+        unit: "place",
+        note: proofNote(p, verdict, implausible),
+      }),
+      severity: p.position === null && !implausible ? "critical" : "warning",
     });
   }
   return out;
@@ -283,6 +321,8 @@ export function evaluateCompetitorAhead(pairs: readonly RankPair[], ctx: RankRul
         detail: baseDetail(p, {
           before: p.competitors.previous[domain] ?? null,
           after: now ?? null,
+          ...(p.previousWeek ? { beforeWeek: p.previousWeek } : {}),
+          weekStart: p.weekStart,
           unit: "place",
           note: `Votre site : ${placeText(p.position)}. Le concurrent ${domain} est classé ${now}.`,
         }),
@@ -332,7 +372,14 @@ export function evaluateCustomRules(pairs: readonly RankPair[], rules: readonly 
         kind: "custom",
         subject: p.query,
         title: `${rule.name} : « ${p.query} » sur ${deviceText(p.device)} (${describeAlertRule(rule)}) : ${placeText(p.previousPosition)} vers ${placeText(p.position)}`,
-        detail: baseDetail(p, { before: p.previousPosition, after: p.position, unit: "place", note: `Règle « ${rule.name} » : ${describeAlertRule(rule)}.` }),
+        detail: baseDetail(p, {
+          before: p.previousPosition,
+          after: p.position,
+          ...(p.previousWeek ? { beforeWeek: p.previousWeek } : {}),
+          weekStart: p.weekStart,
+          unit: "place",
+          note: `Règle « ${rule.name} » : ${describeAlertRule(rule)}.`,
+        }),
         severity: good ? "info" : "warning",
         ruleId: rule.id,
       });
@@ -402,6 +449,7 @@ export function evaluateDigest(pairs: readonly RankPair[], ctx: { siteId: string
     title: `Récapitulatif de la semaine du ${ctx.weekStart} : ${stats.top3 + stats.top10} mot${stats.top3 + stats.top10 > 1 ? "s-clés" : "-clé"} dans le top 10, ${stats.gains} gain${stats.gains > 1 ? "s" : ""}, ${stats.losses} perte${stats.losses > 1 ? "s" : ""}`,
     detail: {
       device,
+      weekStart: ctx.weekStart,
       unit: "place",
       items: [...gains.map((m) => item("Gain", m)), ...losses.map((m) => item("Perte", m))],
       note: `Sur ${stats.total} mots-clés (${deviceText(device)}) : top 3 : ${stats.top3} ; 4 à 10 : ${stats.top10} ; 11 à 100 : ${stats.top100} ; non classés : ${stats.notRanked}. Gains : ${stats.gains} ; pertes : ${stats.losses}.`,

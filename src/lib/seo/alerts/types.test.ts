@@ -20,7 +20,9 @@ import {
   customAlertKey,
   describeAlertRule,
   digestKey,
+  disabledAlertKinds,
   isAlertKind,
+  isAlertKindDisabled,
   isSilentAlert,
   SILENT_ALERT_WHERE,
   isDefaultAlertKind,
@@ -116,6 +118,22 @@ describe("constantes des alertes", () => {
     expect(isDefaultAlertKind("custom")).toBe(false);
     expect(isDefaultAlertKind("digest")).toBe(false);
     expect(isDefaultAlertKind("autre")).toBe(false);
+  });
+
+  it("disabledAlertKinds et isAlertKindDisabled reflètent les réglages (dont interrupteur global et partagés)", () => {
+    expect(disabledAlertKinds(DEFAULT_SITE_ALERT_SETTINGS)).toEqual([]);
+    const noLeave = { ...DEFAULT_SITE_ALERT_SETTINGS, leaveTop10: false };
+    expect(disabledAlertKinds(noLeave)).toEqual(["leave_top10"]);
+    expect(isAlertKindDisabled("leave_top10", noLeave)).toBe(true);
+    expect(isAlertKindDisabled("position_drop", noLeave)).toBe(false);
+    expect(isAlertKindDisabled("custom", noLeave)).toBe(false);
+
+    const sharedOff = { ...DEFAULT_SITE_ALERT_SETTINGS, pageError: false, trafficDrop: false };
+    expect(disabledAlertKinds(sharedOff).sort()).toEqual(["page_error", "page_not_indexed", "traffic_anomaly", "traffic_drop"]);
+
+    const allOff = { ...DEFAULT_SITE_ALERT_SETTINGS, enabled: false };
+    expect(disabledAlertKinds(allOff)).toEqual([...ALERT_KINDS]);
+    expect(isAlertKindDisabled("custom", allOff)).toBe(true);
   });
 });
 
@@ -342,8 +360,20 @@ describe("règles personnalisées", () => {
 
 describe("détail d'une alerte", () => {
   it("alertDetailSchema accepte un cas nominal", () => {
-    const r = alertDetailSchema.safeParse({ before: 4, after: 12, unit: "place", device: "mobile", page: "/a", keyword: "seo", note: "x" });
+    const r = alertDetailSchema.safeParse({
+      before: 4,
+      after: 12,
+      beforeWeek: "2026-10-12",
+      weekStart: "2026-10-19",
+      unit: "place",
+      device: "mobile",
+      page: "/a",
+      keyword: "seo",
+      note: "x",
+    });
     expect(r.success).toBe(true);
+    expect(alertDetailSchema.safeParse({ beforeWeek: "pas-une-date" }).success).toBe(false);
+    expect(alertDetailSchema.safeParse({ weekStart: "2026/10/19" }).success).toBe(false);
   });
 
   it("alertDetailSchema accepte un objet vide et des valeurs null", () => {

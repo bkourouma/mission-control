@@ -45,10 +45,11 @@ async function check(siteId: string, keywordId: string, weekStart: string, posit
 }
 /**
  * Recoupe la baisse mobile de W0 à W1 : la position d'avant est vue une seconde fois (relevé mobile du 5), et l'ordinateur
- * montre la position d'après la même semaine (sans relevé précédent, il ne produit lui-même aucune alerte).
+ * montre aussi la baisse de W0 à W1 (sans relevé S-2, il ne produit lui-même aucune alerte).
  */
 async function confirmDrop(siteId: string, keywordId: string, before: number, after: number | null, over: Record<string, unknown> = {}) {
   await check(siteId, keywordId, "2026-10-05", before);
+  await check(siteId, keywordId, W0, before, { device: "desktop", ...over });
   await check(siteId, keywordId, W1, after, { device: "desktop", ...over });
 }
 const settings = (over: Partial<SiteAlertSettings> = {}): SiteAlertSettings => ({ ...DEFAULT_SITE_ALERT_SETTINGS, ...over });
@@ -260,11 +261,12 @@ describe("evaluateRankAlerts", () => {
     // Aucune alerte, et l'alerte déjà ouverte attend un relevé exploitable.
     expect(unread).toEqual({ candidates: [], keepKeys: [open.dedupKey] });
 
-    // Les mêmes relevés, page de résultats lue cette fois : le site est vraiment absent sur les deux appareils.
+    // Les mêmes relevés, page de résultats lue cette fois : le site est absent sur les deux appareils (1 seul relevé -> plafonné warning).
     await t.db.prisma.seoRankCheck.updateMany({ where: { keywordId: a.id, weekStart: W1 }, data: { results: READ } });
     const read = await ev.evaluateRankAlerts(input(site, { settings: only }));
     expect(kinds(read)).toEqual(["leave_top10", "leave_top10", "position_drop", "position_drop"]);
-    expect(read.candidates.every((c) => c.severity === "critical")).toBe(true);
+    expect(read.candidates.every((c) => c.severity === "warning")).toBe(true);
+    expect(read.candidates.every((c) => (c.detail.note ?? "").includes("Chute brutale sur un seul relevé"))).toBe(true);
   });
 
   it("règles personnalisées : actives seulement, orphelines ignorées, deux appareils", async () => {

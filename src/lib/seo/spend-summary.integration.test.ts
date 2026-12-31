@@ -92,10 +92,10 @@ describe("loadSpendSummary", () => {
     await seedSite("siteArch", 400, { archivedAt: new Date("2026-09-01T00:00:00Z") });
     const s = await ss.loadSpendSummary({ env: ENV_OK, now: NOW, siteId: "siteA" });
     expect(s.forecast).toMatchObject({ trackedKeywords: 150, siteTrackedKeywords: 100, devices: 2, withinCap: true });
-    // 150 mots-clés x 2 appareils x 4,33 x 0,006 $ + métriques
-    expect(s.forecast.totalUsd).toBeGreaterThan(7.7);
-    expect(s.forecast.totalUsd).toBeLessThan(8);
-    expect(s.forecast.siteUsd).toBeGreaterThan(5.2);
+    // 150 mots-clés x 2 appareils x 4,33 x 0,0066 $ + métriques
+    expect(s.forecast.totalUsd).toBeGreaterThan(8.5);
+    expect(s.forecast.totalUsd).toBeLessThan(8.8);
+    expect(s.forecast.siteUsd).toBeGreaterThan(5.7);
     expect(s.forecast.siteUsd).toBeLessThan(s.forecast.totalUsd);
     const all = await ss.loadSpendSummary({ env: ENV_OK, now: NOW });
     expect(all.forecast.siteUsd).toBeNull();

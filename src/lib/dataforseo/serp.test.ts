@@ -28,10 +28,13 @@ describe("serp.postTasks", () => {
       keyword: "mot 0",
       location_code: 2384,
       language_code: "fr",
+      se_domain: "google.ci",
       device: "desktop",
       os: "windows",
       depth: 100,
       priority: 1,
+      resolve_goto_urls: true,
+      resolve_poisoned_results: true,
     });
     expect(res.posted).toHaveLength(250);
     expect(res.capReached).toBe(false);
@@ -290,7 +293,48 @@ describe("serp.getTask et analyse", () => {
     await expect(client.serp.getTask("z")).rejects.toMatchObject({ code: "unexpected" });
   });
 
-  it("résout le vrai domaine derrière google.com/goto et google.com/url", async () => {
+  it("code 40102 (No Search Results) : renvoie une SERP vide non réessayable sans erreur", async () => {
+    const t = mockTransport(() =>
+      envelope([
+        {
+          id: "empty-40102",
+          status_code: 40102,
+          status_message: "No Search Results.",
+          cost: 0,
+          data: { keyword: "requete introuvable xyz", location_code: 2384, language_code: "fr", device: "mobile" },
+          result: null,
+        },
+      ]),
+    );
+    const { client } = makeClient(t);
+    const parsed = await client.serp.getTask("empty-40102");
+    expect(parsed).toMatchObject({
+      taskId: "empty-40102",
+      keyword: "requete introuvable xyz",
+      locationCode: 2384,
+      languageCode: "fr",
+      device: "mobile",
+      organic: [],
+      features: [],
+      featureDomains: {},
+      totalResults: 0,
+    });
+  });
+
+  it("postTasks : omet se_domain pour un code de lieu inconnu et honore un seDomain explicite", async () => {
+    const t = mockTransport((req) => postHandler(req.body));
+    const { client } = makeClient(t);
+    await client.serp.postTasks([
+      { keyword: "mot inconnu", locationCode: 999999, languageCode: "fr", device: "desktop" },
+      { keyword: "mot abidjan", locationCode: 1010646, languageCode: "fr", device: "mobile", seDomain: "google.ci" },
+    ]);
+    const body = t.calls[0]!.body as Array<Record<string, unknown>>;
+    expect("se_domain" in body[0]!).toBe(false);
+    expect(body[0]).toMatchObject({ resolve_goto_urls: true, resolve_poisoned_results: true });
+    expect(body[1]).toMatchObject({ se_domain: "google.ci", resolve_goto_urls: true, resolve_poisoned_results: true });
+  });
+
+  it("résout le vrai domaine derrière google.com/goto et google.com/url sans jamais stocker google.com/goto en URL classée", async () => {
     const t = mockTransport(() =>
       envelope([
         {
@@ -326,7 +370,11 @@ describe("serp.getTask et analyse", () => {
     const parsed = await client.serp.getTask("goto-1");
     expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud" });
     expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
-    expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: "https://www.google.com/goto?url=CAESnwEBxCJF" });
+    expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: null });
+    expect(toRankResults(parsed)).toEqual([
+      [2, "immotopia.cloud"],
+      [4, "cliniquepro.ci", "https://cliniquepro.ci/blog"],
+    ]);
   });
 });
 

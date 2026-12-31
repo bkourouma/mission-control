@@ -243,6 +243,7 @@ export async function collectDailyRanks(opts: DailyCollectOptions): Promise<Dail
         keyword: r.combo.query,
         locationCode: r.combo.locationCode,
         languageCode: r.combo.languageCode,
+        ...(r.combo.seDomain ? { seDomain: r.combo.seDomain } : {}),
         device: r.combo.device,
         depth: RANK_DEPTH,
         tag: r.tag,

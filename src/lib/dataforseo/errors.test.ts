@@ -106,6 +106,14 @@ describe("translateApiError : paramètre refusé", () => {
     expect(err.message).not.toContain("script");
   });
 
+  it("40102 (No Search Results) : erreur typée no_results et non réessayable", () => {
+    const err = translateApiError(200, 40102, "No Search Results.");
+    expect(err.code).toBe("no_results");
+    expect(err.retryable).toBe(false);
+    expect(err.apiCode).toBe(40102);
+    expect(err.message).toContain("aucun résultat");
+  });
+
   it("dans le client : la tâche refusée garde code et texte d'état nettoyé, sans identifiant de connexion", async () => {
     const t = mockTransport(() =>
       envelope([{ id: "11111111-aaaa-bbbb-cccc-000000000001", status_code: 40501, status_message: `Invalid Field: 'target1'. (${FAKE_LOGIN}@mail.ci)`, cost: 0, result: null }]),

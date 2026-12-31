@@ -149,7 +149,7 @@ describe("collectRanks", () => {
     expect(m.every((x) => x.costUsd === 0 && x.month === "2026-10")).toBe(true);
     expect(await checks()).toHaveLength(0);
     const spent = await db.prisma.dataForSeoSpend.aggregate({ _sum: { costUsd: true } });
-    expect(spent._sum.costUsd).toBeCloseTo(0.024, 6);
+    expect(spent._sum.costUsd).toBeCloseTo(0.0264, 6);
   });
 
   it("(2b) maxTasks coupe le plan dans l'ordre stable", async () => {
@@ -286,7 +286,7 @@ describe("collectRanks", () => {
 
   it("(7) plafond : envoi partiel puis pause ; ingestion toujours possible ; plafond atteint d'emblée -> aucun task_post", async () => {
     await seedMain();
-    await addSpend(49.985); // reste 0,015 $ : 2 tâches (0,006 $) tiennent, pas 4
+    await addSpend(49.985); // reste 0,015 $ : 2 tâches (0,0066 $) tiennent, pas 4
     const fake = fakeServer();
     const first = await pass(fake);
     expect(first).toMatchObject({ state: "paused", capReached: true, posted: 2 });
@@ -483,7 +483,7 @@ describe("getCollectionStatus", () => {
     await pass(fake);
     const done = await status();
     expect(done).toMatchObject({ state: "up_to_date", expected: 4, collected: 4, pending: 0, missing: 0, lastCheckedAt: "2026-10-21T10:00:00.000Z" });
-    expect(done.spend.spentUsd).toBeCloseTo(0.024, 6);
+    expect(done.spend.spentUsd).toBeCloseTo(0.0264, 6);
     expect(done.spend.paused).toBe(false);
     expect(await status({ siteId: "siteA" })).toMatchObject({ state: "up_to_date", expected: 4 });
     expect(await status({ siteId: "siteZz" })).toMatchObject({ state: "no_keywords", expected: 0, skippedNoLocation: 1, lastCheckedAt: null });
@@ -732,12 +732,13 @@ describe("suivi par ville", () => {
     await pass(fake);
 
     const body = fake.postBodies[0]!;
-    expect(body.map((b) => [b.keyword, b.device, b.location_code, b.tag])).toEqual([
-      ["agence web", "desktop", CITY_CODE, `acc:k1:d:${CITY_CODE}:${WEEK}`],
-      ["agence web", "mobile", CITY_CODE, `acc:k1:m:${CITY_CODE}:${WEEK}`],
-      ["audit seo", "desktop", 2384, `acc:k2:d:2384:${WEEK}`],
-      ["audit seo", "mobile", 2384, `acc:k2:m:2384:${WEEK}`],
+    expect(body.map((b) => [b.keyword, b.device, b.location_code, b.se_domain, b.tag])).toEqual([
+      ["agence web", "desktop", CITY_CODE, "google.ci", `acc:k1:d:${CITY_CODE}:${WEEK}`],
+      ["agence web", "mobile", CITY_CODE, "google.ci", `acc:k1:m:${CITY_CODE}:${WEEK}`],
+      ["audit seo", "desktop", 2384, "google.ci", `acc:k2:d:2384:${WEEK}`],
+      ["audit seo", "mobile", 2384, "google.ci", `acc:k2:m:2384:${WEEK}`],
     ]);
+    expect(body.every((b) => b.resolve_goto_urls === true && b.resolve_poisoned_results === true)).toBe(true);
     expect(fake.tasks.filter((t) => t.keyword === "agence web").every((t) => t.locationCode === CITY_CODE)).toBe(true);
 
     expect(await pass(fake)).toMatchObject({ ingested: 4, ingestErrors: 0 });
@@ -777,5 +778,79 @@ describe("changement de page classée", () => {
     const rows = await db.prisma.rankedPageChange.findMany();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ siteId: "siteP", motCleId: "k1", appareil: "desktop", codeLieu: 2384, date: "2026-10-26", pageAvant: "https://www.exemple.com/a", pageApres: "https://exemple.com/b/" });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Code DataForSEO 40102 (« No Search Results »)
+// ─────────────────────────────────────────────────────────────
+
+describe("code DataForSEO 40102 (No Search Results)", () => {
+  it("ingéré comme SERP vide sans items organiques, marqueur retiré sans boucler 24 h", async () => {
+    await addSite("site40102");
+    await addKeyword("k1", "site40102", "requete introuvable xyz");
+    const fake = fakeServer();
+    await pass(fake);
+    expect(await markers()).toHaveLength(2);
+
+    const transport40102: typeof fake.transport = async (req) => {
+      const m = /^\/serp\/google\/organic\/task_get\/advanced\/(.+)$/.exec(req.path);
+      if (req.method === "GET" && m) {
+        const task = fake.tasks.find((t) => t.id === decodeURIComponent(m[1]!));
+        if (task) task.read = true;
+        return {
+          status: 200,
+          json: {
+            version: "0.1",
+            status_code: 20000,
+            status_message: "Ok.",
+            tasks: [
+              {
+                id: task?.id ?? m[1],
+                status_code: 40102,
+                status_message: "No Search Results.",
+                cost: 0,
+                data: { keyword: task?.keyword ?? "", location_code: task?.locationCode ?? 2384, language_code: task?.languageCode ?? "fr", device: task?.device ?? "desktop" },
+                result: null,
+              },
+            ],
+          },
+        };
+      }
+      return fake.transport(req);
+    };
+    const client40102 = createDataForSeoClient({
+      transport: transport40102,
+      ledger: createPrismaSpendLedger(db.prisma as unknown as PrismaLike),
+      now: () => TEST_NOW,
+    });
+
+    const r1 = await rc.collectRanks({ client: client40102, now: TEST_NOW, cooldown: new Map() });
+    expect(r1).toMatchObject({ ingested: 2, ingestErrors: 0, posted: 0 });
+    expect(await markers()).toHaveLength(0);
+    const saved = await checks();
+    expect(saved).toHaveLength(2);
+    expect(saved.every((r) => r.position === null && r.url === null && r.results === "[]")).toBe(true);
+
+    // Passage suivant : aucune replanification ni boucle.
+    const r2 = await rc.collectRanks({ client: client40102, now: new Date(TEST_NOW.getTime() + HOUR), cooldown: new Map() });
+    expect(r2).toMatchObject({ ingested: 0, ingestErrors: 0, planned: 0, posted: 0 });
+  });
+
+  it("url google.com/goto sur un item organique : jamais stockée dans SeoRankCheck.url", async () => {
+    await addSite("siteGoto");
+    await addKeyword("k1", "siteGoto", "audit seo");
+    const fake = fakeServer({
+      rankFor: () => 1,
+      serpFor: () => ({
+        results: [{ domain: "www.exemple.com", url: "https://www.google.com/goto?url=https://www.exemple.com/page" }],
+      }),
+    });
+    await pass(fake);
+    expect(await pass(fake)).toMatchObject({ ingested: 2, ingestErrors: 0 });
+    const rows = await checks();
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.position === 1 && r.url === null)).toBe(true);
+    expect(rows.every((r) => !r.results.includes("google.com/goto"))).toBe(true);
   });
 });

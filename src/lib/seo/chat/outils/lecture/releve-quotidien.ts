@@ -19,7 +19,7 @@ export const lireReleveQuotidien = definirOutil({
   libelle: "Relevé quotidien des mots-clés prioritaires",
   description:
     "État du relevé QUOTIDIEN optionnel des mots-clés prioritaires d'un site (écran Positions, panneau « Relevé quotidien ») : option activée ou non (désactivée par défaut), " +
-    "état et message, DEVIS mensuel (mots-clés prioritaires × appareils × 30 jours × 0,006 $, coût mensuel maximal), plafond propre à l'option, reste du plafond mensuel DataForSEO, " +
+    "état et message, DEVIS mensuel (mots-clés prioritaires × appareils × 30 jours × 0,0066 $, coût mensuel maximal), plafond propre à l'option, reste du plafond mensuel DataForSEO, " +
     "dépense du mois, relevés réservés aujourd'hui. Lecture seule : ne lance aucun relevé et ne dépense rien. " +
     "Pour l'activer, relever son plafond, le désactiver ou le baisser : regler_releve_quotidien (groupe reglages-depenses, via charger_outils) ; l'activation passe toujours par une carte de confirmation du devis. " +
     "Sans siteId, utilise le site de la conversation.",

@@ -59,7 +59,7 @@ describe("/api/seo/[siteId]/positions/releve-quotidien", () => {
     expect(status.settings.enabled).toBe(false);
     expect(status.settings.monthlyCapUsd).toBe(2);
     expect(status.quote.keywords).toBe(3);
-    expect(status.quote.maxMonthlyUsd).toBeCloseTo(1.08, 4);
+    expect(status.quote.maxMonthlyUsd).toBeCloseTo(1.188, 4);
     expect(Array.isArray(status.quote.lines)).toBe(true);
     expect(await rows()).toBe(0);
   });
@@ -76,17 +76,17 @@ describe("/api/seo/[siteId]/positions/releve-quotidien", () => {
     const body = await res.json();
     expect(body.code).toBe("confirmation_required");
     expect(body.error).toMatch(/Confirmez/);
-    expect(body.quote.maxMonthlyUsd).toBeCloseTo(1.08, 4);
+    expect(body.quote.maxMonthlyUsd).toBeCloseTo(1.188, 4);
     expect(await rows()).toBe(0);
   });
 
   it("confirmation correcte : 200, option active avec devis confirmé", async () => {
     await seed();
-    const res = await put("siteA", { enabled: true, confirmedQuoteUsd: 1.08 });
+    const res = await put("siteA", { enabled: true, confirmedQuoteUsd: 1.188 });
     expect(res.status).toBe(200);
     const { status } = await res.json();
     expect(status.settings.enabled).toBe(true);
-    expect(status.settings.acceptedQuoteUsd).toBeCloseTo(1.08, 4);
+    expect(status.settings.acceptedQuoteUsd).toBeCloseTo(1.188, 4);
     expect((await get("siteA").then((r) => r.json())).status.settings.enabled).toBe(true);
   });
 
@@ -96,7 +96,7 @@ describe("/api/seo/[siteId]/positions/releve-quotidien", () => {
     expect(res.status).toBe(409);
     const body = await res.json();
     expect(body.code).toBe("quote_changed");
-    expect(body.quote.maxMonthlyUsd).toBeCloseTo(1.08, 4);
+    expect(body.quote.maxMonthlyUsd).toBeCloseTo(1.188, 4);
     expect(await rows()).toBe(0);
   });
 
@@ -109,7 +109,7 @@ describe("/api/seo/[siteId]/positions/releve-quotidien", () => {
 
   it("désactivation libre, sans confirmation", async () => {
     await seed();
-    await put("siteA", { enabled: true, confirmedQuoteUsd: 1.08 });
+    await put("siteA", { enabled: true, confirmedQuoteUsd: 1.188 });
     const res = await put("siteA", { enabled: false });
     expect(res.status).toBe(200);
     const { status } = await res.json();
@@ -136,7 +136,7 @@ describe("/api/seo/[siteId]/positions/releve-quotidien", () => {
 
   it("site archivé : activation refusée en 409, désactivation acceptée", async () => {
     await seed("siteA", 3, { archivedAt: new Date() });
-    const res = await put("siteA", { enabled: true, confirmedQuoteUsd: 1.08 });
+    const res = await put("siteA", { enabled: true, confirmedQuoteUsd: 1.188 });
     expect(res.status).toBe(409);
     expect((await res.json()).error).toMatch(/archivé/);
     expect((await put("siteA", { enabled: false })).status).toBe(200);
@@ -145,13 +145,13 @@ describe("/api/seo/[siteId]/positions/releve-quotidien", () => {
   it("isolation : activer un site ne change ni ne montre l'autre", async () => {
     await seed("siteA", 3);
     await seed("siteB", 1);
-    await put("siteA", { enabled: true, confirmedQuoteUsd: 1.08 });
+    await put("siteA", { enabled: true, confirmedQuoteUsd: 1.188 });
     const b = (await get("siteB").then((r) => r.json())).status;
     expect(b.settings.enabled).toBe(false);
     expect(b.quote.keywords).toBe(1);
     expect(b.siteId).toBe("siteB");
     // Le devis de A ne vaut pas pour B.
-    const res = await put("siteB", { enabled: true, confirmedQuoteUsd: 1.08 });
+    const res = await put("siteB", { enabled: true, confirmedQuoteUsd: 1.188 });
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe("quote_changed");
     expect(await db.prisma.seoRankDailySettings.count({ where: { siteId: "siteB" } })).toBe(0);

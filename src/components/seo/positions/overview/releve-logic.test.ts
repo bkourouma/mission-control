@@ -158,8 +158,8 @@ describe("selectionLimitMessage / estimateLine", () => {
 
 describe("coût unitaire toujours affiché (DataForSEO non configuré)", () => {
   it("retombe sur l'estimation partagée sans état serveur", () => {
-    expect(unitCostUsd(undefined)).toBe(0.006);
-    expect(unitCostUsd(0)).toBe(0.006);
+    expect(unitCostUsd(undefined)).toBe(0.0066);
+    expect(unitCostUsd(0)).toBe(0.0066);
     expect(unitCostUsd(0.006)).toBe(0.006);
   });
   it("ligne avec ou sans budget", () => {

@@ -34,11 +34,15 @@ export type DataForSeoErrorCode =
   | "invalid_param"
   | "not_found"
   | "not_ready"
+  | "no_results"
   | "network"
   | "timeout"
   | "unexpected"
   | "subscription"
   | "unknown";
+
+/** Code DataForSEO « No Search Results. » : Google n'a renvoyé aucun résultat pour la requête (non réessayable). */
+export const DATAFORSEO_NO_SEARCH_RESULTS_CODE = 40102;
 
 export class DataForSeoApiError extends Error {
   readonly code: DataForSeoErrorCode;
@@ -194,6 +198,9 @@ export function translateApiError(httpStatus?: number | null, apiCode?: number |
   const is = (...codes: number[]) => codes.includes(apiCode ?? -1) || codes.includes(httpStatus ?? -1);
   if (is(40100, 40101, 401)) {
     return new DataForSeoApiError("auth", "DataForSEO a refusé les identifiants : vérifiez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD (page « API Access » de votre compte DataForSEO).", meta);
+  }
+  if (is(DATAFORSEO_NO_SEARCH_RESULTS_CODE)) {
+    return new DataForSeoApiError("no_results", "Google n'a renvoyé aucun résultat pour cette requête.", { ...meta, retryable: false });
   }
   if (is(40200, 402)) {
     return new DataForSeoApiError("balance", "Le solde du compte DataForSEO est insuffisant : rechargez-le sur app.dataforseo.com.", meta);

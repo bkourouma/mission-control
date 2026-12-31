@@ -90,9 +90,9 @@ describe("confirmation", () => {
   });
   it("libellé et corps portent le devis courant", () => {
     const q = quote();
-    expect(confirmLabel(q)).toBe(`Je confirme jusqu'à ${usd(1.08)} par mois`);
+    expect(confirmLabel(q)).toBe(`Je confirme jusqu'à ${usd(1.188)} par mois`);
     expect(activationBody(q, 3)).toEqual({ enabled: true, monthlyCapUsd: 3, confirmedQuoteUsd: q.maxMonthlyUsd });
-    const s = status({ settings: { siteId: "s1", enabled: true, monthlyCapUsd: 2, acceptedQuoteUsd: 1.08, acceptedAt: "x" } });
+    const s = status({ settings: { siteId: "s1", enabled: true, monthlyCapUsd: 2, acceptedQuoteUsd: 1.188, acceptedAt: "x" } });
     expect(capBody(s, 1)).toEqual({ monthlyCapUsd: 1 });
     expect(capBody(s, 4)).toEqual({ monthlyCapUsd: 4, confirmedQuoteUsd: q.maxMonthlyUsd });
   });
@@ -139,13 +139,13 @@ describe("DailyView", () => {
     const html = render(status());
     expect(html).toContain("Devis mensuel");
     expect(html).toContain("3 mots-clés prioritaires × 2 appareils × 30 jours");
-    expect(html).toContain(`Je confirme jusqu&#x27;à ${usd(1.08)} par mois`);
+    expect(html).toContain(`Je confirme jusqu&#x27;à ${usd(1.188)} par mois`);
     expect(html).toContain("Plafond mensuel de l");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(<svg.*?<\/svg>)?Activer le relevé quotidien/);
     expect(html).not.toContain("Désactiver le relevé quotidien");
   });
   it("devis déjà confirmé : le bouton d'activation est actif", () => {
-    const html = render(status(), { initialConfirmedFor: 1.08 });
+    const html = render(status(), { initialConfirmedFor: 1.188 });
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*Activer le relevé quotidien/);
     expect(html).toContain("Activer le relevé quotidien");
   });
@@ -159,7 +159,7 @@ describe("DailyView", () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*Activer le relevé quotidien/);
   });
   it("actif : état, dépense, reste, relevés du jour, désactivation en un clic", () => {
-    const html = render(status({ state: "active", message: "Relevé quotidien actif.", settings: { siteId: "s1", enabled: true, monthlyCapUsd: 2, acceptedQuoteUsd: 1.08, acceptedAt: "x" } }));
+    const html = render(status({ state: "active", message: "Relevé quotidien actif.", settings: { siteId: "s1", enabled: true, monthlyCapUsd: 2, acceptedQuoteUsd: 1.188, acceptedAt: "x" } }));
     expect(html).toContain("Actif");
     expect(html).toContain("Dépensé ce mois-ci");
     expect(html).toContain("Relevés réservés aujourd");

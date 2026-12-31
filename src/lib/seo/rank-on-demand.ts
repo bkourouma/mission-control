@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { estimateSerpTasksCost, roundUsd } from "@/lib/dataforseo/config";
+import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { DataForSeoApiError, DataForSeoCapReachedError } from "@/lib/dataforseo/errors";
 import { getSpendStatus, monthKey } from "@/lib/dataforseo/spend";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
@@ -101,6 +102,7 @@ interface Candidate {
   keywordId: string;
   query: string;
   languageCode: string;
+  seDomain?: string;
   key: RankKey;
   /** Étiquette `:od` de la tâche. */
   tag: string;
@@ -201,12 +203,14 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       for (const device of devs) refuse(id, row.query, "no_location", MESSAGES.no_location, device);
       continue;
     }
+    const seDomain = seDomainForLocationCode(place.locationCode, site.country);
     for (const device of devs) {
       const key: RankKey = { keywordId: id, device, locationCode: place.locationCode, weekStart };
       candidates.push({
         keywordId: id,
         query: row.query,
         languageCode: place.languageCode,
+        ...(seDomain ? { seDomain } : {}),
         key,
         tag: buildRankTag({ ...key, onDemand: true }),
         weeklyTag: buildRankTag(key),
@@ -356,6 +360,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
         keyword: c.query,
         locationCode: c.key.locationCode,
         languageCode: c.languageCode,
+        ...(c.seDomain ? { seDomain: c.seDomain } : {}),
         device: c.key.device,
         depth: RANK_DEPTH,
         tag: c.tag,
@@ -451,7 +456,7 @@ export interface OnDemandTickDeps {
  * Fenêtre résiduelle connue : le verrou est contrôlé deux fois (avant et après le comptage asynchrone) mais ce passage n'attend
  * pas la collecte hebdomadaire, et le marqueur d'un relevé à la demande peut être lu par `collectRanks` pendant que celui-ci
  * s'exécute. Dans ce cas rare, une même combinaison peut être envoyée deux fois (une fois à la demande, une fois par la collecte
- * hebdomadaire) : surcoût borné à une tâche par mot-clé et par appareil, soit au plus 0,006 $ par doublon (file standard).
+ * hebdomadaire) : surcoût borné à une tâche par mot-clé et par appareil, soit au plus 0,0066 $ par doublon (file standard).
  */
 export async function runOnDemandTick(deps: OnDemandTickDeps): Promise<void> {
   if (deps.isBusy()) return;

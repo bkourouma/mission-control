@@ -1,4 +1,5 @@
-import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
+import { hostMatchesDomain, isGoogleHost, normalizeDomain } from "@/lib/dataforseo/domain";
+import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { findOwnRank, ownedFeatures, toRankResults, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
@@ -67,18 +68,24 @@ export interface RankSite {
   scopeValue: string;
 }
 
+/** URL propre pour `SeoRankCheck.url` : jamais une redirection Google non déballée (`google.com/goto?...`). */
+function cleanRankedUrl(url: string | null): string | null {
+  return url && !isGoogleHost(url) ? url : null;
+}
+
 /** Position du site : premier résultat naturel du domaine (ou de l'un de ses alias officiels) ; pour un sous-dossier ou une page, premier résultat dont l'URL est dans la portée. */
 export function ownRankInScope(parsed: ParsedSerp, site: RankSite): { rank: number; url: string | null } | null {
   const rule = site.scope === "SUBFOLDER" || site.scope === "URL" ? pageScopeRule(site.scope, site.scopeValue) : null;
   if (!rule) {
     const domains = site.scope === "DOMAIN" ? domainAliasesFor(site.domain) : [site.domain];
     for (const o of parsed.organic) {
-      if (domains.some((d) => hostMatchesDomain(o.domain, d))) return { rank: o.rank, url: o.url };
+      if (domains.some((d) => hostMatchesDomain(o.domain, d))) return { rank: o.rank, url: cleanRankedUrl(o.url) };
     }
     return findOwnRank(parsed, site.domain);
   }
   for (const o of parsed.organic) {
-    if (o.url && matchesGscPage(o.url, rule)) return { rank: o.rank, url: o.url };
+    const url = cleanRankedUrl(o.url);
+    if (url && matchesGscPage(url, rule)) return { rank: o.rank, url };
   }
   return null;
 }
@@ -122,7 +129,7 @@ export function buildRankData(parsed: ParsedSerp, site: RankSite, taskId: string
   const own = ownRankInScope(parsed, site);
   return {
     position: own ? own.rank : null,
-    url: own ? own.url : null,
+    url: own ? cleanRankedUrl(own.url) : null,
     features: JSON.stringify(parsed.features),
     ownFeatures: JSON.stringify(ownedFeatures(parsed, site.domain)),
     featureHolders: JSON.stringify(buildFeatureHolders(parsed, site.domain)),
@@ -158,6 +165,7 @@ export interface PlannedTask extends RankKey {
   siteId: string;
   query: string;
   languageCode: string;
+  seDomain?: string;
   tag: string;
 }
 
@@ -179,14 +187,23 @@ export function expandCombinations(sites: PlanSite[], keywords: PlanKeyword[], w
   const tasks: PlannedTask[] = [];
   let skippedNoLocation = 0;
   for (const k of sorted) {
-    const place = resolveKeywordPlace(k, siteById.get(k.seoSiteId)!);
+    const site = siteById.get(k.seoSiteId)!;
+    const place = resolveKeywordPlace(k, site);
     if (!place) {
       skippedNoLocation++;
       continue;
     }
+    const seDomain = seDomainForLocationCode(place.locationCode, site.country);
     for (const device of RANK_DEVICES) {
       const key: RankKey = { keywordId: k.id, device, locationCode: place.locationCode, weekStart };
-      tasks.push({ ...key, siteId: k.seoSiteId, query: k.query, languageCode: place.languageCode, tag: buildRankTag(key) });
+      tasks.push({
+        ...key,
+        siteId: k.seoSiteId,
+        query: k.query,
+        languageCode: place.languageCode,
+        ...(seDomain ? { seDomain } : {}),
+        tag: buildRankTag(key),
+      });
     }
   }
   return { tasks, skippedNoLocation };

@@ -207,6 +207,10 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       try {
         parsed = await client.serp.getTask(task.id);
       } catch (err) {
+        if (err instanceof DataForSeoApiError && err.code === "no_results") {
+          // 40102 (« No Search Results ») non réessayable : on libère le marqueur pour ne pas boucler 24 h.
+          await deleteMarkers(db, [task.tag]);
+        }
         // La tâche reste prête chez DataForSEO si l'erreur est passagère : reprise au tour suivant (le marqueur est conservé).
         report.ingestErrors++;
         await logFailure(
@@ -382,7 +386,15 @@ async function loadWeekPlan(db: PrismaClient, weekStart: IsoDay, siteId?: string
 // ─────────────────────────────────────────────────────────────
 
 function toInput(t: PlannedTask): SerpTaskInput {
-  return { keyword: t.query, locationCode: t.locationCode, languageCode: t.languageCode, device: t.device, depth: RANK_DEPTH, tag: t.tag };
+  return {
+    keyword: t.query,
+    locationCode: t.locationCode,
+    languageCode: t.languageCode,
+    ...(t.seDomain ? { seDomain: t.seDomain } : {}),
+    device: t.device,
+    depth: RANK_DEPTH,
+    tag: t.tag,
+  };
 }
 
 export async function collectRanks(opts: CollectOptions): Promise<CollectReport> {

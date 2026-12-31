@@ -9,7 +9,7 @@ function inputs(n: number): SerpTaskInput[] {
   return Array.from({ length: n }, (_, i) => ({ keyword: `mot ${i}`, locationCode: 2384, languageCode: "fr", device: "desktop" }));
 }
 const post = (body: unknown) =>
-  envelope((body as unknown[]).map((_, i) => ({ id: `t${i}`, status_code: 20100, cost: 0.006, result: null })));
+  envelope((body as unknown[]).map((_, i) => ({ id: `t${i}`, status_code: 20100, cost: 0.0066, result: null })));
 
 describe("plafond mensuel", () => {
   it("49,995 $ dépensés : l'estimation dépasse 50 $ -> erreur AVANT tout envoi", async () => {
@@ -26,8 +26,8 @@ describe("plafond mensuel", () => {
   });
 
   it("lot réduit au nombre de tâches qui tiennent, le reste dans notPosted", async () => {
-    // Reste 0,0125 $ : 2 tâches à 0,006 $ tiennent (0,012), pas la 3e.
-    const ledger = createMemorySpendLedger([{ service: "x", costUsd: 49.9875, at: octobre }]);
+    // Reste 0,0135 $ : 2 tâches à 0,0066 $ tiennent (0,0132), pas la 3e.
+    const ledger = createMemorySpendLedger([{ service: "x", costUsd: 49.9865, at: octobre }]);
     const t = mockTransport((req) => post(req.body));
     const { client } = makeClient(t, { ledger });
     const res = await client.serp.postTasks(inputs(5));
@@ -39,8 +39,8 @@ describe("plafond mensuel", () => {
   });
 
   it("plafond atteint en cours de route : les lots suivants ne sont pas envoyés", async () => {
-    // 100 tâches = 0,6 $ ; reste 0,6 $ -> le 1er lot passe en entier, le 2e est refusé.
-    const ledger = createMemorySpendLedger([{ service: "x", costUsd: 49.4, at: octobre }]);
+    // 100 tâches = 0,66 $ ; reste 0,66 $ -> le 1er lot passe en entier, le 2e est refusé.
+    const ledger = createMemorySpendLedger([{ service: "x", costUsd: 49.34, at: octobre }]);
     const t = mockTransport((req) => post(req.body));
     const { client } = makeClient(t, { ledger });
     const res = await client.serp.postTasks(inputs(150));
@@ -66,7 +66,7 @@ describe("plafond mensuel", () => {
     expect(res.posted).toHaveLength(2);
     const status = await getSpendStatus({ ledger, now: () => octobre });
     expect(status.month).toBe("2026-10");
-    expect(status.spentUsd).toBe(0.012);
+    expect(status.spentUsd).toBe(0.0132);
     expect(status.paused).toBe(false);
     expect((await getSpendStatus({ ledger, now: () => septembre })).paused).toBe(true);
   });

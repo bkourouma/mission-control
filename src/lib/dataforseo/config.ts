@@ -14,8 +14,10 @@ export const DEFAULT_MONTHLY_CAP_USD = DATAFORSEO_MONTHLY_CAP_USD;
 export const SERP_STANDARD_COST_PER_PAGE_USD = 0.0006;
 /** Résultats par page facturée. */
 export const SERP_PAGE_SIZE = 10;
-/** Profondeur par défaut d'un relevé : le top 100 (0,006 $ par tâche). */
+/** Profondeur par défaut d'un relevé : le top 100 (10 pages + 1 page anti-SERP empoisonnée = 0,0066 $ par tâche). */
 export const SERP_DEFAULT_DEPTH = 100;
+/** Page supplémentaire facturée par DataForSEO lorsque `resolve_poisoned_results: true` est activé. */
+export const SERP_POISONED_EXTRA_PAGES = 1;
 /** Nombre maximal de tâches par requête task_post (limite DataForSEO). */
 export const SERP_MAX_TASKS_PER_POST = 100;
 /** Priorité des tâches SERP : 1 = file standard (0,0006 $ la page). 2 serait la file PRIORITAIRE, facturée le double : jamais utilisée. */
@@ -44,9 +46,14 @@ export function roundUsd(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
-/** Coût estimé de `taskCount` tâches SERP en file standard à la profondeur `depth`. */
-export function estimateSerpTasksCost(taskCount: number, depth: number = SERP_DEFAULT_DEPTH): number {
-  const pages = Math.max(1, Math.ceil(Math.max(1, depth) / SERP_PAGE_SIZE));
+/** Coût estimé de `taskCount` tâches SERP en file standard à la profondeur `depth` (inclut par défaut la page de vérification `resolve_poisoned_results`). */
+export function estimateSerpTasksCost(
+  taskCount: number,
+  depth: number = SERP_DEFAULT_DEPTH,
+  opts: { resolvePoisoned?: boolean } = {},
+): number {
+  const extraPages = opts.resolvePoisoned === false ? 0 : SERP_POISONED_EXTRA_PAGES;
+  const pages = Math.max(1, Math.ceil(Math.max(1, depth) / SERP_PAGE_SIZE)) + extraPages;
   return roundUsd(Math.max(0, taskCount) * pages * SERP_STANDARD_COST_PER_PAGE_USD);
 }
 

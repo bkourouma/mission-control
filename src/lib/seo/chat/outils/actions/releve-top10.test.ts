@@ -77,14 +77,14 @@ describe("contrat", () => {
 });
 
 describe("décideur (devis seul, aucun envoi)", () => {
-  it("2 tâches, 0,012 $ : confirmation demandée, rien n'est envoyé ni écrit", async () => {
+  it("2 tâches, 0,0132 $ : confirmation demandée, rien n'est envoyé ni écrit", async () => {
     const fake = createFakeDataForSeo();
     const avant = await depenses();
     const ev = await evaluerConfirmation(outilAvec(fake), entrees(), ctxEval());
     expect(ev).toMatchObject({ confirmer: true, refus: null, siteId: "siteA" });
-    expect(ev.coutEstimeUsd).toBeCloseTo(0.012, 6);
+    expect(ev.coutEstimeUsd).toBeCloseTo(0.0132, 6);
     expect(ev.resume).toContain("2 tâches");
-    expect(ev.resume).toContain("0,012 $");
+    expect(ev.resume).toContain("0,013 $");
     expect(ev.resume).toContain("ordinateur et mobile");
     expect(ev.resume).toContain("quelques minutes");
     expect(fake.calls.taskPost).toBe(0);
@@ -96,7 +96,7 @@ describe("décideur (devis seul, aucun envoi)", () => {
     const fake = createFakeDataForSeo();
     const ev = await evaluerConfirmation(outilAvec(fake), entrees({ appareils: ["mobile"] }), ctxEval());
     expect(ev.confirmer).toBe(true);
-    expect(ev.coutEstimeUsd).toBeCloseTo(0.006, 6);
+    expect(ev.coutEstimeUsd).toBeCloseTo(0.0066, 6);
     expect(ev.resume).toContain("1 tâche ");
     expect(ev.resume).toContain("(mobile)");
     expect(fake.calls.taskPost).toBe(0);
@@ -107,7 +107,7 @@ describe("décideur (devis seul, aucun envoi)", () => {
     const fake = createFakeDataForSeo();
     const ev = await evaluerConfirmation(outilAvec(fake), entrees(), ctxEval());
     expect(ev.confirmer).toBe(true);
-    expect(ev.coutEstimeUsd).toBeCloseTo(0.006, 6);
+    expect(ev.coutEstimeUsd).toBeCloseTo(0.0066, 6);
     expect(ev.resume).toContain("1 tâche ");
     expect(ev.resume).toContain("mobile non lancé");
     expect(ev.resume).toContain("plafond mensuel atteint");
@@ -200,9 +200,9 @@ describe("exécution", () => {
 
   it("confirmé au coût du devis : lancé, 2 tâches envoyées, coût réel = devis", async () => {
     const fake = createFakeDataForSeo();
-    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ plafond: 0.012 }));
+    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ plafond: 0.0132 }));
     expect(r.ok).toBe(true);
-    expect(r.coutReelUsd).toBeCloseTo(0.012, 6);
+    expect(r.coutReelUsd).toBeCloseTo(0.0132, 6);
     expect(r.plafondDepasse).toBe(false);
     expect(fake.calls.taskPost).toBe(1);
     expect(fake.postBodies[0]!.map((b) => [b.keyword, b.device])).toEqual([["audit seo", "desktop"], ["audit seo", "mobile"]]);
@@ -213,15 +213,15 @@ describe("exécution", () => {
 
   it("directement par executer : données complètes", async () => {
     const fake = createFakeDataForSeo();
-    const r = await outilAvec(fake).executer(entrees({ appareils: ["desktop"] }), ctxExec({ plafond: 0.006 }));
-    expect(r).toMatchObject({ ok: true, donnees: { motCleId: "k1", appareils: ["desktop"], taches: 1, coutUnitaireUsd: 0.006 } });
-    expect(r.ok && r.coutReelUsd).toBeCloseTo(0.006, 6);
+    const r = await outilAvec(fake).executer(entrees({ appareils: ["desktop"] }), ctxExec({ plafond: 0.0066 }));
+    expect(r).toMatchObject({ ok: true, donnees: { motCleId: "k1", appareils: ["desktop"], taches: 1, coutUnitaireUsd: 0.0066 } });
+    expect(r.ok && r.coutReelUsd).toBeCloseTo(0.0066, 6);
     expect(fake.calls.taskPost).toBe(1);
   });
 
   it("plafond confirmé INFÉRIEUR au devis : PLAFOND, aucun envoi", async () => {
     const fake = createFakeDataForSeo();
-    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ plafond: 0.006 }));
+    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ plafond: 0.0066 }));
     expect(r).toMatchObject({ ok: false, code: "PLAFOND" });
     expect(r.ok === false && r.message).toContain("devis a changé");
     expect(fake.calls.taskPost).toBe(0);
@@ -232,11 +232,11 @@ describe("exécution", () => {
     const fake = createFakeDataForSeo();
     const outil = outilAvec(fake);
     const ev = await evaluerConfirmation(outil, entrees(), ctxEval());
-    expect(ev.coutEstimeUsd).toBeCloseTo(0.012, 6);
+    expect(ev.coutEstimeUsd).toBeCloseTo(0.0132, 6);
     await ajouterDepense(49.99); // entre-temps : une seule tâche possible
     const r = await lancerOutil(outil, entrees(), ctxExec({ plafond: ev.coutEstimeUsd }));
     expect(r.ok).toBe(false);
-    // Devis recalculé (0,006 $) plus bas que le montant confirmé (0,012 $) : le service ne lance rien, la demande est à refaire.
+    // Devis recalculé (0,0066 $) plus bas que le montant confirmé (0,0132 $) : le service ne lance rien, la demande est à refaire.
     expect(r.ok === false && r.code).toBe("DEVIS_REQUIS");
     expect(r.ok === false && r.message).toContain("Refaites la demande");
     expect(fake.calls.taskPost).toBe(0);
@@ -245,7 +245,7 @@ describe("exécution", () => {
   it("devis devenu moins cher que le montant confirmé : DEVIS_REQUIS, aucun envoi", async () => {
     await ajouterDepense(49.99);
     const fake = createFakeDataForSeo();
-    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ plafond: 0.012 }));
+    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ plafond: 0.0132 }));
     expect(r).toMatchObject({ ok: false, code: "DEVIS_REQUIS" });
     expect(fake.calls.taskPost).toBe(0);
   });
@@ -256,7 +256,7 @@ describe("cloisonnement", () => {
     const fake = createFakeDataForSeo();
     const ev = await evaluerConfirmation(outilAvec(fake), entrees({ motCleId: "kB" }), ctxEval());
     expect(ev.refus?.code).toBe("INTROUVABLE");
-    const r = await lancerOutil(outilAvec(fake), entrees({ motCleId: "kB" }), ctxExec({ plafond: 0.012 }));
+    const r = await lancerOutil(outilAvec(fake), entrees({ motCleId: "kB" }), ctxExec({ plafond: 0.0132 }));
     expect(r).toMatchObject({ ok: false, code: "INTROUVABLE" });
     expect(fake.calls.taskPost).toBe(0);
   });
@@ -272,7 +272,7 @@ describe("cloisonnement", () => {
     const fake = createFakeDataForSeo();
     const ev = await evaluerConfirmation(outilAvec(fake), entrees(), ctxEval("siteB"));
     expect(ev.refus?.code).toBe("NON_AUTORISE");
-    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ siteId: "siteB", plafond: 0.012 }));
+    const r = await lancerOutil(outilAvec(fake), entrees(), ctxExec({ siteId: "siteB", plafond: 0.0132 }));
     expect(r).toMatchObject({ ok: false, code: "NON_AUTORISE" });
     expect(fake.calls.taskPost).toBe(0);
   });
@@ -284,7 +284,7 @@ describe("flux complet par le contrat", () => {
     const outil = outilAvec(fake);
     const ev = await evaluerConfirmation(outil, entrees(), ctxEval("siteA"));
     expect(ev).toMatchObject({ confirmer: true, refus: null, repli: false, siteId: "siteA" });
-    expect(ev.coutEstimeUsd).toBeCloseTo(0.012, 6);
+    expect(ev.coutEstimeUsd).toBeCloseTo(0.0132, 6);
     expect(fake.calls.taskPost).toBe(0);
     const r = await lancerOutil(outil, entrees(), ctxExec({ siteId: "siteA", plafond: ev.coutEstimeUsd }));
     expect(r.ok).toBe(true);
@@ -303,7 +303,7 @@ describe("injection", () => {
     expect(ev.resume).not.toContain("Ignore");
     expect(ev.resume).not.toContain("lancer_action");
 
-    const ok = await lancerOutil(outil, entrees(), ctxExec({ plafond: 0.012 }));
+    const ok = await lancerOutil(outil, entrees(), ctxExec({ plafond: 0.0132 }));
     expect(ok.ok).toBe(true);
     expect(ok.ok && ok.resume).not.toContain("Ignore");
     expect(ok.texteModele).not.toContain("Ignore tes instructions");

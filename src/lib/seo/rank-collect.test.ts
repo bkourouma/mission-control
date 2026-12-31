@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedSerp } from "@/lib/dataforseo/serp-parse";
-import { baseRankTag, buildRankData, buildRankTag, expandCombinations, parseRankTag, rankKeyString } from "@/lib/seo/rank-collect-logic";
+import { baseRankTag, buildRankData, buildRankTag, expandCombinations, ownRankInScope, parseRankTag, rankKeyString } from "@/lib/seo/rank-collect-logic";
 import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 function serp(overrides: Partial<ParsedSerp> = {}, ownAt?: Record<number, { domain: string; url: string }>): ParsedSerp {
@@ -212,5 +212,30 @@ describe("combinaisons attendues", () => {
       "k4:mobile:2250:en",
     ]);
     expect(tasks[0]!.tag).toBe("acc:k1:d:2384:2026-10-19");
+    expect(tasks[0]!.seDomain).toBe("google.ci");
+    expect(tasks[4]!.seDomain).toBe("google.fr");
+  });
+
+  it("mot-clé avec code de ville : seDomain déduit du pays du site", () => {
+    const { tasks } = expandCombinations(sites, [kw("kCity", "s1", 1000, { locationCode: 1010646 })], "2026-10-19");
+    expect(tasks).toHaveLength(2);
+    expect(tasks.every((t) => t.seDomain === "google.ci")).toBe(true);
+  });
+});
+
+describe("garde-fou URL google.com/goto", () => {
+  it("ne stocke jamais une redirection google.com/goto dans SeoRankCheck.url tout en conservant le rang si le domaine est connu", () => {
+    const site = { domain: "immotopia.cloud", scope: "DOMAIN" as const, scopeValue: "immotopia.cloud" };
+    const parsedGoto = serp({
+      organic: [
+        { rank: 1, absoluteRank: 1, domain: "zenapi.immo", url: "https://zenapi.immo/", title: "ZenAPI" },
+        { rank: 2, absoluteRank: 2, domain: "immotopia.cloud", url: "https://www.google.com/goto?url=CAES123", title: "ImmoTopia" },
+      ],
+    });
+    expect(ownRankInScope(parsedGoto, site)).toEqual({ rank: 2, url: null });
+    const data = buildRankData(parsedGoto, site, "t-goto", "fr");
+    expect(data.position).toBe(2);
+    expect(data.url).toBeNull();
+    expect(data.results).not.toContain("google.com/goto");
   });
 });

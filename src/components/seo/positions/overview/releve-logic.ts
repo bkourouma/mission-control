@@ -137,7 +137,7 @@ export function unitCostUsd(serverUnitUsd: number | null | undefined): number {
   return typeof serverUnitUsd === "number" && Number.isFinite(serverUnitUsd) && serverUnitUsd > 0 ? serverUnitUsd : estimateSerpTasksCost(1);
 }
 
-/** « Coût d'un relevé : 0,006 $ · budget restant 42,31 $ » (budget omis s'il est inconnu). */
+/** « Coût d'un relevé : 0,0066 $ · budget restant 42,31 $ » (budget omis s'il est inconnu). */
 export function unitCostLine(unitUsd: number, remainingUsd?: number | null): string {
   const budget = typeof remainingUsd === "number" && Number.isFinite(remainingUsd) ? ` · budget restant ${formatUsd(remainingUsd)}` : "";
   return `Coût d'un relevé : ${formatUsd(unitUsd)}${budget}.`;

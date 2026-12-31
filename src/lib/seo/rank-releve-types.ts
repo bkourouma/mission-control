@@ -5,7 +5,7 @@ import type { RankDevice } from "@/lib/seo/rank-types";
  * collecte (worker), la route `/api/seo/[siteId]/positions/releve` et les composants de l'écran. Aucun accès base ni réseau ici.
  *
  * Choix de conception (à garder à jour si on les change) :
- *  - Un relevé à la demande réutilise la FILE STANDARD (priority 1, 0,006 $ par tâche à la profondeur 100). La file prioritaire
+ *  - Un relevé à la demande réutilise la FILE STANDARD (priority 1, 0,0066 $ par tâche à la profondeur 100). La file prioritaire
  *    (facturée le double) n'est jamais utilisée. Le résultat arrive donc en quelques minutes (parfois plus) : le worker relit les
  *    résultats toutes les minutes tant qu'un relevé à la demande est en attente (voir `onDemandTick` du worker).
  *  - Cohabitation avec l'unicité (keywordId, device, locationCode, weekStart) : le relevé à la demande MET À JOUR la ligne de la

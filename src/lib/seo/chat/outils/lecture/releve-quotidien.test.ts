@@ -27,7 +27,7 @@ describe("lire_releve_quotidien (base réelle)", () => {
     expect(d.active).toBe(false);
     expect(d.plafondOptionUsd).toBe(2);
     expect(d.devis.motsClesPrioritaires).toBe(3);
-    expect(d.devis.coutMensuelMaxUsd).toBeCloseTo(1.08, 4);
+    expect(d.devis.coutMensuelMaxUsd).toBeCloseTo(1.188, 4);
     expect(d.devis.lignes.length).toBeGreaterThan(0);
     expect(await base.prisma.seoRankDailySettings.count()).toBe(0);
   });

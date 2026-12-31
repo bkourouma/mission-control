@@ -1,6 +1,6 @@
 import type { RankDevice, RankResult, SerpFeature } from "@/lib/seo/rank-types";
 import { estTypeBlocSerp, type TypeBlocSerp } from "@/lib/seo/serp-historique/types";
-import { hostMatchesDomain, resolveOrganicLink } from "./domain";
+import { hostMatchesDomain, isGoogleHost, resolveOrganicLink } from "./domain";
 import { asArray, asRecord, num, str } from "./util";
 
 /** Lecture d'une réponse SERP « advanced » de DataForSEO, défensive : jamais d'exception de parsing. */
@@ -190,10 +190,15 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
   return parsed;
 }
 
+/** URL classée exploitable : écarte toute redirection Google non déballée (ex. `google.com/goto?...`). */
+function sanitizeRankedUrl(url: string | null): string | null {
+  return url && !isGoogleHost(url) ? url : null;
+}
+
 /** Premier résultat naturel du site (domaine ou sous-domaine) : rang et URL ; null si absent du top 100. */
 export function findOwnRank(parsed: ParsedSerp, siteDomain: string): { rank: number; url: string | null } | null {
   for (const o of parsed.organic) {
-    if (hostMatchesDomain(o.domain, siteDomain)) return { rank: o.rank, url: o.url };
+    if (hostMatchesDomain(o.domain, siteDomain)) return { rank: o.rank, url: sanitizeRankedUrl(o.url) };
   }
   return null;
 }
@@ -203,12 +208,13 @@ export function ownedFeatures(parsed: ParsedSerp, siteDomain: string): SerpFeatu
   return parsed.features.filter((f) => (parsed.featureDomains[f] ?? []).some((d) => hostMatchesDomain(d, siteDomain)));
 }
 
-/** Résultats compacts pour SeoRankCheck.results ; URL conservée pour le top 10 seulement. */
+/** Résultats compacts pour SeoRankCheck.results ; URL conservée pour le top 10 seulement (jamais `google.com/goto`). */
 export function toRankResults(parsed: ParsedSerp): RankResult[] {
   const out: RankResult[] = [];
   for (const o of parsed.organic) {
     if (!o.domain) continue;
-    out.push(o.rank <= TOP_WITH_URL && o.url ? [o.rank, o.domain, o.url] : [o.rank, o.domain]);
+    const cleanUrl = sanitizeRankedUrl(o.url);
+    out.push(o.rank <= TOP_WITH_URL && cleanUrl ? [o.rank, o.domain, cleanUrl] : [o.rank, o.domain]);
   }
   return out;
 }

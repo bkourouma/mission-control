@@ -3,7 +3,7 @@ import type { RankDevice, SerpFeature } from "@/lib/seo/rank-types";
 
 /**
  * Faux DataForSEO pour les tests de la collecte : un transport simulé (aucun réseau) qui tient un petit « serveur » en mémoire.
- * - task_post : crée des tâches (coût 0,006 $ chacune) avec leur étiquette ;
+ * - task_post : crée des tâches (coût 0,0066 $ chacune) avec leur étiquette ;
  * - tasks_ready : liste les tâches prêtes non encore lues ;
  * - task_get/advanced : réponse SERP réaliste (100 résultats naturels, éléments de page) ; la tâche est alors « lue ».
  * Pannes injectables : réponse perdue après création côté serveur, refus individuel d'un mot-clé, mise en attente des tâches.
@@ -111,7 +111,7 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, dateti
 
 export function createFakeDataForSeo(options: FakeDataForSeoOptions = {}): FakeDataForSeo {
   const ownDomain = options.ownDomain ?? "exemple.com";
-  const cost = options.costPerTask ?? 0.006;
+  const cost = options.costPerTask ?? 0.0066;
   const rankFor = options.rankFor ?? ((t: FakeTask) => (t.device === "desktop" ? 3 : 5));
   const tasks: FakeTask[] = [];
   const postBodies: FakeDataForSeo["postBodies"] = [];

@@ -20,6 +20,50 @@ export const COUNTRY_LOCATION_CODES: Record<string, number> = {
   it: 2380,
 };
 
+/** Domaine Google local (`se_domain`) associé à chaque pays courant pour imiter une recherche locale. */
+export const COUNTRY_SE_DOMAINS: Record<string, string> = {
+  ci: "google.ci",
+  fr: "google.fr",
+  sn: "google.sn",
+  ma: "google.co.ma",
+  tn: "google.tn",
+  dz: "google.dz",
+  cm: "google.cm",
+  be: "google.be",
+  ch: "google.ch",
+  ca: "google.ca",
+  us: "google.com",
+  gb: "google.co.uk",
+  de: "google.de",
+  es: "google.es",
+  it: "google.it",
+};
+
+/** Noms français des pays courants (affichage et contexte géographique IA). */
+export const COUNTRY_NAMES_FR: Record<string, string> = {
+  ci: "Côte d'Ivoire",
+  fr: "France",
+  sn: "Sénégal",
+  ma: "Maroc",
+  tn: "Tunisie",
+  dz: "Algérie",
+  cm: "Cameroun",
+  be: "Belgique",
+  ch: "Suisse",
+  ca: "Canada",
+  us: "États-Unis",
+  gb: "Royaume-Uni",
+  de: "Allemagne",
+  es: "Espagne",
+  it: "Italie",
+};
+
+const SE_DOMAIN_BY_LOCATION_CODE: Record<number, string> = Object.fromEntries(
+  Object.entries(COUNTRY_LOCATION_CODES)
+    .map(([iso, code]) => [code, COUNTRY_SE_DOMAINS[iso]])
+    .filter((entry): entry is [number, string] => typeof entry[1] === "string"),
+);
+
 /**
  * Langues couvertes par DataForSEO Labs (Google) pour les lieux de `COUNTRY_LOCATION_CODES`, d'après la liste publiée
  * « locations_and_languages_dataforseo_labs_2026_11_02.csv » (page « DataForSEO Labs › Locations and Languages »).
@@ -61,6 +105,33 @@ export function labsLanguageSupport(locationCode: number, languageCode: string):
 export function locationCodeForCountry(iso: string | null | undefined): number | undefined {
   if (!iso) return undefined;
   return COUNTRY_LOCATION_CODES[iso.trim().toLowerCase()];
+}
+
+/** Domaine Google local (`se_domain`) d'un pays (ex. `"ci"` → `"google.ci"`) ; undefined si inconnu. */
+export function seDomainForCountry(iso: string | null | undefined): string | undefined {
+  if (!iso) return undefined;
+  return COUNTRY_SE_DOMAINS[iso.trim().toLowerCase()];
+}
+
+/**
+ * Domaine Google local (`se_domain`) déduit d'un code de lieu DataForSEO (ex. `2384` → `"google.ci"`),
+ * avec repli sur le code pays du site (utile quand `locationCode` est un code de ville comme Abidjan).
+ */
+export function seDomainForLocationCode(
+  locationCode: number | null | undefined,
+  fallbackCountry?: string | null,
+): string | undefined {
+  if (typeof locationCode === "number" && Number.isInteger(locationCode) && locationCode > 0) {
+    const direct = SE_DOMAIN_BY_LOCATION_CODE[locationCode];
+    if (direct) return direct;
+  }
+  return seDomainForCountry(fallbackCountry);
+}
+
+/** Nom français d'un pays ISO (ex. `"ci"` → `"Côte d'Ivoire"`) ; undefined si inconnu. */
+export function countryNameFr(iso: string | null | undefined): string | undefined {
+  if (!iso) return undefined;
+  return COUNTRY_NAMES_FR[iso.trim().toLowerCase()];
 }
 
 /** Code langue ISO à 2 lettres depuis Site.language (« fr », « fr-CI », « en_US »…) ; « fr » par défaut. */

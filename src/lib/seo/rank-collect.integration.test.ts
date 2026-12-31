@@ -852,5 +852,7 @@ describe("code DataForSEO 40102 (No Search Results)", () => {
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => r.position === 1 && r.url === null)).toBe(true);
     expect(rows.every((r) => !r.results.includes("google.com/goto"))).toBe(true);
+    const serps = await db.prisma.serpCheck.findMany();
+    expect(serps.every((s) => !s.results.includes("google.com/goto"))).toBe(true);
   });
 });

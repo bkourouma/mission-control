@@ -1,3 +1,4 @@
+import { isGoogleHost } from "@/lib/dataforseo/domain";
 import type { ParsedBlock, ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import {
   TOP10_MAX_BLOCS,
@@ -64,11 +65,13 @@ export function analyserPageSerp(parsed: ParsedSerp): PageSerpTop10 {
   for (const o of parsed.organic ?? []) {
     if (top10.length >= TOP10_MAX_RESULTATS) break;
     if (!Number.isInteger(o.rank) || o.rank < 1 || o.rank > TOP10_MAX_RESULTATS) continue;
-    if (!o.domain && !o.url) continue;
+    const rawUrl = texte(o.url, TOP10_MAX_URL);
+    const url = rawUrl && !isGoogleHost(rawUrl) ? rawUrl : null;
+    if (!o.domain && !url) continue;
     top10.push({
       position: o.rank,
       domaine: domaineNormalise(o.domain),
-      url: texte(o.url, TOP10_MAX_URL),
+      url,
       titre: texte(o.title, TOP10_MAX_TITRE),
       extrait: texte(o.description, TOP10_MAX_EXTRAIT),
       rangAbsolu: o.absoluteRank ?? null,

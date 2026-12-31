@@ -145,7 +145,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
         websiteName: str(item.website_name),
         title: rawTitle,
       });
-      const entry: ParsedOrganic = { rank, absoluteRank: num(item.rank_absolute), domain, url, title: rawTitle };
+      const entry: ParsedOrganic = { rank, absoluteRank: num(item.rank_absolute), domain, url: sanitizeRankedUrl(url), title: rawTitle };
       const description = (str(item.description) ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION).trim();
       if (description) entry.description = description;
       organic.push(entry);

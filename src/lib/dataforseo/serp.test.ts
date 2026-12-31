@@ -368,7 +368,7 @@ describe("serp.getTask et analyse", () => {
     );
     const { client } = makeClient(t);
     const parsed = await client.serp.getTask("goto-1");
-    expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud" });
+    expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud", url: null });
     expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
     expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: null });
     expect(toRankResults(parsed)).toEqual([

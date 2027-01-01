@@ -574,8 +574,8 @@ export async function linkPullRequest(
     reviewState?: ReviewState | null;
     hasConflicts?: boolean | null;
     fixState?: FixState | null;
-    /** null : le commit testé n'est plus celui de la PR. */
-    integrationSha?: null;
+    /** PENDING : la PR a reçu un commit depuis son dernier essai. */
+    integrationState?: IntegrationState | null;
   },
 ): Promise<Recommendation> {
   assertTracking(pr);
@@ -588,7 +588,7 @@ export async function linkPullRequest(
     ...(pr.reviewState !== undefined ? { reviewState: pr.reviewState } : {}),
     ...(pr.hasConflicts !== undefined ? { hasConflicts: pr.hasConflicts } : {}),
     ...(pr.fixState !== undefined ? { fixState: pr.fixState } : {}),
-    ...(pr.integrationSha !== undefined ? { integrationSha: pr.integrationSha } : {}),
+    ...(pr.integrationState !== undefined ? { integrationState: pr.integrationState } : {}),
   });
 }
 

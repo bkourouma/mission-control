@@ -93,14 +93,14 @@ export interface BlockersAuditInfo {
   stale: boolean;
 }
 
-/** Blocage d'une PR née d'un audit ou d'une alerte, franchissable avec l'accord explicite d'une personne. */
+/** Blocage franchissable avec l'accord explicite d'une personne. */
 export interface PublicationOverride {
   /**
-   * `preview_missing` : la PR corrige un blocage ouvert, il ne lui manque qu'un site d'essai sans nouvelle erreur ; `preview_outdated` :
-   * il en existe un, mais rien ne prouve qu'il porte sur le commit actuel de la PR ; `unrelated_errors` : la PR ne corrige aucun des
-   * blocages ouverts de la page.
+   * `preview_missing` : la PR corrige un blocage ouvert, il ne lui manque qu'un site d'essai sans nouvelle erreur ; `preview_unproven` :
+   * il en existe un, mais le commit testé est inconnu ; `preview_outdated` : le dernier essai porte sur un autre commit que celui de la PR
+   * (toute PR de code) ; `unrelated_errors` : la PR, née d'un audit ou d'une alerte, ne corrige aucun des blocages ouverts de la page.
    */
-  reason: "preview_missing" | "preview_outdated" | "unrelated_errors";
+  reason: "preview_missing" | "preview_unproven" | "preview_outdated" | "unrelated_errors";
   /** Un site d'essai sans nouvelle erreur a contrôlé le commit de la PR. */
   previewChecked: boolean;
   /** Erreurs déjà en ligne que la PR ne corrige pas et que l'accord laisserait passer. */

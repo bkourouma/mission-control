@@ -168,7 +168,9 @@ export function buildPublicationGateView(
       summary: report.override
         ? report.override.reason === "unrelated_errors"
           ? "Cette PR ne corrige aucun de ces problèmes déjà en ligne : elle ne sera pas fusionnée automatiquement."
-          : "Cette PR doit corriger un problème de la page, mais rien ne prouve qu'un site d'essai l'a contrôlée dans sa version actuelle."
+          : report.override.reason === "preview_outdated"
+            ? "Cette PR a reçu un commit depuis son dernier essai : un nouvel essai est attendu avant de la fusionner."
+            : "Cette PR doit corriger un problème de la page, mais rien ne prouve qu'un site d'essai l'a contrôlée dans sa version actuelle."
         : "Ces problèmes empêchent de fusionner la proposition de modification (PR).",
       blockers,
       warnings,

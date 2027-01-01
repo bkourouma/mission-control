@@ -427,7 +427,7 @@ describe("verdicts d'intégration", () => {
     expect(await row(id)).toMatchObject({ status: "READY_TO_MERGE", integrationState: "PREVIEW_READY", previewUrl: "https://preview.example.com", integrationBranch: "integration/2026-10-27" });
     expect((await apply(snap([], [entry()]))).updated).toBe(0);
   });
-  it("commit testé : enregistré avec le verdict, effacé au commit suivant, inconnu s'il n'est pas transmis ou illisible", async () => {
+  it("commit testé : enregistré avec le verdict, gardé (essai en attente) au commit suivant, inconnu s'il n'est pas transmis ou illisible", async () => {
     const [a, b] = ["a".repeat(40), "b".repeat(40)];
     const { id } = await prepare("PR_OPEN");
     const sha = async () => (await row(id)).integrationSha;
@@ -435,7 +435,8 @@ describe("verdicts d'intégration", () => {
     expect(await sha()).toBe(a);
     expect((await apply(snap([pr({ headSha: a })], [entry({ heads: { 8: a } })]))).updated).toBe(0);
     await apply(snap([pr({ headSha: b })]));
-    expect(await sha()).toBeNull();
+    expect(await row(id)).toMatchObject({ integrationState: "PENDING", integrationSha: a });
+    expect((await apply(snap([pr({ headSha: b })]))).updated).toBe(0);
     await apply(snap([], [entry({ verdict: "NEEDS_FIX", heads: { 8: b } })]));
     expect(await row(id)).toMatchObject({ integrationState: "PREVIEW_FAILED", integrationSha: b });
     for (const heads of [undefined, { 9: b }, { 8: "pas un commit" }, "n'importe quoi"]) {

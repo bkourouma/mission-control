@@ -1836,7 +1836,7 @@ model SeoRecommendation {
   integrationState  String? // PENDING | MERGED | CONFLICT | BUILD_FAILED | PREVIEW_READY | PREVIEW_FAILED
   previewUrl        String? // site lancé pour le test, hors production
   integrationBranch String? // branche d'intégration où la PR a été réunie pour le test
-  integrationSha    String? // commit de tête de la PR testé pour integrationState ; NULL = inconnu, ou la PR a reçu un autre commit depuis
+  integrationSha    String? // commit de tête de la PR au dernier essai ; NULL = jamais transmis (ancien relais)
   lastError         String?
   dismissReason     String? // motif saisi au rejet (500 caractères au plus), effacé à la réouverture
   seenCount         Int            @default(1)

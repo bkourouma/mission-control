@@ -5,8 +5,9 @@
  * Relie `SeoRecommendation` / `SeoEvidence` à `evaluatePublicationBlockers` (PR-4) en gérant l'exception des PR correctrices
  * (issues d'un constat d'audit ou d'une alerte) dont la prévisualisation locale (`smoke.mjs`) est verte.
  *
- * Il ne s'appuie que sur les preuves enregistrées : il ne lit ni le site ni GitHub. Une prévisualisation ne prouve quelque chose que pour
- * le commit testé (`integrationSha`) : inconnu (ancien relais, nouveau commit) ou différent de `headSha`, elle est tenue pour périmée.
+ * Il ne s'appuie que sur les preuves enregistrées : il ne lit ni le site ni GitHub. Un essai ne vaut que pour le
+ * commit testé (`integrationSha`) : s'il n'est plus celui de la PR, toute PR de code attend un nouvel essai ; s'il n'a jamais été transmis
+ * (ancien relais), seule une PR qui passerait grâce à sa prévisualisation est retenue.
  */
 import { prisma } from "@/lib/db";
 import { maskAndClip } from "@/lib/seo/superviseur/masque";
@@ -14,7 +15,7 @@ import type { IntegrationState, Recommendation, RecommendationStatus } from "@/l
 import { unblockAdvice } from "./advice";
 import { CORRECTIVE_SOURCES, evaluatePublicationBlockers, isWholeSiteBlock, resolveTargetUrl } from "./blockers";
 import { loadSiteEvidence, siteOriginOf, type SiteEvidence } from "./site-evidence";
-import type { PublicationBlockersReport } from "./types";
+import type { BlockerItem, PublicationBlockersReport, PublicationOverride } from "./types";
 
 /** Statuts PR ouverts sur lesquels le détail expose le garde-fou technique avant fusion. */
 export const PR_GATE_STATUSES: readonly RecommendationStatus[] = [
@@ -97,7 +98,7 @@ export function isPreviewGreenForAuditFix(integrationState: IntegrationState | n
 export interface PublicationGateOptions {
   /** Horloge de l'appelant, pour juger l'ancienneté de l'audit. */
   now?: Date;
-  /** Commit de tête de la PR lu à l'instant sur GitHub. À fournir pour fusionner ; absent pour un simple affichage. */
+  /** Commit de tête de la PR lu à l'instant sur GitHub. À fournir pour fusionner ; absent à l'affichage, qui se fie à l'état `PENDING`. */
   headSha?: string;
   /** Preuves du site déjà lues pour plusieurs recommandations. */
   evidence?: SiteEvidence;
@@ -105,7 +106,7 @@ export interface PublicationGateOptions {
 
 /**
  * Évalue les blocages techniques avant fusion d'une recommandation de code. Renvoie `null` s'il n'y a rien à évaluer : autre type que
- * `CODE`, ou aucune page précise et aucun échec du site d'essai (cet échec bloque même sans page).
+ * `CODE`, ou aucune page précise et aucun défaut du site d'essai (en échec ou périmé, il bloque même sans page).
  */
 export async function evaluateRecommendationPublicationGate(
   rec: RecommendationForGate,
@@ -115,11 +116,14 @@ export async function evaluateRecommendationPublicationGate(
   const pageUrl = rec.pageUrl?.trim() || null;
   const buildFailed = rec.integrationState === "BUILD_FAILED";
   const previewFailed = rec.integrationState === "PREVIEW_FAILED";
-  if (!pageUrl && !buildFailed && !previewFailed) return null;
+  const testedSha = rec.integrationSha?.toLowerCase() ?? null;
+  // PENDING avec un commit testé : le suivi a vu la PR recevoir un autre commit depuis l'essai.
+  const outdated =
+    testedSha !== null && (rec.integrationState === "PENDING" || (options.headSha !== undefined && testedSha !== options.headSha.toLowerCase()));
+  if (!pageUrl && !buildFailed && !previewFailed && !outdated) return null;
 
   const previewGreen = isPreviewGreenForAuditFix(rec.integrationState);
-  const testedSha = rec.integrationSha?.toLowerCase() ?? null;
-  const previewValidated = previewGreen && testedSha !== null && (options.headSha === undefined || testedSha === options.headSha.toLowerCase());
+  const previewValidated = previewGreen && testedSha !== null && !outdated;
   const fixesCheckIds = pageUrl ? await extractFixedCheckIds(rec) : [];
   const evaluate = (previewOk: boolean): Promise<PublicationBlockersReport> =>
     pageUrl
@@ -133,7 +137,7 @@ export async function evaluateRecommendationPublicationGate(
       : Promise.resolve({ blocked: false, blockers: [], warnings: [], resolvedByPr: [] });
   const report = await evaluate(previewValidated);
 
-  if (previewFailed || buildFailed) {
+  if ((previewFailed || buildFailed) && !outdated) {
     const fallbackMessage = buildFailed
       ? "Le site d'essai de cette PR n'a pas pu être construit ou démarré."
       : "Le site d'essai (prévisualisation) de cette PR présente des erreurs.";
@@ -158,25 +162,34 @@ export async function evaluateRecommendationPublicationGate(
     };
   }
 
-  // PR née d'un audit ou d'une alerte : une personne peut passer outre, sauf si tout le site est fermé à Google.
-  if (report.blocked && CORRECTIVE_SOURCES.includes(rec.source)) {
+  const override = await pageOverride();
+  if (!outdated) return override ? { ...report, override } : report;
+
+  const retest: BlockerItem = {
+    source: "preflight",
+    severity: "error",
+    code: "preview_outdated",
+    message: "Nouvel essai attendu sur le dernier commit : le site d'essai de la PR a contrôlé un commit plus ancien.",
+    ...(pageUrl ? { pageUrl } : {}),
+  };
+  const accepted = report.blocked ? override : { reason: "preview_outdated" as const, previewChecked: false, errors: [] };
+  return { ...report, blocked: true, inconclusive: false, blockers: [retest, ...report.blockers], ...(accepted ? { override: accepted } : {}) };
+
+  /** PR née d'un audit ou d'une alerte : une personne peut passer outre les problèmes de la page, sauf si tout le site est fermé à Google. */
+  async function pageOverride(): Promise<PublicationOverride | null> {
+    if (!report.blocked || !CORRECTIVE_SOURCES.includes(rec.source)) return null;
     const withPreview = !previewValidated && fixesCheckIds.length > 0 ? await evaluate(true) : null;
     if (withPreview && !withPreview.blocked) {
       const fixed = new Set(withPreview.resolvedByPr.map((b) => `${b.code}\u0000${b.message}`));
       return {
-        ...report,
-        override: {
-          reason: previewGreen ? "preview_outdated" : "preview_missing",
-          previewChecked: false,
-          errors: report.blockers.filter((b) => !fixed.has(`${b.code}\u0000${b.message}`)),
-        },
+        reason: outdated ? "preview_outdated" : previewGreen ? "preview_unproven" : "preview_missing",
+        previewChecked: false,
+        errors: report.blockers.filter((b) => !fixed.has(`${b.code}\u0000${b.message}`)),
       };
     }
-    if (!report.blockers.some(isWholeSiteBlock)) {
-      return { ...report, override: { reason: "unrelated_errors", previewChecked: previewValidated, errors: report.blockers } };
-    }
+    if (report.blockers.some(isWholeSiteBlock)) return null;
+    return { reason: "unrelated_errors", previewChecked: previewValidated, errors: report.blockers };
   }
-  return report;
 }
 
 /** État « contrôle impossible » : la fusion reste refusée, sans accuser la page. */

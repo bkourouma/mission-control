@@ -121,7 +121,7 @@ function publicationBlockedAlerts(items: readonly AttentionItem[], names: Readon
     if (group.length === 1) return { key, kind: "seo-autopilot", text: attentionAlertText({ item: group[0], siteName, verifierReason: null, appUrl }) };
     const hidden = group.length - GROUP_MAX_TITLES;
     const text = [
-      `${reasonIcon("PUBLICATION_BLOCKED")} ${whatsappText(siteName, SITE_MAX)} — ${group.length} PR bloquées depuis 3 jours par un problème de leur page : à regarder`,
+      `${reasonIcon("PUBLICATION_BLOCKED")} ${whatsappText(siteName, SITE_MAX)} — ${group.length} PR bloquées depuis 3 jours par leur page ou leur site d'essai : à regarder`,
       ...group.slice(0, GROUP_MAX_TITLES).map((i) => `• « ${whatsappText(i.title, TITLE_MAX)} »`),
       ...(hidden > 0 ? [`… et ${hidden} ${plural(hidden, "autre", "autres")}`] : []),
       supervisorLink(appUrl, group[0].siteId),

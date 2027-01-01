@@ -64,7 +64,7 @@ export const AUTOPILOT_RULES = [
   "VERIFIER_REFUSED",
   "CI_NOT_GREEN",
   "NOT_MERGEABLE", // conflit, brouillon, revue demandée…
-  "PUBLICATION_BLOCKED", // problème technique ouvert sur la page visée, ou site d'essai en échec
+  "PUBLICATION_BLOCKED", // problème technique ouvert sur la page visée, ou site d'essai en échec ou à refaire
   "MERGE_IN_FLIGHT", // une autre fusion du même dépôt n'est pas encore en ligne
   "DEPLOY_UNHEALTHY", // le déploiement précédent du dépôt n'est pas sain
   "MERGE_TOKEN_MISSING",
@@ -778,7 +778,7 @@ export const ATTENTION_REASON_LABELS: Record<AttentionReason, string> = {
   CI_FAILING: "Les contrôles automatiques échouent toujours : à regarder",
   MERGE_CONFLICT: "Conflit avec la version en ligne : à résoudre",
   MERGE_REFUSED: "GitHub a refusé la fusion : à regarder",
-  PUBLICATION_BLOCKED: "Fusion bloquée depuis 3 jours par un problème de la page : à regarder",
+  PUBLICATION_BLOCKED: "Fusion bloquée depuis 3 jours par un problème de la page ou du site d'essai : à regarder",
   MERGE_TOKEN_MISSING: "Aucun jeton de fusion n'est configuré : à renseigner",
   DEPLOY_FAILED: "Le déploiement a échoué : retour arrière lancé",
   DEPLOY_TIMEOUT: "Le déploiement n'est pas terminé dans le délai : à regarder",

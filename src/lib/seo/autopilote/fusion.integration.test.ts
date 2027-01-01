@@ -1117,6 +1117,7 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
         sourceRef: "canonical-to-noindex",
         pageUrl: "https://exemple.com/tarifs",
         integrationState,
+        integrationSha: null, // jamais essayée
       });
       recos.push(reco);
       const assessment = await f.assessRecommendationMerge(reco.id, deps);
@@ -1156,10 +1157,10 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     expect((await shown()).resolvedByPr).toHaveLength(1);
     expect((await run({ github: port })).processed).toBe(0);
     await relay(SHA_B, []);
-    expect((await reload(reco.id)).integrationState).toBe("PREVIEW_READY");
+    expect(await reload(reco.id)).toMatchObject({ integrationState: "PENDING", integrationSha: SHA });
     expect((await run({ github: port })).processed).toBe(0);
     expect(fns.mergePullRequest).not.toHaveBeenCalled();
-    expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", message: expect.stringMatching(/commit actuel/) }] });
+    expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", message: expect.stringMatching(/Nouvel essai attendu sur le dernier commit/) }] });
     // Le bandeau n'annonce plus de correction.
     expect(await shown()).toMatchObject({ blocked: true, resolvedByPr: [], override: { reason: "preview_outdated" } });
 
@@ -1170,6 +1171,75 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     await relay(SHA_B, [verdict({ 7: SHA_B })]);
     expect((await run({ github: port })).processed).toBe(1);
     expect(fns.mergePullRequest).toHaveBeenCalledWith("acme/exemple", 7, { sha: SHA_B, method: "squash" });
+  });
+
+  describe("page sans blocage : le dernier essai doit porter sur le commit de tête", () => {
+    const SHA_B = "b".repeat(40);
+    const pageUrl = "https://exemple.com/tarifs";
+    const relay = async (integrations: unknown[] = []) => {
+      const { applyPrSnapshot, prSnapshotSchema } = await import("../superviseur/pr-status");
+      const pr = (number: number) => ({ repo: "acme/exemple", number, url: `https://github.com/acme/exemple/pull/${number}`, branch: `claude/seo-${number}`, state: "OPEN", status: "READY_TO_MERGE", headSha: SHA_B });
+      return applyPrSnapshot(prSnapshotSchema.parse({ version: 1, pullRequests: [pr(7), pr(8)], integrations }), { now: () => NOW });
+    };
+    const verdict = (value = "READY_TO_MERGE") => ({ repo: "acme/exemple", branch: "claude/integration", verdict: value, pullRequests: [7, 8], heads: { 7: SHA_B, 8: SHA_B } });
+    const portB = () => makePort({ 7: liveOk({ headSha: SHA_B }), 8: liveOk({ number: 8, headSha: SHA_B }) });
+    const mk = (siteId: string, pr: number, extra: Record<string, unknown> = {}) =>
+      mkReco(siteId, pr, { source: "IDEA", pageUrl, ciState: "SUCCESS", integrationState: "PREVIEW_READY", ...extra }, { verifiedHeadSha: SHA_B });
+
+    it("commit testé connu et différent : attend un nouvel essai, avec ou sans page visée ; accord explicite en manuel ; l'essai refait débloque", async () => {
+      const site = await mkSite();
+      const recos = [await mk(site.id, 7), await mk(site.id, 8, { pageUrl: null })];
+      const { fns, port } = portB();
+      const deps = { origine: "HUMAN" as const, now: NOW, env: ENV, github: port };
+      // Avant même que le suivi ait vu le commit B (état encore PREVIEW_READY), puis après.
+      for (const state of ["PREVIEW_READY", "PENDING"]) {
+        for (const r of recos) {
+          expect((await reload(r.id)).integrationState).toBe(state);
+          expect(await f.assessRecommendationMerge(r.id, deps)).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", message: expect.stringMatching(/Nouvel essai attendu/) }] });
+          expect(await f.mergeRecommendationNow(r.id, deps)).toMatchObject({ merged: false, code: "CONFIRMATION_REQUISE" });
+        }
+        expect((await run({ github: port })).processed).toBe(0);
+        await relay();
+      }
+      const lines = await events("MERGE_BLOCKED");
+      expect(lines.map((x) => x.recommendationId).sort()).toEqual(recos.map((r) => r.id).sort());
+      for (const x of lines) expect(x).toMatchObject({ rule: "PUBLICATION_BLOCKED", message: expect.stringMatching(/Nouvel essai attendu sur le dernier commit/) });
+
+      // Nouvel essai en échec : toujours bloquée, et plus franchissable.
+      await relay([verdict("NEEDS_FIX")]);
+      expect(await f.assessRecommendationMerge(recos[0].id, deps)).toMatchObject({ ok: false, code: "BLOQUE" });
+      expect(fns.mergePullRequest).not.toHaveBeenCalled();
+
+      await relay([verdict()]);
+      expect((await run({ github: port })).processed).toBe(1);
+      expect(fns.mergePullRequest).toHaveBeenCalledWith("acme/exemple", 7, { sha: SHA_B, method: "squash" });
+    });
+
+    it("commit testé jamais transmis (ancien relais) : fusion automatique comme avant, même après un nouveau commit", async () => {
+      const site = await mkSite();
+      const reco = await mk(site.id, 7, { integrationSha: null });
+      const { port } = portB();
+      await relay([{ ...verdict(), heads: undefined }]);
+      await relay();
+      expect(await reload(reco.id)).toMatchObject({ integrationState: "PREVIEW_READY", integrationSha: null });
+      expect((await run({ github: port })).processed).toBe(1);
+    });
+
+    it("relais muet : une personne est appelée après 3 jours, et un essai tardif débloque la PR", async () => {
+      const site = await mkSite();
+      const reco = await mk(site.id, 7);
+      const { port } = portB();
+      const day = (d: number) => f.runAutoMerge({ now: new Date(NOW.getTime() + d * 86_400_000) }, { env: ENV, github: port });
+      await relay();
+      for (const d of [0, 1, 2]) await day(d);
+      expect((await e.getRecState(reco.id))?.attentionReason).toBeNull();
+      await day(3);
+      expect((await e.getRecState(reco.id))?.attentionReason).toBe("PUBLICATION_BLOCKED");
+      expect((await events("ATTENTION_RAISED"))[0].message).toMatch(/^Bloquée depuis .*Nouvel essai attendu/);
+      await relay([verdict()]);
+      expect((await day(4)).processed).toBe(1);
+      expect((await e.getRecState(reco.id))?.attentionReason).toBeNull();
+    });
   });
 
   it("PR correctrice sans site d'essai : l'accord nomme les autres erreurs en ligne, pas celle qu'elle corrige", async () => {

@@ -288,8 +288,8 @@ async function applyToRecommendation(row: RecommendationRow, pr: PullRequestEntr
   const finalStatus = allSteps.length ? allSteps[allSteps.length - 1] : status;
 
   const diff: MoveExtra = trackingDiff(row, trackingTarget(pr, level));
-  // Nouveau commit : le verdict du site d'essai enregistré ne vaut plus pour cette PR.
-  if (pr.headSha && row.integrationSha && row.integrationSha !== pr.headSha) diff.integrationSha = null;
+  // Nouveau commit : un nouvel essai est attendu. `integrationSha` garde le commit du dernier essai.
+  if (pr.headSha && row.integrationSha && row.integrationSha !== pr.headSha && row.integrationState !== "PENDING") diff.integrationState = "PENDING";
   const wanted = status === "FAILED" ? undefined : desiredError(pr, level, finalStatus);
   let lastError: string | null | undefined;
   if (wanted === null) lastError = row.lastError?.startsWith(PREFIX) ? null : undefined;

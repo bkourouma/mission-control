@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { filterRows, sortRows, toCsv } from "@/components/seo/ui/data-table-logic";
 import type { OverviewRow } from "@/lib/seo/rank-metrics-types";
 import { buildColumns } from "./keywords-table";
+import { rowSuspectText } from "./logic";
 
 const r = (id: string, position: number | null, checked = true): OverviewRow =>
   ({ keywordId: id, query: id, tags: [], position, checked, competitorPositions: {}, features: [], ownFeatures: [] }) as unknown as OverviewRow;
@@ -61,5 +62,12 @@ describe("même requête suivie dans deux lieux : lieu visible, exporté et cher
   it("tri par lieu possible et stable entre les deux lignes d'une requête", () => {
     const sorted = sortRows(rows, columns, { key: "place", direction: "asc" });
     expect(sorted.map((x) => x.keywordId)).toEqual(["k2", "k1", "k3"]);
+  });
+
+  it("mention textuelle « À confirmer » pour les relevés SUSPECT uniquement", () => {
+    expect(rowSuspectText({ checked: true, status: "SUSPECT" })).toBe("À confirmer");
+    expect(rowSuspectText({ checked: true, status: "OK" })).toBeNull();
+    expect(rowSuspectText({ checked: false, status: "SUSPECT" })).toBeNull();
+    expect(rowSuspectText({ checked: true })).toBeNull();
   });
 });

@@ -106,6 +106,38 @@ describe("loadRankData", () => {
     expect(pairs[1]).toMatchObject({ position: 7, previousPosition: 6, previousWeek: "2026-10-05" });
   });
 
+  it("statuts ERREUR et SUSPECT/PENDING mis en pending ; SUSPECT/UNCONFIRMED_CAP et OK/CONFIRMED exposent status et confirmStatus", async () => {
+    const site = await seedSite(t);
+    const kErr = await keyword(site.id, "en-erreur");
+    const kPend = await keyword(site.id, "suspect-pending");
+    const kCap = await keyword(site.id, "suspect-cap");
+    const kConf = await keyword(site.id, "confirme");
+    const kSkipErr = await keyword(site.id, "erreur-passee");
+
+    await check(site.id, kErr.id, "2026-10-12", 4);
+    await check(site.id, kErr.id, "2026-10-19", null, { status: "ERREUR", statusReason: "degraded_serp", confirmStatus: "PENDING" });
+
+    await check(site.id, kPend.id, "2026-10-12", 3);
+    await check(site.id, kPend.id, "2026-10-19", null, { status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING" });
+
+    await check(site.id, kCap.id, "2026-10-12", 3);
+    await check(site.id, kCap.id, "2026-10-19", null, { status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "UNCONFIRMED_CAP" });
+
+    await check(site.id, kConf.id, "2026-10-12", 3);
+    await check(site.id, kConf.id, "2026-10-19", null, { status: "OK", statusReason: "confirmed_null", confirmStatus: "CONFIRMED", confirmedAt: new Date("2026-10-19T12:00:00Z") });
+
+    await check(site.id, kSkipErr.id, "2026-10-05", 6);
+    await check(site.id, kSkipErr.id, "2026-10-12", null, { status: "ERREUR", statusReason: "empty_serp", confirmStatus: "EXPIRED" });
+    await check(site.id, kSkipErr.id, "2026-10-19", 7, { status: "OK", confirmStatus: "NONE" });
+
+    const { pairs, pending } = await data.loadRankData(site.id, OPTS);
+    expect([...pending].sort()).toEqual([`${kErr.id}|mobile`, `${kPend.id}|mobile`].sort());
+    expect(pairs.map((p) => p.query)).toEqual(["confirme", "erreur-passee", "suspect-cap"]);
+    expect(pairs.find((p) => p.query === "confirme")).toMatchObject({ status: "OK", confirmStatus: "CONFIRMED", position: null, previousPosition: 3 });
+    expect(pairs.find((p) => p.query === "suspect-cap")).toMatchObject({ status: "SUSPECT", confirmStatus: "UNCONFIRMED_CAP", position: null, previousPosition: 3 });
+    expect(pairs.find((p) => p.query === "erreur-passee")).toMatchObject({ status: "OK", confirmStatus: "NONE", position: 7, previousPosition: 6, previousWeek: "2026-10-05" });
+  });
+
   it("mot-clé nouveau : hasPrevious faux ; non classé : position nulle", async () => {
     const site = await seedSite(t);
     const a = await keyword(site.id, "ancien");

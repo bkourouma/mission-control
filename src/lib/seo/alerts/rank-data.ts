@@ -18,7 +18,7 @@
 import { prisma } from "@/lib/db";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { shiftDays } from "@/lib/seo/period";
-import { parseRankResults, parseTags, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
+import { isRankCheckStatus, isRankConfirmStatus, parseRankResults, parseTags, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
 import { normalizeDomain, pendingKey, priorityPairs, type CompetitorRanks, type RankPair, type RankReading } from "./rank-rules";
 import type { AlertRuleDevice } from "./types";
 
@@ -59,6 +59,8 @@ interface CheckRow {
   weekStart: string;
   position: number | null;
   url: string | null;
+  status: string;
+  confirmStatus: string;
 }
 
 /** Rangs des concurrents dans un `results` décodé ; null si le relevé n'a aucun résultat enregistré. */
@@ -134,7 +136,7 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
     rows.push(
       ...(await prisma.seoRankCheck.findMany({
         where: { siteId, keywordId: { in: ids.slice(i, i + CHUNK) }, device: { in: [...DEVICES] }, weekStart: { gte: since } },
-        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, url: true },
+        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, url: true, status: true, confirmStatus: true },
       })),
     );
   }
@@ -143,13 +145,16 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
   const currentWeek = new Map<string, string>();
   for (const r of rows) if (r.weekStart > (currentWeek.get(r.device) ?? "")) currentWeek.set(r.device, r.weekStart);
 
-  // Les relevés inexploitables sont retirés des listes, mais le couple (mot-clé, appareil) reste connu : il attend un relevé.
+  // Les relevés inexploitables (`ERREUR`, `SUSPECT` en attente de confirmation `:cf`, ou sans résultats lus) sont retirés des
+  // listes, mais le couple (mot-clé, appareil) reste connu : il passe en `pending` en attendant un relevé exploitable.
   const unread = await unreadCheckIds(rows);
+  const isUnusable = (r: CheckRow): boolean =>
+    r.status === "ERREUR" || (r.status === "SUSPECT" && r.confirmStatus === "PENDING") || unread.has(r.id);
   const byKeywordDevice = new Map<string, CheckRow[]>();
   for (const r of rows) {
     const key = `${r.keywordId}\u0000${r.device}`;
     const list = byKeywordDevice.get(key) ?? [];
-    if (!unread.has(r.id)) list.push(r);
+    if (!isUnusable(r)) list.push(r);
     byKeywordDevice.set(key, list);
   }
 
@@ -182,6 +187,8 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
       position: current.position,
       previousPosition: previous?.position ?? null,
       url: current.url,
+      status: isRankCheckStatus(current.status) ? current.status : "OK",
+      confirmStatus: isRankConfirmStatus(current.confirmStatus) ? current.confirmStatus : "NONE",
       history: readingsUpTo(usable, week),
       // Autre appareil : même mot-clé, même lieu que le relevé courant, jusqu'à la semaine courante de CET appareil.
       otherDevice: readingsUpTo(

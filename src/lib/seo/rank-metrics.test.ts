@@ -110,6 +110,46 @@ describe("weeklyIndicators", () => {
     expect(weeklyIndicators(ds)[0].checked).toBe(1);
     expect(weeklyIndicators(makeDataset({ keywords: [{ id: "a" }], points: [] }))).toEqual([]);
   });
+
+  it("exclut les relevés status = ERREUR des moyennes, visibilité, variations et séries, et expose status/confirmStatus sur OverviewRow", () => {
+    const base = makeDataset({
+      keywords: [{ id: "a", volume: 1000 }, { id: "b", volume: 1000 }],
+      points: [
+        ["a", "2026-10-12", 2],
+        ["b", "2026-10-12", 4],
+        ["a", "2026-10-19", 2],
+        ["b", "2026-10-19", null],
+      ],
+    });
+    const withError = {
+      ...base,
+      points: base.points.map((p) =>
+        p.keywordId === "b" && p.weekStart === "2026-10-19"
+          ? { ...p, status: "ERREUR" as const, confirmStatus: "PENDING" as const }
+          : { ...p, status: "OK" as const, confirmStatus: "NONE" as const },
+      ),
+    };
+    const weekly = weeklyIndicators(withError);
+    // Semaine du 19 : seul « a » (pos 2) compte, le relevé ERREUR de « b » est exclu !
+    expect(weekly[1]).toMatchObject({ week: "2026-10-19", checked: 1, ranked: 1, observedAveragePosition: 2 });
+
+    const landscape = buildLandscapeView(withError);
+    // « b » retombe sur son dernier relevé OK dans la période (10-12, pos 4) -> aucun faux unrankedCount dû à ERREUR !
+    expect(landscape.unrankedCount).toBe(0);
+    expect(landscape.observedAveragePosition).toBe(3);
+
+    const withSuspect = {
+      ...base,
+      points: base.points.map((p) =>
+        p.keywordId === "b" && p.weekStart === "2026-10-19"
+          ? { ...p, status: "SUSPECT" as const, confirmStatus: "PENDING" as const }
+          : { ...p, status: "OK" as const, confirmStatus: "NONE" as const },
+      ),
+    };
+    const overview = buildOverviewView(withSuspect, new Map(), { proposals: [] });
+    expect(overview.rows.find((r) => r.keywordId === "b")).toMatchObject({ status: "SUSPECT", confirmStatus: "PENDING" });
+    expect(overview.rows.find((r) => r.keywordId === "a")).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+  });
 });
 
 describe("buildLandscapeView", () => {

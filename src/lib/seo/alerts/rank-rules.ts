@@ -11,7 +11,7 @@
  * Une chute de position, une sortie du top 10 ou un dépassement dû au recul du site ne donnent une alerte que si la baisse est
  * vue sur un second relevé : l'autre appareil la même semaine, ou le même appareil deux relevés de suite (`assessDecline`).
  */
-import { NOT_RANKED_POSITION } from "@/lib/seo/rank-types";
+import { NOT_RANKED_POSITION, type RankCheckStatus, type RankConfirmStatus } from "@/lib/seo/rank-types";
 import {
   competitorAheadKey,
   customAlertKey,
@@ -57,6 +57,10 @@ export interface RankPair {
   previousPosition: number | null;
   /** Page classée (relevé courant). */
   url: string | null;
+  /** Statut de collecte du relevé courant (« OK » | « SUSPECT »). Absent = « OK ». */
+  status?: RankCheckStatus;
+  /** État de confirmation automatique (`:cf`) du relevé courant. Absent = « NONE ». */
+  confirmStatus?: RankConfirmStatus;
   /**
    * Rangs des concurrents suivis. Absent = non chargés. `previous` null = relevé précédent sans données exploitables
    * (aucun résultat enregistré) : on ne peut alors pas affirmer que le concurrent n'était pas devant.

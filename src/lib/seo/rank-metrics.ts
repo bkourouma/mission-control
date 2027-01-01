@@ -35,6 +35,7 @@ import {
   hasTarget,
   impressionDemandOf,
   isRelativeTarget,
+  isUsableRankPoint,
   moveOf,
   normalizeUrl,
   pathKey,
@@ -129,7 +130,7 @@ function demandField(volume: number | null, demand: number | null | undefined): 
 export function weeklyIndicators(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): WeeklyIndicators[] {
   const idx = buildIndex(ds);
   const ctr = ctrOfDataset(ds);
-  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   return withShareOfVoice(weeklySeries(points, idx.volumeOf, { ctr, demandOf: idx.demandOf }), points, idx, ds, competitorRanks, ctr);
 }
 
@@ -422,7 +423,7 @@ function bestKeywordsOf(
  */
 export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): LandscapeView {
   const { idx, win, sel, ctr } = frame(ds);
-  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const series = all.filter((w) => win.weeks.includes(w.week));
   const previousSeries = all.filter((w) => win.previousWeeks.includes(w.week));
@@ -562,7 +563,7 @@ export function buildOverviewView(
   competitorRanks: readonly CompetitorRanks[] = [],
 ): OverviewView {
   const { idx, win, sel, ctr } = frame(ds);
-  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const selById = new Map(sel.map((s) => [s.keyword.id, s]));
   const asOf = asOfOf(ds);
@@ -629,6 +630,8 @@ export function buildOverviewView(
       carried: s.point.weekStart !== win.endWeek,
       previousWeek: s.previous?.weekStart ?? null,
       otherDevice: otherDevice(keyword.id),
+      ...(s.point.status ? { status: s.point.status } : {}),
+      ...(s.point.confirmStatus ? { confirmStatus: s.point.confirmStatus } : {}),
     };
   });
 

@@ -15,7 +15,7 @@
  * - « variation » / « gain » en places : POSITIF = le site monte (previousPosition − position) ;
  * - l'unité d'un relevé est la semaine (`weekStart` = lundi) : une « période » est un ensemble de semaines.
  */
-import type { FeatureHolders, KeywordIntent, IsoDay, PositionBucketId, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
+import type { FeatureHolders, KeywordIntent, IsoDay, PositionBucketId, RankCheckStatus, RankConfirmStatus, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
 import type { PeriodState } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 
@@ -181,6 +181,10 @@ export interface RankPoint {
    * (si `features` n'est pas vide) : voir `holdersKnown` dans rank-feature-holders.ts.
    */
   featureHolders?: FeatureHolders;
+  /** Statut de collecte du relevé (« OK » | « ERREUR » | « SUSPECT »). Absent = « OK » (rétrocompatibilité). */
+  status?: RankCheckStatus;
+  /** État de confirmation automatique (`:cf`) du relevé. Absent = « NONE ». */
+  confirmStatus?: RankConfirmStatus;
 }
 
 /** Métriques d'un mot-clé (SeoKeywordMetric), champs inconnus = null. */
@@ -574,6 +578,10 @@ export interface OverviewRow {
    * pour le trafic estimé parce que le volume de recherche est inconnu. Absent ou null = non utilisée (volume connu, ou aucune impression).
    */
   impressionDemand?: number | null;
+  /** Statut de collecte du dernier relevé affiché (« OK » | « SUSPECT »). Absent = « OK ». */
+  status?: RankCheckStatus;
+  /** État de confirmation automatique (`:cf`) du dernier relevé affiché. */
+  confirmStatus?: RankConfirmStatus;
 }
 
 export interface OverviewView {

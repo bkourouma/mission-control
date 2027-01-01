@@ -24,6 +24,8 @@ describe("empreinte d'un site", () => {
     ["semaine de relevé", { lastRankWeek: "2026-10-26" }],
     ["avancement de la collecte de la semaine", { lastRankWeekChecks: 41 }],
     ["relevé refait sur place", { lastRankCheckAt: new Date("2026-10-20T08:00:00Z") }],
+    ["confirmation :cf datée", { lastRankConfirmedAt: new Date("2026-10-20T09:00:00Z") }],
+    ["statut ou confirmStatus d'un relevé", { lastRankStatusSummary: "OK:CONFIRMED:1,OK:NONE:39" }],
     ["audit", { lastAuditId: "a2" }],
     ["fin d'audit", { lastAuditFinishedAt: new Date("2026-10-19T08:00:00Z") }],
     ["jour Search Console", { lastGscDate: "2026-10-18" }],

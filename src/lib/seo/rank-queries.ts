@@ -50,6 +50,8 @@ import { ownPlaceLabel, sitePlaceName, type SitePlaceInput } from "@/lib/seo/ran
 import {
   UNKNOWN_LOCATION_CODE,
   isKeywordIntent,
+  isRankCheckStatus,
+  isRankConfirmStatus,
   otherDeviceOf,
   parseRankResults,
   parseFeatureHolders,
@@ -146,7 +148,7 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
     }),
     prisma.seoRankCheck.groupBy({
       by: ["device", "locationCode"],
-      where: { siteId: site.id },
+      where: { siteId: site.id, status: { not: "ERREUR" } },
       _count: { _all: true },
       _max: { weekStart: true, checkedAt: true },
       _min: { weekStart: true },
@@ -305,8 +307,8 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
     keywords.length === 0
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
-          where: { siteId: site.id, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
-          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true },
+          where: { siteId: site.id, status: { not: "ERREUR" }, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
+          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true, status: true, confirmStatus: true },
           orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
         }),
     keywords.length === 0
@@ -333,6 +335,8 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       features: c.features === "[]" ? [] : parseSerpFeatures(c.features),
       ownFeatures: c.ownFeatures === "[]" ? [] : parseSerpFeatures(c.ownFeatures),
       featureHolders: c.featureHolders === "{}" ? {} : parseFeatureHolders(c.featureHolders),
+      status: isRankCheckStatus(c.status) ? c.status : "OK",
+      confirmStatus: isRankConfirmStatus(c.confirmStatus) ? c.confirmStatus : "NONE",
     });
   }
 
@@ -452,7 +456,7 @@ export async function loadCompetitorPositions(ctx: RankContext, keywordIds: stri
   if (domains.length === 0 || week === null || keywordIds.length === 0) return out;
   const wanted = new Set(keywordIds);
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId: ctx.site.id, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: week },
+    where: { siteId: ctx.site.id, status: { not: "ERREUR" }, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: week },
     select: { keywordId: true, results: true },
   });
   for (const row of rows) {
@@ -473,7 +477,7 @@ export async function loadCompetitorRanks(ctx: RankContext, keywordIds: readonly
   if (domains.length === 0 || weeks.length === 0 || keywordIds.length === 0) return [];
   const wanted = new Set(keywordIds);
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId: ctx.site.id, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: { in: [...weeks] } },
+    where: { siteId: ctx.site.id, status: { not: "ERREUR" }, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: { in: [...weeks] } },
     select: { keywordId: true, weekStart: true, results: true },
   });
   const out: CompetitorRanks[] = [];
@@ -617,7 +621,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       where: { seoSiteId: { in: ids }, status: "TRACKED" },
       select: { id: true, seoSiteId: true, query: true, tags: true, page: true, locationCode: true, languageCode: true, source: true },
     }),
-    prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids } }, _max: { weekStart: true } }),
+    prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids }, status: { not: "ERREUR" } }, _max: { weekStart: true } }),
   ]);
   const siteById = new Map(sites.map((s) => [s.id, s]));
   // Les relevés orphelins (siteId nul, site supprimé) ne sont jamais comptés pour un site.
@@ -631,7 +635,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
     globalStart === undefined
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
-          where: { siteId: { in: [...startBySite.keys()] }, weekStart: { gte: globalStart } },
+          where: { siteId: { in: [...startBySite.keys()] }, status: { not: "ERREUR" }, weekStart: { gte: globalStart } },
           select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true },
         }),
     keywordRows.length === 0

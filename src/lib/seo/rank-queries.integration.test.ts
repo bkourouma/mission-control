@@ -673,4 +673,36 @@ describe("fraîcheur et autre appareil (affichage honnête des positions)", () =
     expect(row).toMatchObject({ checkedAt: MOBILE_AT.toISOString(), ageDays: 2, stale: false });
     expect(row?.otherDevice).toMatchObject({ device: "desktop", checked: true });
   });
+
+  it("exclut les lignes status = ERREUR des requêtes Positions/Bloc et expose status/confirmStatus pour SUSPECT", async () => {
+    const site = await addSite("Qualite");
+    await db.prisma.seoKeyword.createMany({
+      data: [
+        { id: "q-ok", siteId: site.id, seoSiteId: site.id, siteDomain: "qualite.com", query: "mot ok", status: "TRACKED" },
+        { id: "q-err", siteId: site.id, seoSiteId: site.id, siteDomain: "qualite.com", query: "mot erreur", status: "TRACKED" },
+        { id: "q-sus", siteId: site.id, seoSiteId: site.id, siteDomain: "qualite.com", query: "mot suspect", status: "TRACKED" },
+      ],
+    });
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        { siteId: site.id, keywordId: "q-ok", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: 2, url: "https://qualite.com/ok", status: "OK", confirmStatus: "NONE" },
+        { siteId: site.id, keywordId: "q-err", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: null, url: null, status: "ERREUR", statusReason: "empty_serp", confirmStatus: "PENDING" },
+        { siteId: site.id, keywordId: "q-sus", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: null, url: null, status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING" },
+      ],
+    });
+
+    const ctx = (await q.loadRankContext(site.id, new URLSearchParams(), NOW))!;
+    const ds = await q.loadRankDataset(ctx);
+    expect(ds.points.map((p) => p.keywordId).sort()).toEqual(["q-ok", "q-sus"]);
+    expect(ds.points.find((p) => p.keywordId === "q-sus")).toMatchObject({ status: "SUSPECT", confirmStatus: "PENDING" });
+
+    const overview = await q.loadOverviewView(ctx);
+    expect(overview.rows.find((r) => r.keywordId === "q-err")).toMatchObject({ checked: false, position: null });
+    expect(overview.rows.find((r) => r.keywordId === "q-sus")).toMatchObject({ checked: true, position: null, status: "SUSPECT", confirmStatus: "PENDING" });
+    expect(overview.rows.find((r) => r.keywordId === "q-ok")).toMatchObject({ checked: true, position: 2, status: "OK", confirmStatus: "NONE" });
+
+    const block = (await q.loadSiteRankBlocks([site.id], NOW)).get(site.id)!;
+    // q-err est exclu : 2 relevés retenus (q-ok et q-sus), position observée moyenne = 2
+    expect(block).toMatchObject({ checkedKeywords: 2, observedAveragePosition: 2 });
+  });
 });

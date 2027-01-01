@@ -14,6 +14,10 @@ export interface FingerprintParts {
   lastRankWeekChecks: number;
   /** Dernière écriture parmi les relevés de cette semaine : un relevé refait sur place change l'empreinte. */
   lastRankCheckAt: Date | null;
+  /** Dernière confirmation `:cf` parmi les relevés de cette semaine : une confirmation réévalue aussitôt les alertes. */
+  lastRankConfirmedAt?: Date | null;
+  /** Répartition des statuts de collecte et confirmation de la semaine courante (`status:confirmStatus:count,...`). */
+  lastRankStatusSummary?: string | null;
   /** Dernier audit terminé avec succès : identifiant et fin. */
   lastAuditId: string | null;
   lastAuditFinishedAt: Date | null;
@@ -49,6 +53,8 @@ export function buildFingerprint(p: FingerprintParts): string {
     p.lastRankWeek,
     p.lastRankWeekChecks,
     t(p.lastRankCheckAt),
+    t(p.lastRankConfirmedAt ?? null),
+    p.lastRankStatusSummary ?? null,
     p.lastAuditId,
     t(p.lastAuditFinishedAt),
     p.lastGscDate,

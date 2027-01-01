@@ -123,6 +123,14 @@ describe("seoAlertsTick", () => {
     await tick.seoAlertsTick({ now: NOW });
     expect(m.rank).toHaveBeenCalledTimes(++calls);
 
+    // Une confirmation :cf (changement status / confirmStatus / confirmedAt même sans changement de checkedAt) réévalue aussitôt.
+    await t.db.prisma.seoRankCheck.updateMany({
+      where: { siteId: site.id, keywordId: kw.id },
+      data: { status: "OK", confirmStatus: "CONFIRMED", confirmedAt: NOW },
+    });
+    await tick.seoAlertsTick({ now: NOW });
+    expect(m.rank).toHaveBeenCalledTimes(++calls);
+
     await t.db.prisma.siteCompetitor.create({ data: { siteId: site.id, domain: "rival.com" } });
     await tick.seoAlertsTick({ now: NOW });
     expect(m.rank).toHaveBeenCalledTimes(++calls);

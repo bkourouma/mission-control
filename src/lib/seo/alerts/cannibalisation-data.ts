@@ -74,12 +74,12 @@ export async function loadCannibalisationSeries(siteId: string): Promise<SerieCa
   }
 
   const oldest = changes.reduce((min, c) => (c.date < min ? c.date : min), changes[0]!.date);
-  const rows: Array<{ id: number; keywordId: string; device: string; locationCode: number; weekStart: string; position: number | null; url: string | null }> = [];
+  const rows: Array<{ id: number; keywordId: string; device: string; locationCode: number; weekStart: string; position: number | null; url: string | null; status: string; confirmStatus: string }> = [];
   for (let i = 0; i < withChanges.length; i += CHUNK) {
     rows.push(
       ...(await prisma.seoRankCheck.findMany({
         where: { siteId, keywordId: { in: withChanges.slice(i, i + CHUNK) }, device: { in: [...DEVICES] }, weekStart: { gte: oldest } },
-        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, url: true },
+        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, url: true, status: true, confirmStatus: true },
       })),
     );
   }
@@ -95,7 +95,15 @@ export async function loadCannibalisationSeries(siteId: string): Promise<SerieCa
       .map((c) => ({ date: c.date, pageAvant: c.pageAvant, pageApres: c.pageApres, positionAvant: c.positionAvant, positionApres: c.positionApres }));
     if (changements.length === 0) continue;
     const releves: ReleveCannibalisation[] = rows
-      .filter((r) => r.keywordId === keywordId && r.device === device && r.locationCode === locationCode && !unread.has(r.id))
+      .filter(
+        (r) =>
+          r.keywordId === keywordId &&
+          r.device === device &&
+          r.locationCode === locationCode &&
+          r.status !== "ERREUR" &&
+          !(r.status === "SUSPECT" && r.confirmStatus === "PENDING") &&
+          !unread.has(r.id),
+      )
       .map((r) => ({ weekStart: r.weekStart, position: r.position, url: r.url }));
     series.push({ keywordId, query: keyword.query, device, targetPage: keyword.page!.trim(), releves, changements });
   }

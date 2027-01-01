@@ -28,10 +28,13 @@ describe("serp.postTasks", () => {
       keyword: "mot 0",
       location_code: 2384,
       language_code: "fr",
+      se_domain: "google.ci",
       device: "desktop",
       os: "windows",
       depth: 100,
       priority: 1,
+      resolve_goto_urls: true,
+      resolve_poisoned_results: true,
     });
     expect(res.posted).toHaveLength(250);
     expect(res.capReached).toBe(false);
@@ -290,7 +293,52 @@ describe("serp.getTask et analyse", () => {
     await expect(client.serp.getTask("z")).rejects.toMatchObject({ code: "unexpected" });
   });
 
-  it("résout le vrai domaine derrière google.com/goto et google.com/url", async () => {
+  it("code 40102 (No Search Results) : renvoie une SERP vide non réessayable sans erreur", async () => {
+    const t = mockTransport(() =>
+      envelope([
+        {
+          id: "empty-40102",
+          status_code: 40102,
+          status_message: "No Search Results.",
+          cost: 0,
+          data: { keyword: "requete introuvable xyz", location_code: 2384, language_code: "fr", device: "mobile" },
+          result: null,
+        },
+      ]),
+    );
+    const { client } = makeClient(t);
+    const parsed = await client.serp.getTask("empty-40102");
+    expect(parsed).toMatchObject({
+      taskId: "empty-40102",
+      keyword: "requete introuvable xyz",
+      locationCode: 2384,
+      languageCode: "fr",
+      device: "mobile",
+      organic: [],
+      features: [],
+      featureDomains: {},
+      totalResults: 0,
+      statusCode: 40102,
+      resolvedOrganicCount: 0,
+      gotoCount: 0,
+      gotoRatio: 0,
+    });
+  });
+
+  it("postTasks : omet se_domain pour un code de lieu inconnu et honore un seDomain explicite", async () => {
+    const t = mockTransport((req) => postHandler(req.body));
+    const { client } = makeClient(t);
+    await client.serp.postTasks([
+      { keyword: "mot inconnu", locationCode: 999999, languageCode: "fr", device: "desktop" },
+      { keyword: "mot abidjan", locationCode: 1010646, languageCode: "fr", device: "mobile", seDomain: "google.ci" },
+    ]);
+    const body = t.calls[0]!.body as Array<Record<string, unknown>>;
+    expect("se_domain" in body[0]!).toBe(false);
+    expect(body[0]).toMatchObject({ resolve_goto_urls: true, resolve_poisoned_results: true });
+    expect(body[1]).toMatchObject({ se_domain: "google.ci", resolve_goto_urls: true, resolve_poisoned_results: true });
+  });
+
+  it("résout le vrai domaine derrière google.com/goto et google.com/url sans jamais stocker google.com/goto en URL classée", async () => {
     const t = mockTransport(() =>
       envelope([
         {
@@ -324,9 +372,54 @@ describe("serp.getTask et analyse", () => {
     );
     const { client } = makeClient(t);
     const parsed = await client.serp.getTask("goto-1");
-    expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud" });
+    expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud", url: null });
     expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
-    expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: "https://www.google.com/goto?url=CAESnwEBxCJF" });
+    expect(parsed.resolvedOrganicCount).toBe(2);
+    // Le site de chaque lien est connu : aucune perte d'information, même si l'adresse exacte du premier manque.
+    expect(parsed.gotoCount).toBe(0);
+    expect(parsed.gotoRatio).toBe(0);
+    expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: null });
+    expect(toRankResults(parsed)).toEqual([
+      [2, "immotopia.cloud"],
+      [4, "cliniquepro.ci", "https://cliniquepro.ci/blog"],
+    ]);
+  });
+
+  it("compteurs qualité : resolvedOrganicCount exclut les noms sans TLD et google.com, gotoRatio mesure les /goto non résolus", async () => {
+    const t = mockTransport(() =>
+      envelope([
+        {
+          id: "quality-1",
+          status_code: 20000,
+          result: [
+            {
+              items: [
+                { type: "organic", rank_group: 1, domain: "immotopia.cloud", url: "https://immotopia.cloud/syndic", title: "ImmoTopia" },
+                { type: "organic", rank_group: 2, domain: "google.com", url: "https://www.google.com/goto?url=CAES1", website_name: "ZenAPI", title: "ZenAPI" },
+                { type: "organic", rank_group: 3, domain: "google.com", url: "https://www.google.com/goto?url=CAES2", breadcrumb: "https://blocimo.ci › app", title: "Blocimo" },
+                { type: "organic", rank_group: 4, domain: "google.com", url: "https://www.google.com/goto?url=CAES3", title: "Inconnu" },
+              ],
+            },
+          ],
+        },
+      ]),
+    );
+    const { client } = makeClient(t);
+    const parsed = await client.serp.getTask("quality-1");
+    // Item 1 (immotopia.cloud) et item 3 (blocimo.ci via breadcrumb) ont un domaine TLD valide ; item 2 ("ZenAPI" sans TLD) et item 4 ("") non.
+    expect(parsed.resolvedOrganicCount).toBe(2);
+    expect(parsed.gotoCount).toBe(2);
+    expect(parsed.gotoRatio).toBeCloseTo(0.5, 6);
+    expect(parsed.pagesCount).toBeUndefined();
+  });
+
+  it("40106 (résultats partiels) : résultats gardés, code et nombre de pages signalés ; sans résultat, page vide", async () => {
+    const item = { type: "organic", rank_group: 1, domain: "immotopia.cloud", url: "https://immotopia.cloud/", title: "ImmoTopia" };
+    const answer = (result: unknown) => mockTransport(() => envelope([{ id: "partial-1", status_code: 40106, status_message: "Partial", cost: 0, result }]));
+    const parsed = await makeClient(answer([{ pages_count: 2, items: [item] }])).client.serp.getTask("partial-1");
+    expect(parsed).toMatchObject({ statusCode: 40106, pagesCount: 2 });
+    expect(parsed.organic).toHaveLength(1);
+    expect(await makeClient(answer(null)).client.serp.getTask("partial-1")).toMatchObject({ statusCode: 40106, organic: [], resolvedOrganicCount: 0 });
   });
 });
 

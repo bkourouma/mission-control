@@ -86,7 +86,7 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
                       </span>
                       <span className="min-w-0 flex-1 basis-48 font-medium break-words">{k.query}</span>
                       <span className="text-xs text-muted-foreground">
-                        {k.urls.length} pages en concurrence · position <PositionValue position={k.position} className="text-foreground" />
+                        {k.urls.length} pages en concurrence · position <PositionValue position={k.position} note={k.positionNote} className="text-foreground" />
                       </span>
                       <span className="text-xs text-muted-foreground" title={impressionDemandTitle(k.impressionDemand) ?? undefined}>
                         Volume {k.volume === null ? "—" : formatCount(k.volume)} · trafic en jeu {k.estimatedTraffic === null ? "—" : `${formatCount(k.estimatedTraffic)}/mois`}

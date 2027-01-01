@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DataForSeoApiError,
   DataForSeoNotConfiguredError,
+  countryNameFr,
   createDataForSeoClient,
   createFetchTransport,
   createMemorySpendLedger,
@@ -15,6 +16,8 @@ import {
   locationCodeForCountry,
   monthKey,
   normalizeDomain,
+  seDomainForCountry,
+  seDomainForLocationCode,
   translateApiError,
   tryCreateDataForSeoClient,
 } from "./index";
@@ -31,9 +34,10 @@ describe("identifiants et configuration", () => {
   });
 
   it("estimateurs de coût", () => {
-    expect(estimateSerpTasksCost(1, 100)).toBe(0.006);
-    expect(estimateSerpTasksCost(1, 11)).toBe(0.0012);
-    expect(estimateSerpTasksCost(250)).toBe(1.5);
+    expect(estimateSerpTasksCost(1, 100)).toBe(0.0066);
+    expect(estimateSerpTasksCost(1, 100, { resolvePoisoned: false })).toBe(0.006);
+    expect(estimateSerpTasksCost(1, 11)).toBe(0.0018);
+    expect(estimateSerpTasksCost(250)).toBe(1.65);
     expect(estimateLabsCost(100)).toBe(0.024);
     expect(estimateLabsCost(0)).toBe(0.012);
   });
@@ -132,6 +136,17 @@ describe("lieux et langues", () => {
     expect(languageCodeFor("fr-CI")).toBe("fr");
     expect(languageCodeFor("EN_us")).toBe("en");
     expect(languageCodeFor(undefined)).toBe("fr");
+    expect(seDomainForCountry("CI")).toBe("google.ci");
+    expect(seDomainForCountry("fr")).toBe("google.fr");
+    expect(seDomainForCountry("zz")).toBeUndefined();
+    expect(seDomainForCountry(null)).toBeUndefined();
+    expect(seDomainForLocationCode(2384)).toBe("google.ci");
+    expect(seDomainForLocationCode(1003596, "ci")).toBe("google.ci");
+    expect(seDomainForLocationCode(999999)).toBeUndefined();
+    expect(countryNameFr("CI")).toBe("Côte d'Ivoire");
+    expect(countryNameFr("fr")).toBe("France");
+    expect(countryNameFr("zz")).toBeUndefined();
+    expect(countryNameFr(null)).toBeUndefined();
   });
 
   it("locations.list (gratuit, rien d'enregistré)", async () => {
@@ -162,7 +177,12 @@ describe("traduction des erreurs", () => {
 
   it.each([
     [401, undefined, "auth", false],
-    [200, 40101, "auth", false],
+    [200, 40100, "auth", false],
+    [200, 40101, "engine_error", true],
+    [200, 40103, "task_failed", false],
+    [200, 40401, "not_found", false],
+    [200, 40403, "not_found", false],
+    [200, 40102, "no_results", false],
     [402, undefined, "balance", false],
     [200, 40200, "balance", false],
     [429, undefined, "rate_limit", true],

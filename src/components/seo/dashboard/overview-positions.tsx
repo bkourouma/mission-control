@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import Link from "next/link";
 import { KeyRound, Hourglass } from "lucide-react";
 import { formatRelativeFr } from "@/components/seo/search-console/logic";
@@ -69,6 +70,18 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
       </OverviewPanel>
     );
   }
+  if (block.state === "NOT_MEASURED") {
+    return (
+      <OverviewPanel {...panel}>
+        <OverviewNotice icon={Hourglass} title="Dernier relevé non mesuré">
+          <p>
+            {excludedLabel(block.excludedCount)}. Les résultats de Google n&apos;ont pas été lus assez loin ; les chiffres reviendront au prochain relevé.
+          </p>
+        </OverviewNotice>
+        <Sparkline values={block.sparkline} height={44} label="Visibilité, semaines mesurées" />
+      </OverviewPanel>
+    );
+  }
   if (block.state !== "OK") return null;
 
   return (
@@ -104,13 +117,18 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
           ) : (
             "—"
           )}
+          {block.excludedCount ? <span className="block text-xs font-normal text-muted-foreground">{excludedLabel(block.excludedCount)}</span> : null}
         </Stat>
-        {block.estimatedTraffic !== null && (
-          <Stat label="Trafic estimé" help="Visites par mois que ces positions devraient apporter. C'est une estimation, pas une mesure.">
-            {formatCount(block.estimatedTraffic)}
-            <span className="text-xs font-normal text-muted-foreground"> visites / mois</span>
-          </Stat>
-        )}
+        <Stat label="Trafic estimé" help="Visites par mois que ces positions devraient apporter. C'est une estimation, pas une mesure.">
+          {block.estimatedTraffic === null ? (
+            "—"
+          ) : (
+            <>
+              {formatCount(block.estimatedTraffic)}
+              <span className="text-xs font-normal text-muted-foreground"> visites / mois</span>
+            </>
+          )}
+        </Stat>
         <Stat label="Top 3 / Top 10" help="Nombre de mots-clés classés dans les 3 et dans les 10 premières places.">
           {formatCount(block.top3)} / {formatCount(block.top10)}
           <span className="block text-xs font-normal text-muted-foreground">

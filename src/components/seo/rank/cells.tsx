@@ -2,9 +2,18 @@ import { NOT_RANKED_LABEL, RANK_DEVICE_LABELS, SERP_FEATURE_LABELS, type RankDev
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { cn } from "@/lib/utils";
 
+/** Explication d'un libellé de relevé incertain. */
+export function positionNoteTitle(note: string): string {
+  if (note === "À confirmer") return "Variation inhabituelle détectée : une vérification automatique est planifiée.";
+  if (note === "Non confirmé") return "Relevé non vérifié : plafond de vérifications atteint ou délai dépassé.";
+  return "La page de résultats lue était incomplète : l'absence du site au-delà de ce rang n'est pas établie.";
+}
+
 /** Position d'un site : « 3 » ; « Hors top 100 » si non classé (jamais « >100 » ni « 100 ») ; « pas relevé » si `checked` est faux. Utilisable côté serveur et client. */
-export function PositionValue({ position, checked = true, className }: { position: number | null; checked?: boolean; className?: string }) {
+export function PositionValue({ position, checked = true, note, className }: { position: number | null; checked?: boolean; note?: string; className?: string }) {
   if (!checked) return <span className={cn("text-muted-foreground", className)}>pas relevé</span>;
+  // Absence non établie : le libellé du relevé remplace « Hors top 100 ».
+  if (position === null && note) return <span className={cn("text-muted-foreground", className)} title={positionNoteTitle(note)}>{note}</span>;
   if (position === null) {
     return (
       <span className={cn("text-muted-foreground", className)} title="Non classé dans les 100 premiers résultats relevés">

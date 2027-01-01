@@ -8,13 +8,19 @@ import {
   ALERT_SEVERITIES,
   ALERT_SEVERITY_LABELS,
   ALERT_STATUSES,
+  isAlertKindDisabled,
   type AlertDetailValue,
+  type AlertRuleDevice,
   type AlertSeverity,
   type AlertStatus,
+  type AlertSwitchKey,
   type SeoAlertDto,
   type SeoAlertKind,
+  type SiteAlertSettings,
 } from "@/lib/seo/alerts/types";
+import { weekLabel } from "@/lib/seo/alerts/week-label";
 import { indexationDetailHref } from "@/lib/seo/indexation/labels";
+import { RANK_DEVICE_PARAM_VALUES, RANK_PARAMS } from "@/lib/seo/rank-metrics-types";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { AlertsFilter } from "./api-types";
 
@@ -27,12 +33,13 @@ export type KindChoice = SeoAlertKind | "all";
 export type SeverityChoice = AlertSeverity | "all";
 export type PeriodChoice = "7" | "30" | "90" | "all";
 
-/** État des quatre listes déroulantes (« all » = pas de filtre). */
+/** État des quatre listes déroulantes (« all » = pas de filtre) et de l'option d'affichage des types désactivés. */
 export interface AlertsFilterState {
   status: StatusChoice;
   kind: KindChoice;
   severity: SeverityChoice;
   period: PeriodChoice;
+  includeDisabled?: boolean;
 }
 
 export const DEFAULT_FILTER_STATE: AlertsFilterState = { status: "OPEN", kind: "all", severity: "all", period: "30" };
@@ -48,6 +55,18 @@ export const KIND_FILTER_OPTIONS: { value: KindChoice; label: string }[] = [
   { value: "all", label: "Tous" },
   ...ALERT_KINDS.map((k) => ({ value: k as KindChoice, label: ALERT_KIND_LABELS[k] })),
 ];
+
+/** Options du filtre « Type », enrichies de la mention « (désactivée) » pour les types coupés dans les réglages du site. */
+export function kindFilterOptions(settings?: Pick<SiteAlertSettings, "enabled" | AlertSwitchKey> | null): { value: KindChoice; label: string }[] {
+  if (!settings) return KIND_FILTER_OPTIONS;
+  return [
+    { value: "all", label: "Tous" },
+    ...ALERT_KINDS.map((k) => ({
+      value: k as KindChoice,
+      label: isAlertKindDisabled(k, settings) ? `${ALERT_KIND_LABELS[k]} (désactivée)` : ALERT_KIND_LABELS[k],
+    })),
+  ];
+}
 
 export const SEVERITY_FILTER_OPTIONS: { value: SeverityChoice; label: string }[] = [
   { value: "all", label: "Toutes" },
@@ -72,6 +91,7 @@ export function toAlertsFilter(state: AlertsFilterState): AlertsFilter {
   if (state.status !== "all") filter.status = state.status;
   if (state.kind !== "all") filter.kind = state.kind;
   if (state.severity !== "all") filter.severity = state.severity;
+  if (state.includeDisabled) filter.includeDisabled = true;
   return filter;
 }
 
@@ -146,6 +166,12 @@ function isHomeAddress(raw: string | undefined): boolean {
   }
 }
 
+/** Ajoute `?appareil=mobile|ordinateur` aux liens vers les écrans Positions (aligné sur `parseRankSettingsInput`). */
+function withPositionDevice(href: string, device: AlertRuleDevice | undefined): string {
+  if (!device) return href;
+  return `${href}?${RANK_PARAMS.device}=${RANK_DEVICE_PARAM_VALUES[device]}`;
+}
+
 /** Où aller pour traiter l'alerte. Une page en erreur pointe vers la page elle-même si son adresse est un lien sûr. */
 export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, siteId: string): AlertLink {
   const base = `/seo/${encodeURIComponent(siteId)}`;
@@ -157,7 +183,7 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
       return { href: `${base}/trafic`, label: "Voir le trafic", external: false };
     case "cannibalisation":
       // Écran des pages qui se disputent un même mot-clé : même sujet, le plus utile pour vérifier l'hypothèse.
-      return { href: `${base}/positions/cannibalisation`, label: "Voir la cannibalisation", external: false };
+      return { href: withPositionDevice(`${base}/positions/cannibalisation`, alert.detail.device), label: "Voir la cannibalisation", external: false };
     case "new_blocking_issue":
       return { href: `${base}/audit/problemes`, label: "Voir les problèmes", external: false };
     case "page_not_indexed":
@@ -172,7 +198,7 @@ export function alertObjectLink(alert: Pick<SeoAlertDto, "kind" | "detail">, sit
       return { href: `${base}/audit`, label: "Ouvrir l'audit", external: false };
     }
     default:
-      return { href: `${base}/positions/vue-ensemble`, label: "Voir les positions", external: false };
+      return { href: withPositionDevice(`${base}/positions/vue-ensemble`, alert.detail.device), label: "Voir les positions", external: false };
   }
 }
 
@@ -214,20 +240,32 @@ export function absoluteDateLabel(iso: string): string {
   return Number.isNaN(d.getTime()) ? "—" : ABSOLUTE.format(d);
 }
 
+/** Date lisible d'une semaine ISO (AAAA-MM-JJ), ex. « 12 octobre 2026 ». */
+export const weekDateLabel = weekLabel;
+
+/** Anciens textes enregistrés (« semaine du 2026-12-21 ») : date mise en français à l'affichage, la donnée n'est pas modifiée. */
+export function readableWeeks(text: string): string {
+  return text.replace(/(semaine du )(\d{4}-\d{2}-\d{2})/gi, (_, prefix: string, iso: string) => prefix + weekLabel(iso));
+}
+
 // ─────────────────────────────────────────────────────────────
 // Avant / après
 // ─────────────────────────────────────────────────────────────
 
 const NUMBER = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
 
-/** Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. */
+/**
+ * Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. Une position
+ * (unité « place ») est un rang, pas une quantité : « 1re place », « 8e place ».
+ */
 export function formatDetailValue(value: AlertDetailValue | undefined, unit?: string): string {
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "oui" : "non";
   const text = typeof value === "number" ? NUMBER.format(value) : value;
   if (!unit) return text;
   if (unit === "%") return `${text} %`;
-  // Accord de l'unité : « 1 place », « 5 places » (inchangée si elle finit déjà par s ou x).
+  if (unit === "place" && typeof value === "number") return `${text}${value === 1 ? "re" : "e"} place`;
+  // Accord de l'unité : « 1 clic », « 5 clics » (inchangée si elle finit déjà par s ou x).
   const many = typeof value === "number" && Math.abs(value) >= 2 && !/[sx]$/.test(unit);
   return `${text} ${many ? `${unit}s` : unit}`;
 }
@@ -240,13 +278,39 @@ export interface BeforeAfter {
 /** Texte des deux côtés d'un « avant → après » ; null s'il n'y a ni avant ni après à montrer. */
 export function beforeAfterText(d: { before?: AlertDetailValue; after?: AlertDetailValue; unit?: string }): BeforeAfter | null {
   if (d.before === undefined && d.after === undefined) return null;
-  return { before: formatDetailValue(d.before, d.unit), after: formatDetailValue(d.after, d.unit) };
+  const text = (v: AlertDetailValue | undefined) => (v === null && d.unit === "place" ? "Hors top 100" : formatDetailValue(v, d.unit));
+  return { before: text(d.before), after: text(d.after) };
+}
+
+/** Texte de la dernière position observée (`detail.current`) lorsqu'elle diffère de `detail.after` ; null sinon. */
+export function currentDetailText(d: { after?: AlertDetailValue; current?: AlertDetailValue; unit?: string }): string | null {
+  if (d.current === undefined || d.current === d.after) return null;
+  if (d.current === null && d.unit === "place") return "Hors top 100";
+  return formatDetailValue(d.current, d.unit);
+}
+
+/** Aperçu compact des premiers mots-clés d'une alerte groupée (`position_drop_batch`), ou null s'il n'y en a aucun. */
+export function batchKeywordsPreview(items: SeoAlertDto["detail"]["items"], max = 5): string | null {
+  if (!items || items.length === 0) return null;
+  const shown = items.slice(0, max).map((i) => i.query ?? i.label);
+  const rest = items.length - shown.length;
+  return rest > 0 ? `${shown.join(", ")} +${rest} autre${rest > 1 ? "s" : ""}` : shown.join(", ");
 }
 
 /** Y a-t-il quelque chose à déplier pour cette alerte ? */
 export function hasDetail(alert: Pick<SeoAlertDto, "detail">): boolean {
   const d = alert.detail;
-  return beforeAfterText(d) !== null || !!d.device || !!d.page || !!d.keyword || !!d.note || (d.items?.length ?? 0) > 0;
+  return (
+    beforeAfterText(d) !== null ||
+    d.current !== undefined ||
+    !!d.device ||
+    !!d.page ||
+    !!d.targetPage ||
+    !!d.url ||
+    !!d.keyword ||
+    !!d.note ||
+    (d.items?.length ?? 0) > 0
+  );
 }
 
 export const DEVICE_LABELS = { desktop: "Ordinateur", mobile: "Mobile" } as const;

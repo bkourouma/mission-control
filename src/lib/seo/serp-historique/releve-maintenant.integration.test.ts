@@ -54,8 +54,8 @@ describe("releverTop10Maintenant", () => {
     const fake = createFakeDataForSeo();
     const r = await go(fake);
     expect(r.statut).toBe("devis");
-    expect(r.devis).toMatchObject({ taches: 2, coutUnitaireUsd: 0.006, coutTotalUsd: 0.012, appareils: ["desktop", "mobile"], motCle: "audit seo", depasseLePlafond: false });
-    expect(r.message).toBe("Devis : 2 tâches (ordinateur et mobile), ≈ 0,012 $. Confirmez pour lancer.");
+    expect(r.devis).toMatchObject({ taches: 2, coutUnitaireUsd: 0.0066, coutTotalUsd: 0.0132, appareils: ["desktop", "mobile"], motCle: "audit seo", depasseLePlafond: false });
+    expect(r.message).toBe("Devis : 2 tâches (ordinateur et mobile), ≈ 0,013 $. Confirmez pour lancer.");
     expect(r.reponse).toMatchObject({ dryRun: true, tasks: 2 });
     expect(fake.calls.taskPost).toBe(0);
     expect(await markers()).toHaveLength(0);
@@ -64,16 +64,16 @@ describe("releverTop10Maintenant", () => {
   it("devis à 1 appareil puis à 2 : tâches 1 puis 2, coût exact (appareils dédoublonnés)", async () => {
     const fake = createFakeDataForSeo();
     const un = await go(fake, { appareils: ["mobile"] });
-    expect(un.devis).toMatchObject({ taches: 1, coutTotalUsd: 0.006, appareils: ["mobile"] });
-    expect(un.message).toBe("Devis : 1 tâche (mobile), ≈ 0,006 $. Confirmez pour lancer.");
+    expect(un.devis).toMatchObject({ taches: 1, coutTotalUsd: 0.0066, appareils: ["mobile"] });
+    expect(un.message).toBe("Devis : 1 tâche (mobile), ≈ 0,0066 $. Confirmez pour lancer.");
     const deux = await go(fake, { appareils: ["mobile", "desktop", "mobile"] });
-    expect(deux.devis).toMatchObject({ taches: 2, coutTotalUsd: 0.012, appareils: ["desktop", "mobile"] });
+    expect(deux.devis).toMatchObject({ taches: 2, coutTotalUsd: 0.0132, appareils: ["desktop", "mobile"] });
     expect(fake.calls.taskPost).toBe(0);
   });
 
   it("confirmation fausse : toujours un devis, aucun envoi", async () => {
     const fake = createFakeDataForSeo();
-    const r = await go(fake, { confirmeUsd: 0.006 });
+    const r = await go(fake, { confirmeUsd: 0.0066 });
     expect(r.statut).toBe("devis");
     expect(r.message).toContain("ne correspond pas au devis");
     expect(fake.calls.taskPost).toBe(0);
@@ -82,7 +82,7 @@ describe("releverTop10Maintenant", () => {
 
   it("confirmation juste : 2 tâches postées avec les bons appareils", async () => {
     const fake = createFakeDataForSeo();
-    const r = await go(fake, { confirmeUsd: 0.012 });
+    const r = await go(fake, { confirmeUsd: 0.0132 });
     expect(r.statut).toBe("lance");
     expect(r.reponse).toMatchObject({ launched: true, tasks: 2 });
     expect(fake.calls.taskPost).toBe(1);
@@ -93,7 +93,7 @@ describe("releverTop10Maintenant", () => {
 
   it("tolérance de 0,0005 $ sur la confirmation", async () => {
     const fake = createFakeDataForSeo();
-    expect((await go(fake, { confirmeUsd: 0.0124 })).statut).toBe("lance");
+    expect((await go(fake, { confirmeUsd: 0.0136 })).statut).toBe("lance");
   });
 
   it("plafond insuffisant pour 2 tâches mais 1 passe : le devis le dit, confirmer le coût des deux ne lance rien, confirmer 1 tâche lance seulement celle-là", async () => {
@@ -101,12 +101,12 @@ describe("releverTop10Maintenant", () => {
     const fake = createFakeDataForSeo();
     const devis = await go(fake);
     expect(devis.statut).toBe("devis");
-    expect(devis.devis).toMatchObject({ taches: 1, coutTotalUsd: 0.006, appareils: ["desktop"], depasseLePlafond: true });
+    expect(devis.devis).toMatchObject({ taches: 1, coutTotalUsd: 0.0066, appareils: ["desktop"], depasseLePlafond: true });
     expect(devis.message).toContain("Mobile non lancé");
-    const trop = await go(fake, { confirmeUsd: 0.012 });
+    const trop = await go(fake, { confirmeUsd: 0.0132 });
     expect(trop.statut).toBe("devis");
     expect(fake.calls.taskPost).toBe(0);
-    const ok = await go(fake, { confirmeUsd: 0.006 });
+    const ok = await go(fake, { confirmeUsd: 0.0066 });
     expect(ok.statut).toBe("lance");
     expect(fake.postBodies[0]!.map((b) => b.device)).toEqual(["desktop"]);
   });
@@ -114,7 +114,7 @@ describe("releverTop10Maintenant", () => {
   it("budget épuisé : refus, même confirmé, rien n'est envoyé", async () => {
     await addSpend(50);
     const fake = createFakeDataForSeo();
-    const r = await go(fake, { confirmeUsd: 0.012 });
+    const r = await go(fake, { confirmeUsd: 0.0132 });
     expect(r.statut).toBe("refuse");
     expect(r.devis).toMatchObject({ taches: 0, coutTotalUsd: 0, depasseLePlafond: true });
     expect(r.message).toContain("budget restant insuffisant");
@@ -123,8 +123,8 @@ describe("releverTop10Maintenant", () => {
 
   it("plafond mensuel personnalisé (monthlyCapUsd) respecté", async () => {
     const fake = createFakeDataForSeo();
-    const r = await go(fake, { monthlyCapUsd: 0.006 });
-    expect(r.devis).toMatchObject({ taches: 1, depasseLePlafond: true, capUsd: 0.006 });
+    const r = await go(fake, { monthlyCapUsd: 0.0066 });
+    expect(r.devis).toMatchObject({ taches: 1, depasseLePlafond: true, capUsd: 0.0066 });
   });
 
   it("déjà en cours : refus sans envoi", async () => {
@@ -135,7 +135,7 @@ describe("releverTop10Maintenant", () => {
       ],
     });
     const fake = createFakeDataForSeo();
-    const r = await go(fake, { confirmeUsd: 0.012 });
+    const r = await go(fake, { confirmeUsd: 0.0132 });
     expect(r.statut).toBe("refuse");
     expect(r.message).toContain("déjà en cours");
     expect(fake.calls.taskPost).toBe(0);
@@ -144,7 +144,7 @@ describe("releverTop10Maintenant", () => {
   it("mot-clé inconnu ou d'un autre site : refus clair (not_found), sans exception", async () => {
     await db.prisma.site.create({ data: { id: "siteB", name: "siteB", domain: "autre.com", scopeValue: "autre.com", country: "ci", language: "fr" } });
     const fake = createFakeDataForSeo();
-    const inconnu = await go(fake, { motCleId: "nope", confirmeUsd: 0.012 });
+    const inconnu = await go(fake, { motCleId: "nope", confirmeUsd: 0.0132 });
     expect(inconnu.statut).toBe("refuse");
     expect(inconnu.reponse.refused.every((x) => x.reason === "not_found")).toBe(true);
     const autre = await go(fake, { siteId: "siteB" });

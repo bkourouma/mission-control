@@ -54,7 +54,7 @@ describe("formatUsd", () => {
     expect(formatUsd(42.31)).toBe(`42,31${N}$`);
     expect(formatUsd(50)).toBe(`50,00${N}$`);
     expect(formatUsd(0.006)).toBe(`0,006${N}$`);
-    expect(formatUsd(Number.NaN)).toBe(`0,00${N}$`);
+    expect(formatUsd(Number.NaN)).toBe("montant inconnu");
   });
   it("version compacte sans ,00", () => {
     expect(formatUsdCompact(50)).toBe(`50${N}$`);
@@ -104,6 +104,7 @@ describe("runStatusLabel / runStatusShort", () => {
   it("décrit chaque état", () => {
     expect(runStatusLabel(run())).toBe("en cours…");
     expect(runStatusLabel(run({ status: "success", finishedAt: "2026-11-18T13:32:00Z" }))).toBe("terminé le 18 nov. à 14:32");
+    expect(runStatusLabel(run({ status: "success", finishedAt: "2026-11-18T13:32:00Z", items: [item("done", "Chute à vérifier au prochain relevé hebdomadaire ; la position de la semaine est conservée."), item("done")] }))).toBe("terminé le 18 nov. à 14:32 · Chute à vérifier au prochain relevé hebdomadaire ; la position de la semaine est conservée.");
     expect(runStatusLabel(run({ status: "failed", message: "Erreur générale", items: [item("failed", "Délai dépassé")] }))).toBe("échec : Délai dépassé");
     expect(runStatusLabel(run({ status: "failed", message: "Erreur générale" }))).toBe("échec : Erreur générale");
     expect(runStatusLabel(run({ status: "partial", items: [item("done"), item("done"), item("failed", "Refusé")] }))).toBe("partiel : 2 sur 3, échec : Refusé");
@@ -158,8 +159,8 @@ describe("selectionLimitMessage / estimateLine", () => {
 
 describe("coût unitaire toujours affiché (DataForSEO non configuré)", () => {
   it("retombe sur l'estimation partagée sans état serveur", () => {
-    expect(unitCostUsd(undefined)).toBe(0.006);
-    expect(unitCostUsd(0)).toBe(0.006);
+    expect(unitCostUsd(undefined)).toBe(0.0066);
+    expect(unitCostUsd(0)).toBe(0.0066);
     expect(unitCostUsd(0.006)).toBe(0.006);
   });
   it("ligne avec ou sans budget", () => {

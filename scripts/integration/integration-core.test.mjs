@@ -136,6 +136,34 @@ describe("verdict", () => {
     const withErr = { issues: [{ path: "/", code: "noindex", level: "error", message: "noindex" }] };
     expect(computeVerdict({ branches: merged, steps: { install: ok, build: ok, start: ok }, smoke: withErr, comparison: null }).verdict).toBe("NEEDS_FIX");
   });
+  it("NEEDS_FIX : chacune des nouvelles erreurs PR-5 (X-Robots-Tag, canonical, sitemap, lien interne, hreflang) bloque la fusion", () => {
+    const pr5Codes = [
+      "noindex_header",
+      "canonical_missing",
+      "canonical_invalid",
+      "canonical_out_of_origin",
+      "canonical_target_error",
+      "canonical_target_noindex",
+      "sitemap_page_missing",
+      "internal_link_broken",
+      "hreflang_invalid_code",
+      "hreflang_duplicate",
+      "hreflang_target_error",
+      "hreflang_target_noindex",
+      "hreflang_no_return",
+    ];
+    for (const code of pr5Codes) {
+      const issue = { path: "/tarifs", code, level: "error", message: `Erreur ${code}` };
+      const v = computeVerdict({
+        branches: merged,
+        steps: { install: ok, build: ok, start: ok },
+        smoke: { issues: [issue], errors: 1, warnings: 0 },
+        comparison: { newIssues: [issue] },
+      });
+      expect(v.verdict, code).toBe("NEEDS_FIX");
+      expect(v.reasons.join(" "), code).toContain(`/tarifs`);
+    }
+  });
   it("NEEDS_FIX : un conflit, même si le reste est vert", () => {
     const v = computeVerdict({ branches: [...merged, { name: "claude/b", status: "conflit" }], steps: { install: ok, build: ok, start: ok }, smoke, comparison: { newIssues: [] } });
     expect(v.verdict).toBe("NEEDS_FIX");

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { Panel, PageUrl, ToneText } from "@/components/seo/rank/panel";
 import { DeviceBadge, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
 import { EstimationNote, ImpressionsMention } from "@/components/seo/rank/estimation-note";
@@ -148,7 +149,7 @@ function Summary({ view }: { view: LandscapeView }) {
 function Distribution({ view }: { view: LandscapeView }) {
   const rows = distributionRows(view.distribution);
   return (
-    <Panel title="Répartition des positions" description={`Où se classent les ${formatCount(view.distribution.checked)} mots-clés relevés dans Google.`}>
+    <Panel title="Répartition des positions" description={`Où se classent les ${formatCount(view.distribution.checked)} mots-clés mesurés dans Google.${view.averagePositionBasis.excluded ? ` ${excludedLabel(view.averagePositionBasis.excluded)}.` : ""}`}>
       <ul className="space-y-2.5">
         {rows.map((r) => (
           <li key={r.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-x-3 text-sm">

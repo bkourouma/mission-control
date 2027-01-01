@@ -358,6 +358,25 @@ describe("startRun : succès", () => {
     expect(new Set(results.map((r) => r.promptText))).toEqual(new Set(prompts.map((p) => p.text)));
     expect((await svc.getRun(site.id, started.id)).state).toBe("DONE");
   });
+
+  it("transmet le contexte géographique du site (country, city) à search", async () => {
+    const site = await mkSite("geo", { country: "CI", city: "Abidjan" });
+    await mkPrompt(site.id, "Meilleur architecte à Abidjan ?");
+    const seenLocations: Array<{ country?: string | null; city?: string | null } | undefined> = [];
+    const customDeps: VisibilityDeps = {
+      ...deps(),
+      search: async (pair, _signal, _siteId, location) => {
+        seenLocations.push(location);
+        return { text: PLAIN, citations: [], costUsd: 0.01 };
+      },
+    };
+    const started = await svc.startRun(site.id, {}, customDeps);
+    await svc.waitForRun(started.id);
+    expect(seenLocations).toEqual([
+      { country: "CI", city: "Abidjan" },
+      { country: "CI", city: "Abidjan" },
+    ]);
+  });
 });
 
 describe("exécution partielle et reprise", () => {
@@ -566,7 +585,7 @@ describe("getOverview", () => {
     const at = (daysAgo: number) => new Date(Date.now() - daysAgo * day);
     const seedRun = async (state: string, daysAgo: number, rows: { prompt: number; model: number; cited: boolean; ok?: boolean }[]) => {
       const run = await db.prisma.seoAiVisibilityRun.create({
-        data: { siteId: site.id, models: JSON.stringify(MODELS), promptCount: 2, state, startedAt: at(daysAgo), error: state === "DONE" ? null : "Interrompu." },
+        data: { siteId: site.id, models: JSON.stringify(MODELS), promptCount: 2, state, startedAt: at(daysAgo), promptsSnapshot: '[{"v":2}]', error: state === "DONE" ? null : "Interrompu." },
       });
       for (const r of rows) {
         await db.prisma.seoAiVisibilityResult.create({
@@ -611,6 +630,12 @@ describe("getOverview", () => {
     expect(ov.history.map((h) => h.runId)).toEqual([d1.id, d2.id, d3.id]);
     expect(new Set(ov.history.map((h) => h.runId)).size).toBe(ov.history.length);
     expect(ov.activeRun).toBeNull();
+
+    // le relevé précédent date d'avant le changement de méthode : aucune tendance à cheval
+    await db.prisma.seoAiVisibilityRun.update({ where: { id: d2.id }, data: { promptsSnapshot: '[{"v":1}]' } });
+    ov = await svc.getOverview(site.id, deps());
+    expect(ov.previousRun?.id).toBe(d2.id);
+    expect(ov.trend).toEqual({ delta: null, direction: null });
   });
 });
 

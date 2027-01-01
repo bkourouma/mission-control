@@ -20,7 +20,9 @@ import {
   customAlertKey,
   describeAlertRule,
   digestKey,
+  disabledAlertKinds,
   isAlertKind,
+  isAlertKindDisabled,
   isSilentAlert,
   SILENT_ALERT_WHERE,
   isDefaultAlertKind,
@@ -30,6 +32,7 @@ import {
   newKeywordsKey,
   pageErrorKey,
   parseAlertDetail,
+  positionDropBatchKey,
   positionDropKey,
   serializeAlertDetail,
   siteAlertSettingsSchema,
@@ -51,9 +54,10 @@ describe("alertes jamais poussées (ni WhatsApp ni e-mail)", () => {
 });
 
 describe("constantes des alertes", () => {
-  it("compte 10 types par défaut, plus custom et digest", () => {
-    expect(DEFAULT_ALERT_KINDS).toHaveLength(10);
+  it("compte 11 types par défaut, plus custom et digest", () => {
+    expect(DEFAULT_ALERT_KINDS).toHaveLength(11);
     expect([...ALERT_KINDS]).toEqual([...DEFAULT_ALERT_KINDS, "custom", "digest"]);
+    expect(DEFAULT_ALERT_KINDS).toContain("position_drop_batch");
   });
 
   it("donne un libellé français non vide à chaque type", () => {
@@ -68,13 +72,14 @@ describe("constantes des alertes", () => {
 
   it("n'associe pas deux types au même interrupteur", () => {
     // Exceptions voulues (schéma figé) : la variation inhabituelle partage l'interrupteur de la baisse de trafic, la page
-    // non indexée celui de la page en erreur.
+    // non indexée celui de la page en erreur, et la chute groupée celui de la chute de position.
     const values = Object.entries(ALERT_KIND_SWITCH)
-      .filter(([k]) => k !== "traffic_anomaly" && k !== "page_not_indexed")
+      .filter(([k]) => k !== "traffic_anomaly" && k !== "page_not_indexed" && k !== "position_drop_batch")
       .map(([, v]) => v);
     expect(new Set(values).size).toBe(values.length);
     expect(ALERT_KIND_SWITCH.traffic_anomaly).toBe(ALERT_KIND_SWITCH.traffic_drop);
     expect(ALERT_KIND_SWITCH.page_not_indexed).toBe(ALERT_KIND_SWITCH.page_error);
+    expect(ALERT_KIND_SWITCH.position_drop_batch).toBe(ALERT_KIND_SWITCH.position_drop);
   });
 
   it("fournit un libellé et une description pour chaque interrupteur", () => {
@@ -116,6 +121,29 @@ describe("constantes des alertes", () => {
     expect(isDefaultAlertKind("custom")).toBe(false);
     expect(isDefaultAlertKind("digest")).toBe(false);
     expect(isDefaultAlertKind("autre")).toBe(false);
+  });
+
+  it("disabledAlertKinds et isAlertKindDisabled reflètent les réglages (dont interrupteur global et partagés)", () => {
+    expect(disabledAlertKinds(DEFAULT_SITE_ALERT_SETTINGS)).toEqual([]);
+    const noLeave = { ...DEFAULT_SITE_ALERT_SETTINGS, leaveTop10: false };
+    expect(disabledAlertKinds(noLeave)).toEqual(["leave_top10"]);
+    expect(isAlertKindDisabled("leave_top10", noLeave)).toBe(true);
+    expect(isAlertKindDisabled("position_drop", noLeave)).toBe(false);
+    expect(isAlertKindDisabled("custom", noLeave)).toBe(false);
+
+    const sharedOff = { ...DEFAULT_SITE_ALERT_SETTINGS, pageError: false, trafficDrop: false, positionDrop: false };
+    expect(disabledAlertKinds(sharedOff).sort()).toEqual([
+      "page_error",
+      "page_not_indexed",
+      "position_drop",
+      "position_drop_batch",
+      "traffic_anomaly",
+      "traffic_drop",
+    ]);
+
+    const allOff = { ...DEFAULT_SITE_ALERT_SETTINGS, enabled: false };
+    expect(disabledAlertKinds(allOff)).toEqual([...ALERT_KINDS]);
+    expect(isAlertKindDisabled("custom", allOff)).toBe(true);
   });
 });
 
@@ -342,8 +370,20 @@ describe("règles personnalisées", () => {
 
 describe("détail d'une alerte", () => {
   it("alertDetailSchema accepte un cas nominal", () => {
-    const r = alertDetailSchema.safeParse({ before: 4, after: 12, unit: "place", device: "mobile", page: "/a", keyword: "seo", note: "x" });
+    const r = alertDetailSchema.safeParse({
+      before: 4,
+      after: 12,
+      beforeWeek: "2026-10-12",
+      weekStart: "2026-10-19",
+      unit: "place",
+      device: "mobile",
+      page: "/a",
+      keyword: "seo",
+      note: "x",
+    });
     expect(r.success).toBe(true);
+    expect(alertDetailSchema.safeParse({ beforeWeek: "pas-une-date" }).success).toBe(false);
+    expect(alertDetailSchema.safeParse({ weekStart: "2026/10/19" }).success).toBe(false);
   });
 
   it("alertDetailSchema accepte un objet vide et des valeurs null", () => {
@@ -511,6 +551,16 @@ describe("clés de dédoublonnage", () => {
     });
   });
 
+  describe("positionDropBatchKey", () => {
+    const o = { siteId: "s1", device: "mobile" as const, weekStart: w };
+    it("donne la clé attendue et change avec chaque paramètre", () => {
+      expect(positionDropBatchKey(o)).toBe("seo:position_drop_batch:s1:mobile:2026-10-19");
+      expect(positionDropBatchKey({ ...o, siteId: "s2" })).not.toBe(positionDropBatchKey(o));
+      expect(positionDropBatchKey({ ...o, device: "desktop" })).not.toBe(positionDropBatchKey(o));
+      expect(positionDropBatchKey({ ...o, weekStart: "2026-10-26" })).not.toBe(positionDropBatchKey(o));
+    });
+  });
+
   describe("leaveTop10Key", () => {
     const o = { siteId: "s1", keywordId: "k1", device: "desktop" as const, weekStart: w };
     it("donne la clé attendue", () => {
@@ -527,16 +577,15 @@ describe("clés de dédoublonnage", () => {
   });
 
   describe("cannibalisationKey", () => {
-    const o = { siteId: "s1", keywordId: "k1", device: "mobile" as const, changeDate: "2026-11-30" };
+    const o = { siteId: "s1", keywordId: "k1", changeDate: "2026-11-30" };
     it("donne la clé attendue, sans « : » dans les morceaux variables", () => {
-      expect(cannibalisationKey(o)).toBe("seo:cannibalisation:s1:k1:mobile:2026-11-30");
+      expect(cannibalisationKey(o)).toBe("seo:cannibalisation:s1:k1:tous:2026-11-30");
       expect(cannibalisationKey(o).split(":")).toHaveLength(6);
     });
     it("est stable et change avec chaque paramètre", () => {
       expect(cannibalisationKey({ ...o })).toBe(cannibalisationKey(o));
       expect(cannibalisationKey({ ...o, siteId: "s2" })).not.toBe(cannibalisationKey(o));
       expect(cannibalisationKey({ ...o, keywordId: "k2" })).not.toBe(cannibalisationKey(o));
-      expect(cannibalisationKey({ ...o, device: "desktop" })).not.toBe(cannibalisationKey(o));
       expect(cannibalisationKey({ ...o, changeDate: "2026-12-07" })).not.toBe(cannibalisationKey(o));
     });
   });
@@ -634,6 +683,7 @@ describe("clés de dédoublonnage", () => {
     const keys = [
       pageErrorKey({ siteId: "s", url: "u", since: w }),
       positionDropKey({ siteId: "s", keywordId: "k", device: "mobile", weekStart: w }),
+      positionDropBatchKey({ siteId: "s", device: "mobile", weekStart: w }),
       leaveTop10Key({ siteId: "s", keywordId: "k", device: "mobile", weekStart: w }),
       competitorAheadKey({ siteId: "s", keywordId: "k", device: "mobile", domain: "d", weekStart: w }),
       newKeywordsKey({ siteId: "s", weekStart: w }),

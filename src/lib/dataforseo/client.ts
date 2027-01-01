@@ -38,6 +38,8 @@ import type { BacklinksBilled, BacklinksClient, BacklinksListParams } from "./ba
 import { normalizeDomain } from "./domain";
 import {
   BACKLINKS_SUBSCRIPTION_TEXT,
+  DATAFORSEO_NO_SEARCH_RESULTS_CODE,
+  DATAFORSEO_PARTIAL_RESULTS_CODE,
   DataForSeoApiError,
   DataForSeoCapReachedError,
   DataForSeoNotConfiguredError,
@@ -54,7 +56,7 @@ import {
   type KeywordMetricResult,
   type RankedKeywordItem,
 } from "./labs-parse";
-import type { DataForSeoLocation } from "./locations";
+import { seDomainForLocationCode, type DataForSeoLocation } from "./locations";
 import { parseSerpTask, type ParsedSerp } from "./serp-parse";
 import { monthKey, type SpendLedger } from "./spend";
 import { createFetchTransport, type Transport } from "./transport";
@@ -70,6 +72,8 @@ export interface SerpTaskInput {
   locationCode: number;
   languageCode: string;
   device: RankDevice;
+  /** Domaine Google local forcé (ex. `"google.ci"`). Déduit de `locationCode` par défaut si omis. */
+  seDomain?: string;
   /** Profondeur (défaut 100). */
   depth?: number;
   tag?: string;
@@ -407,16 +411,22 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
       const sent = batch.slice(0, fit);
       attempted += sent.length;
 
-      const body = sent.map((t) => ({
-        keyword: t.keyword,
-        location_code: t.locationCode,
-        language_code: t.languageCode,
-        device: t.device,
-        os: t.device === "mobile" ? "android" : "windows",
-        depth: t.depth ?? SERP_DEFAULT_DEPTH,
-        priority: SERP_STANDARD_PRIORITY,
-        ...(t.tag ? { tag: t.tag } : {}),
-      }));
+      const body = sent.map((t) => {
+        const seDomain = t.seDomain ?? seDomainForLocationCode(t.locationCode);
+        return {
+          keyword: t.keyword,
+          location_code: t.locationCode,
+          language_code: t.languageCode,
+          ...(seDomain ? { se_domain: seDomain } : {}),
+          device: t.device,
+          os: t.device === "mobile" ? "android" : "windows",
+          depth: t.depth ?? SERP_DEFAULT_DEPTH,
+          priority: SERP_STANDARD_PRIORITY,
+          resolve_goto_urls: true,
+          resolve_poisoned_results: true,
+          ...(t.tag ? { tag: t.tag } : {}),
+        };
+      });
       let created: ReturnType<typeof readEnvelope>;
       try {
         created = readEnvelope(await request("POST", "/serp/google/organic/task_post", body));
@@ -482,10 +492,29 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
 
   async function getTask(id: string): Promise<ParsedSerp> {
     const tasks = readEnvelope(await request("GET", `/serp/google/organic/task_get/advanced/${encodeURIComponent(id)}`));
-    const ok = requireOk(tasks[0], [20000]);
-    const parsed = parseSerpTask({ id: ok.id ?? id, result: ok.result, data: ok.data }, now());
-    if (!parsed) throw unexpectedResponseError();
-    return { ...parsed, taskId: parsed.taskId || id };
+    const ok = requireOk(tasks[0], [20000, DATAFORSEO_NO_SEARCH_RESULTS_CODE, DATAFORSEO_PARTIAL_RESULTS_CODE]);
+    const parsed = parseSerpTask({ id: ok.id ?? id, status_code: ok.statusCode, result: ok.result, data: ok.data }, now());
+    if (parsed) return { ...parsed, taskId: parsed.taskId || id };
+    if (ok.statusCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE || ok.statusCode === DATAFORSEO_PARTIAL_RESULTS_CODE) {
+      const data = ok.data;
+      return {
+        taskId: ok.id ?? id,
+        keyword: str(data?.keyword) ?? "",
+        locationCode: num(data?.location_code) ?? 0,
+        languageCode: str(data?.language_code) ?? "",
+        device: (str(data?.device) ?? "desktop").toLowerCase() === "mobile" ? "mobile" : "desktop",
+        checkedAt: now(),
+        organic: [],
+        features: [],
+        featureDomains: {},
+        totalResults: 0,
+        resolvedOrganicCount: 0,
+        gotoCount: 0,
+        gotoRatio: 0,
+        statusCode: ok.statusCode,
+      };
+    }
+    throw unexpectedResponseError();
   }
 
   // ───────────── Labs ─────────────

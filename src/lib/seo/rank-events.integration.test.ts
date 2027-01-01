@@ -94,6 +94,16 @@ describe("journal des relevés", () => {
     expect((await ev.loadOpenWeeklyFailures(prisma(), { now: NOW })).length).toBe(4);
   });
 
+  it("relevés à la demande revenus : le dernier résultat par étiquette, hors échecs d'envoi et relevés de la semaine", async () => {
+    const tag = (k: string) => `acc:${k}:d:2384:2026-10-19:od`;
+    await ev.recordRankEvent(prisma(), { type: "done", siteId: "siteA", at: iso(-30 * MIN), tag: tag("k1"), checkedAt: iso(-30 * MIN) });
+    await ev.recordRankEvent(prisma(), failure({ tag: tag("k1"), onDemand: true, at: iso(-MIN) }));
+    await ev.recordRankEvent(prisma(), failure({ tag: tag("k2"), onDemand: true, source: "post", at: iso(-MIN) }));
+    await ev.recordRankEvent(prisma(), failure({ tag: "acc:k3:d:2384:2026-10-19", at: iso(-MIN) }));
+    const outcomes = await ev.loadOnDemandOutcomes(prisma(), { siteId: "siteA", since: new Date(iso(-HOUR)) });
+    expect([...outcomes]).toEqual([[tag("k1"), { at: new Date(iso(-MIN)), ok: false, noResult: false }]]);
+  });
+
   it("filtre par site, par type, depuis, limite ; lignes illisibles ignorées", async () => {
     await ev.recordRankEvent(prisma(), request("siteA", iso(-3 * HOUR)));
     await ev.recordRankEvent(prisma(), request("siteB", iso(-2 * HOUR)));

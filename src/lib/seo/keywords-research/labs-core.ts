@@ -7,6 +7,7 @@
  * Forme des réponses : voir `kw-parse.ts` (à confirmer au premier appel réel).
  */
 import { roundUsd } from "@/lib/dataforseo/config";
+import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { chunk } from "@/lib/dataforseo/util";
 import { LABS_CALLS, estimateKeywordOverviewCost, estimatePageMetricsCost, estimateSerpTop10Cost, type LabsCallId } from "./cost";
 import type { KeywordLabsClient, LabsRunner, PageMetric } from "./engine-types";
@@ -51,6 +52,7 @@ export function createCoreLabsClient(runner: LabsRunner, options: { now?: () => 
     },
 
     async serpTop10({ keyword, locationCode, languageCode }) {
+      const seDomain = seDomainForLocationCode(locationCode);
       const res = await runner.call({
         id: "serp_top10",
         service: CORE_SERVICES.serp,
@@ -59,9 +61,12 @@ export function createCoreLabsClient(runner: LabsRunner, options: { now?: () => 
           keyword: normalizeKeyword(keyword),
           location_code: locationCode,
           language_code: languageCode,
+          ...(seDomain ? { se_domain: seDomain } : {}),
           device: "desktop",
           os: "windows",
           depth: SERP_OVERVIEW_SIZE,
+          resolve_poisoned_results: true,
+          resolve_goto_urls: true,
         },
         estimatedUsd: estimateSerpTop10Cost().usd,
       });

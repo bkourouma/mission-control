@@ -55,13 +55,20 @@ describe("accès réel", () => {
     expect(sinceDate(30)).toBe("2026-09-22");
   });
 
-  it("liste : filtres, conversion sinceDays vers from, aucun paramètre absent", async () => {
-    const calls = stubFetch({ json: { alerts: [alertOf("a")], total: 1, page: 1, pageSize: 200 } });
+  it("liste : filtres, conversion sinceDays vers from, includeDisabled, aucun paramètre absent", async () => {
+    const calls = stubFetch(
+      { json: { alerts: [alertOf("a")], total: 1, page: 1, pageSize: 200 } },
+      { json: { alerts: [alertOf("b")], total: 1, page: 1, pageSize: 200 } },
+    );
     const out = await api.listAlerts({ status: "OPEN", kind: "position_drop", severity: "critical", sinceDays: 7 });
     expect(out.map((a) => a.id)).toEqual(["a"]);
     expect(calls).toHaveLength(1);
     expect(calls[0].method).toBe("GET");
     expect(calls[0].url).toBe("/api/seo/s%201/alertes?status=OPEN&kind=position_drop&severity=critical&from=2026-10-15&page=1&limit=200");
+
+    const withDisabled = await api.listAlerts({ includeDisabled: true });
+    expect(withDisabled.map((a) => a.id)).toEqual(["b"]);
+    expect(calls[1].url).toBe("/api/seo/s%201/alertes?includeDisabled=true&page=1&limit=200");
   });
 
   it("liste sans filtre : seulement page et limit", async () => {

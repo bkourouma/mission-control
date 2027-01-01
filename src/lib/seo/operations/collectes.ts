@@ -414,6 +414,11 @@ async function runPositions(
   const { requestOnDemandRanks } = await import("../rank-on-demand");
   const { createPrismaSpendLedger } =
     await import("@/lib/dataforseo/spend-prisma");
+  const { PENDING_SERVICE } = await import("../rank-collect");
+  const { READABLE_CHECK } = await import("../rank-measure");
+  const { ON_DEMAND_MIN_INTERVAL_MS, ON_DEMAND_TAG_SUFFIX } = await import("../rank-releve-types");
+  const { parseRankTag } = await import("../rank-collect-logic");
+  const { loadOnDemandOutcomes } = await import("../rank-events");
   const client = tryCreateDataForSeoClient({
     ledger: createPrismaSpendLedger(),
   });
@@ -461,12 +466,16 @@ async function runPositions(
   const ids = Array.isArray(payload.keywordIds)
     ? payload.keywordIds.filter((x): x is string => typeof x === "string")
     : keywordIds;
-  const since = new Date(String(payload.requestedAt));
+  // Un mot-clé relevé moins d'une heure avant la demande n'est pas relancé (« recent ») : c'est ce relevé qui compte.
+  const since = new Date(
+    Date.parse(String(payload.requestedAt)) - ON_DEMAND_MIN_INTERVAL_MS,
+  );
   const checks = await prisma.seoRankCheck.findMany({
     where: {
       keywordId: { in: ids },
       checkedAt: { gte: since },
       device: "mobile",
+      ...READABLE_CHECK,
     },
     select: { keywordId: true, id: true, results: true, position: true },
   });
@@ -475,7 +484,27 @@ async function runPositions(
       .filter((c) => c.position !== null || (c.results && c.results !== "[]"))
       .map((c) => c.keywordId),
   );
-  const done = ids.every((id) => measured.has(id));
+  // Relevé réussi mais non appliqué (chute à confirmer, position de la semaine conservée) : obtenu. Relevé revenu sans position
+  // exploitable (page illisible, tâche perdue) : il ne reviendra pas, inutile de l'attendre 48 h.
+  const failed = new Set<string>();
+  for (const [tag, outcome] of await loadOnDemandOutcomes(prisma, { siteId: job.siteId, since })) {
+    const key = parseRankTag(tag);
+    if (!key || key.device !== "mobile" || !ids.includes(key.keywordId)) continue;
+    if (outcome.ok) measured.add(key.keywordId);
+    else if (!measured.has(key.keywordId)) failed.add(key.keywordId);
+  }
+  const unfinished = new Set<string>();
+  if (failed.size > 0) {
+    const markers = await prisma.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE, taskId: { endsWith: ON_DEMAND_TAG_SUFFIX } }, select: { taskId: true } });
+    for (const m of markers) {
+      const key = parseRankTag(m.taskId);
+      if (key?.device === "mobile") unfinished.add(key.keywordId);
+    }
+  }
+  const done = ids.every((id) => measured.has(id) || (failed.has(id) && !unfinished.has(id)));
+  // `requestedAt` est conservé : les reprises de la file ne relancent (et ne repaient) rien.
+  if (done && measured.size === 0)
+    throw new Error("Aucun relevé de positions exploitable n'est revenu de DataForSEO.");
   return {
     status: done ? "DONE" : "WAITING",
     stage: done ? "MEASURED" : "REQUESTED",

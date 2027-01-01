@@ -111,6 +111,7 @@ export const RULE_LABELS: Record<AutopilotRule, string> = {
   VERIFIER_REFUSED: "Le second agent a refusé la modification",
   CI_NOT_GREEN: "Les contrôles automatiques ne sont pas tous réussis",
   NOT_MERGEABLE: "La proposition de modification ne peut pas être mise en ligne en l'état",
+  PUBLICATION_BLOCKED: "Un problème technique de la page bloque la mise en ligne",
   MERGE_IN_FLIGHT: "Une autre mise en ligne de ce dépôt n'est pas encore terminée",
   DEPLOY_UNHEALTHY: "La dernière mise en ligne de ce dépôt n'est pas saine",
   MERGE_TOKEN_MISSING: "L'autorisation de mise en ligne n'est pas configurée sur le serveur",

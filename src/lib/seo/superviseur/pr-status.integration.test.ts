@@ -427,6 +427,24 @@ describe("verdicts d'intégration", () => {
     expect(await row(id)).toMatchObject({ status: "READY_TO_MERGE", integrationState: "PREVIEW_READY", previewUrl: "https://preview.example.com", integrationBranch: "integration/2026-10-27" });
     expect((await apply(snap([], [entry()]))).updated).toBe(0);
   });
+  it("commit testé : enregistré avec le verdict, gardé (essai en attente) au commit suivant, inconnu s'il n'est pas transmis ou illisible", async () => {
+    const [a, b] = ["a".repeat(40), "b".repeat(40)];
+    const { id } = await prepare("PR_OPEN");
+    const sha = async () => (await row(id)).integrationSha;
+    await apply(snap([pr({ headSha: a })], [entry({ heads: { 8: a.toUpperCase() } })]));
+    expect(await sha()).toBe(a);
+    expect((await apply(snap([pr({ headSha: a })], [entry({ heads: { 8: a } })]))).updated).toBe(0);
+    await apply(snap([pr({ headSha: b })]));
+    expect(await row(id)).toMatchObject({ integrationState: "PENDING", integrationSha: a });
+    expect((await apply(snap([pr({ headSha: b })]))).updated).toBe(0);
+    await apply(snap([], [entry({ verdict: "NEEDS_FIX", heads: { 8: b } })]));
+    expect(await row(id)).toMatchObject({ integrationState: "PREVIEW_FAILED", integrationSha: b });
+    for (const heads of [undefined, { 9: b }, { 8: "pas un commit" }, "n'importe quoi"]) {
+      await db.prisma.seoRecommendation.update({ where: { id }, data: { integrationSha: a } });
+      await apply(snap([], [entry({ heads })]));
+      expect(await sha(), JSON.stringify(heads)).toBeNull();
+    }
+  });
   it("depuis INTEGRATED : une seule transition", async () => {
     const { id } = await prepare("INTEGRATED");
     await apply(snap([], [entry()]));
@@ -448,6 +466,15 @@ describe("verdicts d'intégration", () => {
     expect(r).toMatchObject({ status: "PR_OPEN", integrationState: "CONFLICT" });
     expect(r.lastError).toBe("Test d'intégration : Conflit de fusion avec « claude/issue-7 »");
     expect((await apply(snap([], [e]))).updated).toBe(0);
+  });
+  it("conflit d'une autre branche ET page cassée : PREVIEW_FAILED, quel que soit l'ordre des notes", async () => {
+    const { id } = await prepare("READY_TO_MERGE");
+    const notes = ["Conflit de fusion avec « claude/seo-9 » : à résoudre dans la PR.", "SEO : /p — page cassée"];
+    for (const order of [notes, [...notes].reverse()]) {
+      await db.prisma.seoRecommendation.update({ where: { id }, data: { integrationState: null } });
+      await apply(snap([], [entry({ verdict: "NEEDS_FIX", notes: order })]));
+      expect((await row(id)).integrationState).toBe("PREVIEW_FAILED");
+    }
   });
   it("NEEDS_FIX sans conflit → PREVIEW_FAILED ; FAILED → BUILD_FAILED", async () => {
     const { id } = await prepare("INTEGRATED");

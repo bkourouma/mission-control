@@ -30,6 +30,7 @@ export interface AlertsFilter {
   kind?: SeoAlertKind;
   severity?: AlertSeverity;
   sinceDays?: number | null;
+  includeDisabled?: boolean;
 }
 
 /** Liste des alertes et actions sur une alerte. */

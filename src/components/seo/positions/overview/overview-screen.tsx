@@ -1,5 +1,6 @@
 "use client";
 
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { DeviceBadge } from "@/components/seo/rank/cells";
 import { EstimationNote } from "@/components/seo/rank/estimation-note";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
@@ -53,7 +54,12 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
 
   return (
     <div className="min-w-0 space-y-6">
-      {showCharts ? <KeyFigures view={view} /> : null}
+      {showCharts ? (
+        <div className="min-w-0 space-y-2">
+          <KeyFigures view={view} />
+          {view.excludedCount ? <p className="type-caption text-muted-foreground">Dernier relevé : {excludedLabel(view.excludedCount)}.</p> : null}
+        </div>
+      ) : null}
 
       {!readOnly ? <ManagePanel siteId={context.site.id} tracked={context.trackedKeywords} maxKeywords={admin.maxKeywords} trackedPlaces={admin.tracked} sitePlace={admin.sitePlace} budget={admin.addCost} defaultOpen={noKeywords} /> : null}
 

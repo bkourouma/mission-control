@@ -15,21 +15,21 @@ const budget = (over: Partial<AddCostBudget> = {}): AddCostBudget => ({
 });
 
 describe("estimateAddCost", () => {
-  it("11 mots-clés, ordinateur et mobile : 22 relevés à 0,006 $ (0,132 $, le constat de production), plus les premières métriques", () => {
+  it("11 mots-clés, ordinateur et mobile : 22 relevés à 0,0066 $ (0,1452 $), plus les premières métriques", () => {
     const e = estimateAddCost(11, budget());
-    expect(e).toMatchObject({ keywords: 11, devices: 2, tasks: 22, firstPositionsUsd: 0.132, firstMetricsUsd: 0.01332, firstUsd: 0.14532 });
-    // Relevé chaque semaine (22 x 4,33 x 0,006 $) + métriques une fois par mois.
-    expect(e.monthlyUsd).toBe(0.58488);
+    expect(e).toMatchObject({ keywords: 11, devices: 2, tasks: 22, firstPositionsUsd: 0.1452, firstMetricsUsd: 0.01332, firstUsd: 0.15852 });
+    // Relevé chaque semaine (22 x 4,33 x 0,0066 $) + métriques une fois par mois.
+    expect(e.monthlyUsd).toBe(0.642036);
     expect(e).toMatchObject({ remainingUsd: 40, firstExceedsRemaining: false, tasksWithinBudget: 22, monthlyAfterExceedsCap: false });
   });
 
   it("un seul appareil : moitié moins de relevés", () => {
-    expect(estimateAddCost(11, budget(), 1)).toMatchObject({ tasks: 11, firstPositionsUsd: 0.066 });
+    expect(estimateAddCost(11, budget(), 1)).toMatchObject({ tasks: 11, firstPositionsUsd: 0.0726 });
   });
 
-  it("plafond presque atteint : le premier relevé dépasse le reste, seuls 8 relevés sur 22 passent ce mois-ci", () => {
+  it("plafond presque atteint : le premier relevé dépasse le reste, seuls 7 relevés sur 22 passent ce mois-ci", () => {
     const e = estimateAddCost(11, budget({ spentUsd: 49.95, remainingUsd: 0.05 }));
-    expect(e).toMatchObject({ firstExceedsRemaining: true, tasksWithinBudget: 8, tasks: 22 });
+    expect(e).toMatchObject({ firstExceedsRemaining: true, tasksWithinBudget: 7, tasks: 22 });
   });
 
   it("plafond atteint : aucun relevé ce mois-ci", () => {
@@ -51,7 +51,7 @@ describe("addCostLines (phrases du devis)", () => {
   it("N mots-clés, deux appareils : premier relevé, coût mensuel, reste du plafond", () => {
     expect(addCostLines(estimateAddCost(11, budget()))).toEqual([
       {
-        text: usd("L'ajout de 11 mots-clés lance un premier relevé (ordinateur et mobile) : environ 0,145 $ maintenant, puis environ 0,585 $ par mois. Il reste 40,00 $ sur le plafond du mois."),
+        text: usd("L'ajout de 11 mots-clés lance un premier relevé (ordinateur et mobile) : environ 0,159 $ maintenant, puis environ 0,642 $ par mois. Il reste 40,00 $ sur le plafond du mois."),
         warning: false,
       },
     ]);
@@ -60,7 +60,7 @@ describe("addCostLines (phrases du devis)", () => {
   it("un mot-clé (formulaire d'ajout) : singulier", () => {
     const [line] = singleAddCostLines(budget());
     expect(line!.text).toBe(
-      usd("L'ajout de 1 mot-clé lance un premier relevé (ordinateur et mobile) : environ 0,024 $ maintenant, puis environ 0,064 $ par mois. Il reste 40,00 $ sur le plafond du mois."),
+      usd("L'ajout de 1 mot-clé lance un premier relevé (ordinateur et mobile) : environ 0,025 $ maintenant, puis environ 0,069 $ par mois. Il reste 40,00 $ sur le plafond du mois."),
     );
   });
 
@@ -68,7 +68,7 @@ describe("addCostLines (phrases du devis)", () => {
     const lines = addCostLines(estimateAddCost(11, budget({ spentUsd: 49.95, remainingUsd: 0.05 })));
     expect(lines[0]!.text).toContain(usd("Il reste 0,05 $ sur le plafond du mois."));
     expect(lines[1]).toEqual({
-      text: "Le plafond du mois serait dépassé : le budget restant couvre environ 8 relevés sur 22. Les autres attendront le mois prochain : le plafond n'est jamais dépassé.",
+      text: "Le plafond du mois serait dépassé : le budget restant couvre environ 7 relevés sur 22. Les autres attendront le mois prochain : le plafond n'est jamais dépassé.",
       warning: true,
     });
   });

@@ -7,6 +7,7 @@ import { allIntegers, alignPrevious, areaPath, axisMargin, linePath, nearestInde
 import { relativeChange } from "./delta";
 import { DeltaBadge } from "./delta-badge";
 import { DASH, formatCount, formatLongDate, formatShortDate } from "./format";
+import { CORRELATION_NOTICE } from "@/lib/seo/annotations/types";
 
 const M = { top: 12, right: 12, bottom: 26 };
 import { SEO_CHART_VARS, seoChartColor } from "./palette";
@@ -301,6 +302,8 @@ export function TrendChart({
 
         {noData && <p className="pointer-events-none absolute inset-x-0 top-1/3 px-4 text-center text-sm text-muted-foreground">{emptyLabel}</p>}
       </div>
+
+      {!noData && placed.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{CORRELATION_NOTICE}</p>}
 
       {/* Les mêmes chiffres, en tableau, pour les lecteurs d'écran (le survol n'est jamais la seule voie d'accès aux valeurs). */}
       {!noData && (

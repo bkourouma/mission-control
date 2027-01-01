@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * État de la collecte des positions d'un site (identifiants DataForSEO présents ou non, plafond mensuel et dépense du mois,
- * relevés attendus / reçus / en cours cette semaine) et coût mensuel prévisionnel (mots-clés × appareils × 4,33 × 0,006 $ + métriques).
+ * relevés attendus / reçus / en cours cette semaine) et coût mensuel prévisionnel (mots-clés × appareils × 4,33 × 0,0066 $ + métriques).
  * `spend` est le résumé du compteur (dépense du mois, plafond, niveau d'alerte, ventilation par service sans les marqueurs `serp_pending`).
  * `estimate` porte sur l'ensemble des sites, car le plafond est global ; `estimate.perSite` donne la part de chaque site.
  */

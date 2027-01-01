@@ -146,6 +146,12 @@ describe("resolveWeekly", () => {
     expect(resolveWeekly({ status: status({ collected: 10, pending: 0, missing: 0 }), failures: [], queries }).status).toBe("success");
   });
 
+  it("relevés illisibles : jamais « success », même si plus rien n'est attendu", () => {
+    const weekly = (collected: number, unreadable: number) => resolveWeekly({ status: status({ collected, unreadable, pending: 0, missing: 0 }), failures: [], queries }).status;
+    expect(weekly(7, 3)).toBe("partial");
+    expect(weekly(0, 10)).toBe("failed");
+  });
+
   it("failed / partial / running selon les échecs ouverts et les relevés collectés", () => {
     expect(resolveWeekly({ status: status({ collected: 0, pending: 0, missing: 10 }), failures: [weeklyFailure(1, 0, "k1")], queries }).status).toBe("failed");
     expect(resolveWeekly({ status: status(), failures: [weeklyFailure(1, 0, "k1")], queries }).status).toBe("partial");

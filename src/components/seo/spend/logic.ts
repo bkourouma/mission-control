@@ -62,7 +62,7 @@ export const CAP_HELP =
   "Le plafond mensuel est appliqué par le dashboard : une fois atteint, plus aucun relevé n'est lancé jusqu'au mois suivant. Les montants affichés sont ceux enregistrés par le dashboard, pas la facture DataForSEO.";
 
 export const ESTIMATE_HELP =
-  "Estimation, pas facturation : mots-clés suivis × appareils × 4,33 semaines × 0,006 $ par relevé, plus les métriques mensuelles. La facture réelle peut différer.";
+  "Estimation, pas facturation : mots-clés suivis × appareils × 4,33 semaines × 0,0066 $ par relevé, plus les métriques mensuelles. La facture réelle peut différer.";
 
 export const NOT_CONFIGURED_TITLE = "DataForSEO n'est pas configuré";
 export const NOT_CONFIGURED_TEXT =

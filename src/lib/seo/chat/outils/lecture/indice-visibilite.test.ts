@@ -172,6 +172,36 @@ describe("lire_indice_visibilite (base réelle, comparée à l'écran)", () => {
     await expect(donneesDe(lireIndiceVisibilite, entrees({ siteId: longSite, limite: 25 }), base.contexte())).rejects.toThrow();
   });
 
+  it("mot-clé mesuré avant mais non mesuré maintenant : rangé à part, nombres exclus annoncés", async () => {
+    const site = (await base.prisma.site.create({ data: { name: "Partiel", domain: "partiel.test", scopeValue: "partiel.test", country: "ci", language: "fr" } })).id;
+    await motCle(site, "devis toiture", 500, [["2026-11-02", 3], ["2026-12-07", 3]]);
+    const tronque = await motCle(site, "devis façade", 400, [["2026-11-02", 2], ["2026-12-07", null]]);
+    await base.prisma.seoRankCheck.updateMany({ where: { keywordId: tronque, weekStart: "2026-12-07" }, data: { depthRead: 18 } });
+    const d = await donneesDe<Obj>(lireIndiceVisibilite, entrees({ siteId: site }), base.contexte());
+    expect(d.visibilite).toMatchObject({ motsClesExclusMaintenant: 1, motsClesExclusAvant: 0 });
+    expect(d.decomposition.nonMesuresCetteSemaine.motsCles).toBe(1);
+    expect(d.decomposition.plusReleves.motsCles).toBe(0);
+    const ligne = (d.motsCles.elements as Obj[]).find((l) => l.motCleId === tronque)!;
+    expect(ligne.etat).toBe("non mesuré cette semaine");
+    expect(ligne.releveSeulement).toBeUndefined();
+  });
+
+  it("mot-clé non mesuré avant et mesuré maintenant : rangé à part, jamais un nouveau relevé ni un gain", async () => {
+    const site = (await base.prisma.site.create({ data: { name: "Retour", domain: "retour.test", scopeValue: "retour.test", country: "ci", language: "fr" } })).id;
+    await motCle(site, "devis peinture", 500, [["2026-11-02", 3], ["2026-12-07", 3]]);
+    const revenu = await motCle(site, "devis carrelage", 400, [["2026-11-02", null], ["2026-12-07", 2]]);
+    await base.prisma.seoRankCheck.updateMany({ where: { keywordId: revenu, weekStart: "2026-11-02" }, data: { depthRead: 18 } });
+    const d = await donneesDe<Obj>(lireIndiceVisibilite, entrees({ siteId: site }), base.contexte());
+    expect(d.visibilite).toMatchObject({ motsClesExclusMaintenant: 0, motsClesExclusAvant: 1 });
+    expect(d.decomposition.nouvellementReleves.motsCles).toBe(0);
+    expect(d.decomposition.nonMesuresSemainePrecedente.motsCles).toBe(1);
+    const ligne = (d.motsCles.elements as Obj[]).find((l) => l.motCleId === revenu)!;
+    expect(ligne.etat).toBe("non mesuré la semaine précédente");
+    expect(ligne.releveSeulement).toBeUndefined();
+    expect(d.note).toContain("n'est pas un gain de positions");
+    expect(Math.abs(d.decomposition.total - d.visibilite.variationPoints)).toBeLessThan(0.3);
+  });
+
   it("la décomposition expose l'écart d'arrondi avec la variation de l'indice", async () => {
     const d = await donneesDe<Obj>(lireIndiceVisibilite, entrees({ siteId }), base.contexte());
     expect(d.decomposition.noteArrondi).toContain("arrondi");

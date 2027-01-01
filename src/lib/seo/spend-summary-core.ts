@@ -11,7 +11,7 @@ export const ALERT_THRESHOLD_PERCENT = 80;
 
 export type SpendAlertLevel = "ok" | "warning" | "cap_reached";
 
-export type SpendCollectionState = "collecting" | "paused" | "not_configured" | "up_to_date" | "no_keywords";
+export type SpendCollectionState = "collecting" | "paused" | "not_configured" | "up_to_date" | "no_keywords" | "degraded";
 
 export interface SpendServiceLine {
   /** Identifiant technique du service (ex. « serp_task_post »). */
@@ -148,6 +148,8 @@ export function collectionStateLabel(state: SpendCollectionState): string {
       return "À jour";
     case "no_keywords":
       return "Aucun mot-clé à relever";
+    case "degraded":
+      return "Relevés illisibles";
   }
 }
 

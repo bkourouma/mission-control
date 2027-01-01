@@ -1,6 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyserArguments, evaluerConfirmation, lancerOutil } from "../contrat";
 import { contexteTest, monterBaseTemporaire, type BaseTemporaire } from "./test-support";
+
+// Le premier appel charge tous les lanceurs du centre : 18 à 27 s sur une machine chargée.
+vi.setConfig({ testTimeout: 60_000 });
 
 let base: BaseTemporaire;
 let verifierIntegrite: typeof import("../registre").verifierIntegrite;
@@ -80,7 +83,7 @@ describe("regler_automatisation", () => {
     expect(ev.refus).toBeNull();
     expect(ev.confirmer).toBe(true);
     expect(ev.coutEstimeUsd).toBe(0);
-    expect(ev.resume).toContain("0,500 $");
+    expect(ev.resume).toContain("0,50 $");
     expect(ev.resume).toContain("168 h");
     expect(ev.resume).toContain("2,143 $"); // 0,5 x 720 / 168
     expect(ev.resume.length).toBeLessThanOrEqual(400);

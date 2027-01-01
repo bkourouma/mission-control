@@ -18,6 +18,7 @@
  */
 import { DEFAULT_MONTHLY_CAP_USD, loadCredentials, roundUsd, type EnvLike } from "@/lib/dataforseo/config";
 import { resolveOrganicLink } from "@/lib/dataforseo/domain";
+import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import {
   DataForSeoApiError,
   DataForSeoCapReachedError,
@@ -30,7 +31,7 @@ import { monthKey, type SpendLedger } from "@/lib/dataforseo/spend";
 import { createFetchTransport, type Transport } from "@/lib/dataforseo/transport";
 import { asArray, asRecord, num, str } from "@/lib/dataforseo/util";
 import { HttpError } from "@/lib/http";
-import { LABS_CACHE_KINDS, SERP_LIVE_COST_PER_PAGE_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
+import { LABS_CACHE_KINDS, SERP_TOP10_LIVE_COST_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
 import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
 import { cleanQuestionText, questionKey } from "./brief-questions";
 import { isLabsCacheFresh } from "@/lib/seo/rank-types";
@@ -336,15 +337,28 @@ export async function getSerpTop10(
     // Plafond vérifié avant l'envoi.
     const month = monthKey(now());
     const spentUsd = roundUsd(await ledger.monthSpentUsd(month));
-    const estimatedUsd = SERP_LIVE_COST_PER_PAGE_USD;
+    const estimatedUsd = SERP_TOP10_LIVE_COST_USD;
     if (roundUsd(spentUsd + estimatedUsd) > capUsd) throw new DataForSeoCapReachedError({ spentUsd, capUsd, estimatedUsd, month });
 
     let res: Awaited<ReturnType<Transport>>;
     try {
+      const seDomain = seDomainForLocationCode(locationCode);
       res = await send({
         method: "POST",
         path: SERP_LIVE_PATH,
-        body: [{ keyword, location_code: locationCode, language_code: languageCode, device: "desktop", depth: SERP_TOP_SIZE }],
+        body: [
+          {
+            keyword,
+            location_code: locationCode,
+            language_code: languageCode,
+            ...(seDomain ? { se_domain: seDomain } : {}),
+            device: "desktop",
+            os: "windows",
+            depth: SERP_TOP_SIZE,
+            resolve_poisoned_results: true,
+            resolve_goto_urls: true,
+          },
+        ],
       });
     } catch (err) {
       if (err instanceof DataForSeoApiError) throw err;

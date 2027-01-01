@@ -6,28 +6,32 @@
  * - seuls les mots-clés TRACKED rattachés au site (`seoSiteId`) comptent ;
  * - semaine courante d'un appareil = le dernier relevé du site pour cet appareil ; un mot-clé sans relevé cette semaine-là
  *   (retiré, collecte partielle) n'est pas évalué ;
- * - semaine précédente = le relevé d'avant du même mot-clé et du même appareil (au plus `HISTORY_WEEKS` semaines en arrière) ;
- * - lieu : celui du mot-clé, sinon celui du pays du site (comme rank-queries.ts). Si le mot-clé n'a aucun relevé à ce lieu,
- *   repli sur ses relevés des autres lieux : on garde alors le plus récent (la comparaison ne mélange pas deux lieux
- *   quand le lieu attendu existe) ;
+ * - semaine précédente = le dernier relevé MESURÉ d'avant (`measureCheck`) du même mot-clé, même appareil et MÊME lieu
+ *   (`locationCode`), dans la limite de `MAX_WEEK_GAP_DAYS` (14 jours max : un relevé trop ancien ne sert jamais à calculer une
+ *   variation trompeuse) ;
+ * - lieu : strictement celui du mot-clé, sinon celui du pays du site (aucun fallback silencieux multi-lieux — ne jamais
+ *   mélanger ex. `locationCode = 0` Serper avec un lieu DataForSEO) ;
  * - la colonne `results` (gros JSON) n'est lue que pour les mots-clés prioritaires, et seulement si le site a des concurrents ;
  * - un relevé sans position dont la page de résultats n'a pas été lue (`results` vide) est inexploitable : il est écarté comme
  *   s'il n'existait pas, jamais compté comme une sortie du top 100 (même garde-fou que le collecteur « Positions ») ;
- * - chaque paire porte les relevés qui servent à recouper une baisse (`history`, `otherDevice`) : voir `assessDecline`.
+ * - une chute dont la confirmation peut encore arriver (`SUSPECT` en attente depuis moins de 24 h) n'est pas lue : le mot-clé attend ;
+ *   passé ce délai, ou si la confirmation n'est jamais venue, le relevé compte comme relevé faible (`weak`) ;
+ * - chaque paire porte tous les relevés lus (`history`, `otherDevice`), profondeur comprise : voir `assessDecline`.
  */
 import { prisma } from "@/lib/db";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { shiftDays } from "@/lib/seo/period";
-import { parseRankResults, parseTags, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
-import { normalizeDomain, pendingKey, priorityPairs, type CompetitorRanks, type RankPair, type RankReading } from "./rank-rules";
+import { isAwaitingConfirmation, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
+import { isRankCheckStatus, isRankConfirmStatus, parseRankResults, parseTags, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
+import { MAX_WEEK_GAP_DAYS, weekGapDays, type RankReading } from "./decline-runs";
+import { normalizeDomain, pendingKey, priorityPairs, type CompetitorRanks, type RankPair } from "./rank-rules";
 import type { AlertRuleDevice } from "./types";
 
-/** Au-delà, un relevé n'est plus comparable à la semaine courante. */
+/** Au-delà, un relevé n'est plus lu dans l'historique récent. */
 export const HISTORY_WEEKS = 12;
+export { MAX_WEEK_GAP_DAYS };
 const DEVICES: readonly AlertRuleDevice[] = ["desktop", "mobile"];
 const CHUNK = 500;
-/** Relevés gardés par appareil pour recouper une baisse (courant, précédent et les deux d'avant). */
-const READINGS_KEPT = 4;
 const otherOf = (device: AlertRuleDevice): AlertRuleDevice => (device === "mobile" ? "desktop" : "mobile");
 const newestFirst = (a: { weekStart: string }, b: { weekStart: string }): number => (a.weekStart < b.weekStart ? 1 : a.weekStart > b.weekStart ? -1 : 0);
 
@@ -49,6 +53,8 @@ export interface LoadRankOptions {
   priorityTag: string;
   /** Lire `results` pour les concurrents (inutile si l'alerte est éteinte). */
   withCompetitors: boolean;
+  /** Instant de l'évaluation (délai d'attente des confirmations). Défaut : maintenant. */
+  now?: Date;
 }
 
 interface CheckRow {
@@ -59,7 +65,17 @@ interface CheckRow {
   weekStart: string;
   position: number | null;
   url: string | null;
+  status: string;
+  confirmStatus: string;
+  checkedAt: Date;
+  depthRead: number | null;
 }
+
+/** Colonnes lues pour juger un relevé (partagées avec cannibalisation-data.ts). */
+export const MEASURE_SELECT = { position: true, status: true, confirmStatus: true, checkedAt: true, depthRead: true } as const;
+
+/** Relevé à ne pas lire du tout : erreur de collecte, ou confirmation encore attendue. */
+export const isSetAside = (r: Pick<CheckRow, "status" | "confirmStatus" | "checkedAt">, now: Date): boolean => r.status === "ERREUR" || isAwaitingConfirmation(r, now);
 
 /** Rangs des concurrents dans un `results` décodé ; null si le relevé n'a aucun résultat enregistré. */
 export function competitorRanksOf(resultsText: string | null | undefined, domains: readonly string[]): CompetitorRanks | null {
@@ -77,14 +93,13 @@ export function competitorRanksOf(resultsText: string | null | undefined, domain
 }
 
 /** Un relevé par semaine (le premier rencontré), du plus récent au plus ancien, jusqu'à `maxWeek` comprise. */
-function readingsUpTo(list: readonly CheckRow[], maxWeek: string): RankReading[] {
+function readingsUpTo(list: readonly CheckRow[], maxWeek: string, now: Date): RankReading[] {
   const out: RankReading[] = [];
   const seen = new Set<string>();
   for (const r of [...list].sort(newestFirst)) {
     if (r.weekStart > maxWeek || seen.has(r.weekStart)) continue;
     seen.add(r.weekStart);
-    out.push({ weekStart: r.weekStart, position: r.position });
-    if (out.length === READINGS_KEPT) break;
+    out.push({ weekStart: r.weekStart, position: r.position, status: isRankCheckStatus(r.status) ? r.status : "OK", weak: isWeakCheck(r, now), depthRead: r.depthRead });
   }
   return out;
 }
@@ -111,6 +126,7 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
     options.withCompetitors ? prisma.siteCompetitor.findMany({ where: { siteId }, select: { domain: true } }) : Promise.resolve([]),
   ]);
   if (!site || keywordRows.length === 0) return empty;
+  const now = options.now ?? new Date();
 
   const tag = options.priorityTag.trim().toLowerCase();
   const siteLocation = locationCodeForCountry(site.country) ?? UNKNOWN_LOCATION_CODE;
@@ -134,22 +150,33 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
     rows.push(
       ...(await prisma.seoRankCheck.findMany({
         where: { siteId, keywordId: { in: ids.slice(i, i + CHUNK) }, device: { in: [...DEVICES] }, weekStart: { gte: since } },
-        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, url: true },
+        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, url: true, ...MEASURE_SELECT },
       })),
     );
   }
 
-  // Semaine courante de chaque appareil = dernier relevé du site pour cet appareil (exploitable ou non).
-  const currentWeek = new Map<string, string>();
-  for (const r of rows) if (r.weekStart > (currentWeek.get(r.device) ?? "")) currentWeek.set(r.device, r.weekStart);
+  // Filtrage strict sur le lieu attendu de chaque mot-clé (aucun fallback silencieux multi-lieux).
+  const expectedLocationOf = (keywordId: string): number => keywords.get(keywordId)?.locationCode ?? siteLocation;
+  const matchingRows = rows.filter((r) => r.locationCode === expectedLocationOf(r.keywordId));
+  if (matchingRows.length === 0) {
+    const pendingAll = new Set<string>();
+    for (const id of keywords.keys()) for (const device of DEVICES) pendingAll.add(pendingKey(id, device));
+    return { ...empty, hasTaggedKeywords, competitorDomains, pending: pendingAll };
+  }
 
-  // Les relevés inexploitables sont retirés des listes, mais le couple (mot-clé, appareil) reste connu : il attend un relevé.
-  const unread = await unreadCheckIds(rows);
+  // Semaine courante de chaque appareil = dernier relevé du site pour cet appareil au lieu attendu (exploitable ou non).
+  const currentWeek = new Map<string, string>();
+  for (const r of matchingRows) if (r.weekStart > (currentWeek.get(r.device) ?? "")) currentWeek.set(r.device, r.weekStart);
+
+  // Les relevés inexploitables (`ERREUR`, `SUSPECT` en attente de confirmation `:cf`, ou sans résultats lus) sont retirés des
+  // listes, mais le couple (mot-clé, appareil) reste connu : il passe en `pending` en attendant un relevé exploitable.
+  const unread = await unreadCheckIds(matchingRows);
+  const isUnusable = (r: CheckRow): boolean => isSetAside(r, now) || unread.has(r.id);
   const byKeywordDevice = new Map<string, CheckRow[]>();
-  for (const r of rows) {
+  for (const r of matchingRows) {
     const key = `${r.keywordId}\u0000${r.device}`;
     const list = byKeywordDevice.get(key) ?? [];
-    if (!unread.has(r.id)) list.push(r);
+    if (!isUnusable(r)) list.push(r);
     byKeywordDevice.set(key, list);
   }
 
@@ -161,15 +188,15 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
     const keyword = keywords.get(keywordId);
     const week = currentWeek.get(device);
     if (!keyword || !week) continue;
-    const expected = keyword.locationCode ?? siteLocation;
-    const atPlace = list.filter((r) => r.locationCode === expected);
-    const usable = (atPlace.length > 0 ? atPlace : list).sort(newestFirst);
+    const usable = [...list].sort(newestFirst);
     const current = usable.find((r) => r.weekStart === week);
     if (!current) {
       pending.add(pendingKey(keywordId, device));
       continue;
     }
-    const previous = usable.find((r) => r.weekStart < week) ?? null;
+    const prior = usable.find((r) => r.weekStart < week && measureCheck(r) !== "unknown") ?? null;
+    // Borne de fraîcheur : si le relevé antérieur date de plus de MAX_WEEK_GAP_DAYS (14 j), aucune comparaison trompeuse.
+    const previous = prior && weekGapDays(week, prior.weekStart) <= MAX_WEEK_GAP_DAYS ? prior : null;
     const pair: RankPair = {
       keywordId,
       query: keyword.query,
@@ -182,11 +209,16 @@ export async function loadRankData(siteId: string, options: LoadRankOptions): Pr
       position: current.position,
       previousPosition: previous?.position ?? null,
       url: current.url,
-      history: readingsUpTo(usable, week),
+      status: isRankCheckStatus(current.status) ? current.status : "OK",
+      confirmStatus: isRankConfirmStatus(current.confirmStatus) ? current.confirmStatus : "NONE",
+      weak: isWeakCheck(current, now),
+      depthRead: current.depthRead,
+      history: readingsUpTo(usable, week, now),
       // Autre appareil : même mot-clé, même lieu que le relevé courant, jusqu'à la semaine courante de CET appareil.
       otherDevice: readingsUpTo(
         (byKeywordDevice.get(`${keywordId}\u0000${otherOf(device)}`) ?? []).filter((r) => r.locationCode === current.locationCode),
         week,
+        now,
       ),
     };
     pairs.push(pair);

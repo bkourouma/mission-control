@@ -4,6 +4,7 @@ import { repoKey } from "@/lib/repos";
 import { fingerprintOf } from "./empreinte";
 import { closePullRequest as githubClosePullRequest } from "./github";
 import { maskAndClip } from "./masque";
+import { recordEvent } from "../autopilote/journal";
 import { transition } from "./statuts";
 import type {
   CiState,
@@ -115,6 +116,7 @@ export function toRecommendation(row: RecommendationRow): Recommendation {
     integrationState: pickOrNull<IntegrationState>(INTEGRATION_STATES, row.integrationState),
     previewUrl: row.previewUrl,
     integrationBranch: row.integrationBranch,
+    integrationSha: row.integrationSha,
     lastError: row.lastError,
     dismissReason: row.dismissReason,
     seenCount: row.seenCount,
@@ -334,6 +336,7 @@ export interface MoveExtra {
   integrationState?: IntegrationState | null;
   previewUrl?: string | null;
   integrationBranch?: string | null;
+  integrationSha?: string | null;
   /** Motif de rejet (masqué puis borné à DISMISS_REASON_MAX_CHARS). */
   dismissReason?: string | null;
 }
@@ -368,11 +371,42 @@ function trackingData(extra: MoveExtra): Prisma.SeoRecommendationUncheckedUpdate
   if (extra.integrationState !== undefined) data.integrationState = extra.integrationState;
   if (extra.previewUrl !== undefined) data.previewUrl = extra.previewUrl;
   if (extra.integrationBranch !== undefined) data.integrationBranch = extra.integrationBranch;
+  if (extra.integrationSha !== undefined) data.integrationSha = extra.integrationSha;
   if (extra.dismissReason !== undefined) {
     const reason = extra.dismissReason === null ? "" : maskAndClip(extra.dismissReason.trim(), DISMISS_REASON_MAX_CHARS);
     data.dismissReason = reason === "" ? null : reason;
   }
   return data;
+}
+
+/** Statuts où la PR est encore à fusionner : ailleurs, « la page bloque la fusion » n'attend plus personne. */
+const PR_PENDING_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN", "INTEGRATED", "READY_TO_MERGE", "VERIFYING"];
+
+/**
+ * La PR est fusionnée (par l'autopilote, le chat ou à la main), rejetée ou fermée : l'attente `PUBLICATION_BLOCKED` n'a plus d'objet.
+ * Meilleur effort : le changement de statut, déjà écrit, ne doit pas échouer pour cela.
+ */
+async function clearPublicationAttention(rec: RecommendationRow, now: Date): Promise<void> {
+  try {
+    const { count } = await prisma.autopilotRecState.updateMany({
+      where: { recommendationId: rec.id, attentionReason: "PUBLICATION_BLOCKED" },
+      data: { attentionReason: null, attentionAt: null },
+    });
+    if (count === 0) return;
+    await recordEvent(
+      {
+        type: "ATTENTION_CLEARED",
+        siteId: rec.siteId,
+        recommendationId: rec.id,
+        rule: "PUBLICATION_BLOCKED",
+        message: "La PR n'est plus à fusionner : l'attente est levée.",
+        prUrl: rec.prUrl,
+      },
+      now,
+    );
+  } catch (err) {
+    console.error(maskAndClip(`Attente non levée : ${err instanceof Error ? err.message : String(err)}`, 300));
+  }
 }
 
 /**
@@ -407,6 +441,7 @@ export async function moveRecommendation(
       integrationState: null,
       previewUrl: null,
       integrationBranch: null,
+      integrationSha: null,
       ...extra,
       lastError: null,
     };
@@ -423,6 +458,7 @@ export async function moveRecommendation(
   }
   const updated = await prisma.seoRecommendation.findUnique({ where: { id } });
   if (!updated) throw new RecommendationIntrouvable(id);
+  if (!PR_PENDING_STATUSES.includes(vers)) await clearPublicationAttention(updated, now);
   return toRecommendation(updated);
 }
 
@@ -538,6 +574,8 @@ export async function linkPullRequest(
     reviewState?: ReviewState | null;
     hasConflicts?: boolean | null;
     fixState?: FixState | null;
+    /** PENDING : la PR a reçu un commit depuis son dernier essai. */
+    integrationState?: IntegrationState | null;
   },
 ): Promise<Recommendation> {
   assertTracking(pr);
@@ -550,13 +588,14 @@ export async function linkPullRequest(
     ...(pr.reviewState !== undefined ? { reviewState: pr.reviewState } : {}),
     ...(pr.hasConflicts !== undefined ? { hasConflicts: pr.hasConflicts } : {}),
     ...(pr.fixState !== undefined ? { fixState: pr.fixState } : {}),
+    ...(pr.integrationState !== undefined ? { integrationState: pr.integrationState } : {}),
   });
 }
 
-/** Enregistre l'état d'intégration (et l'adresse du site de test et la branche d'intégration si fournies). */
+/** Enregistre l'état d'intégration (et l'adresse du site de test, la branche d'intégration et le commit testé si fournis). */
 export async function setIntegration(
   id: string,
-  integ: { integrationState: IntegrationState | null; previewUrl?: string | null; integrationBranch?: string | null },
+  integ: { integrationState: IntegrationState | null; previewUrl?: string | null; integrationBranch?: string | null; integrationSha?: string | null },
 ): Promise<Recommendation> {
   assertTracking(integ);
   const branch = integ.integrationBranch === undefined ? undefined : integ.integrationBranch === null ? null : clip(integ.integrationBranch.trim(), 200) || null;
@@ -564,5 +603,6 @@ export async function setIntegration(
     integrationState: integ.integrationState,
     ...(integ.previewUrl !== undefined ? { previewUrl: integ.previewUrl } : {}),
     ...(branch !== undefined ? { integrationBranch: branch } : {}),
+    ...(integ.integrationSha !== undefined ? { integrationSha: integ.integrationSha } : {}),
   });
 }

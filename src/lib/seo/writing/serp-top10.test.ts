@@ -115,7 +115,7 @@ describe("getSerpTop10", () => {
     expect(transport.calls[0]).toMatchObject({
       method: "POST",
       path: "/serp/google/organic/live/advanced",
-      body: [{ keyword: "logiciel immo", location_code: 2250, language_code: "fr", device: "desktop", depth: 10 }],
+      body: [{ keyword: "logiciel immo", location_code: 2250, language_code: "fr", se_domain: "google.fr", device: "desktop", os: "windows", depth: 10, resolve_poisoned_results: true, resolve_goto_urls: true }],
     });
     expect(res).toMatchObject({ keyword: "logiciel immo", fromCache: false, costUsd: 0.0021, collectedAt: NOW.toISOString() });
     expect(res.rows).toHaveLength(3);
@@ -147,8 +147,8 @@ describe("getSerpTop10", () => {
   it("estimation enregistrée si la réponse n'indique aucun coût", async () => {
     const { ledger, deps } = setup(() => envelope([okTask(FIXTURE_RESULT, { cost: undefined })]));
     const res = await getSerpTop10(P, deps);
-    expect(res.costUsd).toBe(0.002);
-    expect(ledger.entries[0]!.costUsd).toBe(0.002);
+    expect(res.costUsd).toBe(0.004);
+    expect(ledger.entries[0]!.costUsd).toBe(0.004);
   });
 
   it("cache valide : aucun appel, coût nul", async () => {

@@ -42,6 +42,7 @@ function listQuery(filter: AlertsFilter, page: number): string {
   if (filter.kind) params.set("kind", filter.kind);
   if (filter.severity) params.set("severity", filter.severity);
   if (typeof filter.sinceDays === "number" && filter.sinceDays > 0) params.set("from", sinceDate(filter.sinceDays));
+  if (filter.includeDisabled) params.set("includeDisabled", "true");
   params.set("page", String(page));
   params.set("limit", String(PAGE_SIZE));
   return params.toString();

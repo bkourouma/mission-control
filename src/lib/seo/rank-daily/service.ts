@@ -175,7 +175,7 @@ async function globalSpend(db: PrismaClient, opts: DailyServiceOptions, now: Dat
 }
 
 /**
- * Devis courant : mots-clés prioritaires relevables × appareils × 30 jours × 0,006 $. `optionCapUsd` (facultatif) calcule le devis
+ * Devis courant : mots-clés prioritaires relevables × appareils × 30 jours × 0,0066 $. `optionCapUsd` (facultatif) calcule le devis
  * pour un plafond proposé ; sinon celui du réglage. `monthlyCapUsd` = plafond mensuel DataForSEO GLOBAL (tests).
  */
 export async function getDailyQuote(siteId: string, opts: DailyServiceOptions & { optionCapUsd?: number } = {}): Promise<DailyQuoteResult> {

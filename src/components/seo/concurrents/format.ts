@@ -1,6 +1,7 @@
 /** Formats et logique pure de l'écran Concurrents (testés dans format.test.ts). */
 import { DASH, formatDecimal, formatDelta, formatSignedNumber, pointsUnit } from "@/components/seo/ui/format";
-import type { VariationKind, VariationRow, VisibilitySeries } from "@/lib/seo/competitors-types";
+import type { ComparisonReport, VariationKind, VariationRow, VisibilitySeries } from "@/lib/seo/competitors-types";
+import { hasStraddlingComparison } from "@/lib/seo/rank-method";
 import type { TrendSeries } from "@/lib/seo/types";
 
 /** Visibilité (déjà en pourcentage 0..100) : « 12,3 % ». */
@@ -81,4 +82,13 @@ export function competitorsSentence(competitors: number | null, total: number): 
   if (competitors === null) return "occupants des concurrents : n/d";
   if (competitors === 0) return "aucun concurrent suivi ne l'occupe";
   return `occupé par ${competitors} concurrent${competitors > 1 ? "s" : ""} sur ${total}`;
+}
+
+/** Comparaison : écart avec la semaine précédente, ou courbe de visibilité, à cheval sur la rupture de méthode des relevés. */
+export function comparisonStraddlesRankBreak(report: Pick<ComparisonReport, "latestWeek" | "previousWeek" | "series">): boolean {
+  const drawn = report.series.flatMap((s) => s.points.flatMap((p) => (p.value === null ? [] : [p.week]))).sort();
+  return hasStraddlingComparison([
+    [report.previousWeek, report.latestWeek],
+    [drawn[0], drawn.at(-1)],
+  ]);
 }

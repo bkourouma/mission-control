@@ -79,7 +79,7 @@ function buildColumns(competitorDomains: readonly string[]): DataColumn<Row>[] {
       accessor: (r) => r.position,
       render: (r) => (
         <div className="flex flex-col items-end">
-          <PositionValue position={r.position} />
+          <PositionValue position={r.position} note={r.positionNote} />
           <CheckedLine checkedAt={r.checkedAt} ageDays={r.ageDays} />
         </div>
       ),

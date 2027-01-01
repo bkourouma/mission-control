@@ -236,7 +236,7 @@ describe("routes mots-clés d'un site", () => {
       const site = await mkSite({ country: "ci" });
       await post(site.id, { query: "deja suivi" });
       await db.prisma.dataForSeoSpend.deleteMany();
-      await db.prisma.dataForSeoSpend.create({ data: { month: new Date().toISOString().slice(0, 7), service: "serp", costUsd: 49.95 } });
+      await db.prisma.dataForSeoSpend.create({ data: { month: new Date().toISOString().slice(0, 7), service: "serp", costUsd: 49.94 } });
       const body = { content: ["mot un", "mot deux", "deja suivi", ""].join("\n"), filename: "x.txt", city: "Abidjan", dryRun: true };
       const res = await importRoute.POST(req("POST", `/${site.id}/mots-cles/import`, body), ctx<Parameters<typeof importRoute.POST>[1]>({ siteId: site.id }));
       expect(res.status).toBe(200);
@@ -246,8 +246,8 @@ describe("routes mots-clés d'un site", () => {
       expect(quote.notice).toBe(
         "« deja suivi » est ajouté pour Abidjan, Côte d'Ivoire ; il reste suivi pour la Côte d'Ivoire. Chaque lieu suivi compte comme un mot-clé et coûte un relevé de plus.",
       );
-      expect(quote.cost).toMatchObject({ keywords: 3, devices: 2, tasks: 6, remainingUsd: 0.05, firstExceedsRemaining: false });
-      expect(quote.cost.firstPositionsUsd).toBeCloseTo(0.036, 6);
+      expect(quote.cost).toMatchObject({ keywords: 3, devices: 2, tasks: 6, remainingUsd: 0.06, firstExceedsRemaining: false });
+      expect(quote.cost.firstPositionsUsd).toBeCloseTo(0.0396, 6);
       expect(list).toHaveBeenCalledTimes(1); // ville résolue (gratuit) pour un devis exact
       expect(await db.prisma.seoKeyword.count({ where: { seoSiteId: site.id } })).toBe(1);
       expect(await db.prisma.dataForSeoSpend.count()).toBe(1);

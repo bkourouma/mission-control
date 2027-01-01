@@ -140,6 +140,42 @@ export type VariationWindow = (typeof VARIATION_WINDOWS)[number];
  */
 export type RankResult = [rank: number, domain: string, url?: string];
 
+/** Statuts explicites de collecte d'un relevé `SeoRankCheck`. */
+export const RANK_CHECK_STATUSES = ["OK", "ERREUR", "SUSPECT"] as const;
+export type RankCheckStatus = (typeof RANK_CHECK_STATUSES)[number];
+
+export function isRankCheckStatus(value: unknown): value is RankCheckStatus {
+  return typeof value === "string" && (RANK_CHECK_STATUSES as readonly string[]).includes(value);
+}
+
+/** Motifs normalisés associés au statut d'un relevé `SeoRankCheck`. */
+export type RankStatusReason =
+  | "empty_serp"
+  | "degraded_serp"
+  | "goto_unresolved"
+  | "no_results_40102"
+  | "sudden_drop"
+  | "burst_drop"
+  | "confirmed_null"
+  /** Site absent, mais la page de résultats n'a été lue qu'en partie : rien n'est mesuré au-delà de `depthRead`. */
+  | "truncated_serp"
+  /** DataForSEO n'a pas rendu le relevé (tâche échouée, inconnue ou expirée). */
+  | "task_failed";
+
+/** État du cycle de confirmation automatique bornée (`:cf`) d'un relevé `SeoRankCheck`. */
+export const RANK_CONFIRM_STATUSES = ["NONE", "PENDING", "CONFIRMED", "UNCONFIRMED_CAP", "EXPIRED"] as const;
+export type RankConfirmStatus = (typeof RANK_CONFIRM_STATUSES)[number];
+
+export function isRankConfirmStatus(value: unknown): value is RankConfirmStatus {
+  return typeof value === "string" && (RANK_CONFIRM_STATUSES as readonly string[]).includes(value);
+}
+
+/** Couple compact `[rang, url]` d'une page propre du domaine classée dans le top 100 (`SeoRankCheck.ownUrls`). */
+export type OwnUrlEntry = [rank: number, url: string];
+
+/** Nombre maximal d'URLs propres du domaine enregistrées dans `SeoRankCheck.ownUrls`. */
+export const MAX_OWN_URLS = 5;
+
 /** Une ligne SeoRankCheck lue, JSON déjà décodé. */
 export interface RankCheck {
   id: number;
@@ -169,6 +205,14 @@ export interface RankCheck {
   /** « dataforseo », ou « serper » pour l'historique repris (top 10 seulement, appareil desktop). */
   source: string;
   taskId: string | null;
+  status?: RankCheckStatus;
+  statusReason?: string | null;
+  organicCount?: number | null;
+  ownUrls?: OwnUrlEntry[];
+  confirmStatus?: RankConfirmStatus;
+  confirmedAt?: Date | null;
+  /** Rang jusqu'auquel la page de résultats a été lue ; null = inconnu. Voir `rank-measure.ts`. */
+  depthRead?: number | null;
 }
 
 /** Une ligne SeoKeywordMetric lue, JSON déjà décodé. */
@@ -325,6 +369,19 @@ export function parseRankResults(text: string | null | undefined): RankResult[] 
     const [rank, domain, url] = item;
     if (typeof rank !== "number" || !Number.isFinite(rank) || typeof domain !== "string") continue;
     out.push(typeof url === "string" ? [rank, domain, url] : [rank, domain]);
+  }
+  return out;
+}
+
+/** Décode SeoRankCheck.ownUrls : ignore les entrées mal formées, au plus MAX_OWN_URLS couples `[rang, url]`. */
+export function parseOwnUrls(text: string | null | undefined): OwnUrlEntry[] {
+  const out: OwnUrlEntry[] = [];
+  for (const item of parseJsonArray(text)) {
+    if (out.length >= MAX_OWN_URLS) break;
+    if (!Array.isArray(item)) continue;
+    const [rank, url] = item;
+    if (typeof rank !== "number" || !Number.isFinite(rank) || typeof url !== "string" || !url.trim()) continue;
+    out.push([rank, url]);
   }
   return out;
 }

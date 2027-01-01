@@ -102,6 +102,50 @@ describe("analyserPageSerp", () => {
     expect(p.top10[0]!.extrait).toBeNull();
     expect(p.blocs.map((b) => b.type)).toEqual(["top_stories"]);
   });
+
+  it("redirection google.com/goto non déballée : domaine conservé, URL jamais persistée dans SerpCheck.results", () => {
+    const raw = {
+      id: "goto-top10",
+      result: [
+        {
+          items: [
+            {
+              type: "organic",
+              rank_group: 1,
+              rank_absolute: 1,
+              domain: "google.com",
+              url: "https://www.google.com/goto?url=CAESnwEBxCJF",
+              breadcrumb: "https://immotopia.cloud › logiciel-syndic",
+              title: "ImmoTopia",
+            },
+            {
+              type: "organic",
+              rank_group: 2,
+              rank_absolute: 2,
+              domain: "www.google.com",
+              url: "https://www.google.com/url?q=https://cliniquepro.ci/blog&sa=U",
+              title: "CliniquePro",
+            },
+          ],
+        },
+      ],
+    };
+    const parsed = parseSerpTask(raw, MAINTENANT)!;
+    const p = analyserPageSerp(parsed);
+    expect(p.top10[0]).toMatchObject({ position: 1, domaine: "immotopia.cloud", url: null });
+    expect(p.top10[1]).toMatchObject({ position: 2, domaine: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
+    const { results } = serialiserPageSerp(p);
+    expect(results).not.toContain("google.com/goto");
+    expect(JSON.parse(results)[0]).toMatchObject({ position: 1, domain: "immotopia.cloud", url: "" });
+
+    // Garde-fou direct même sur un ParsedSerp construit manuellement avec une URL google.com/goto.
+    const manual = analyserPageSerp({
+      ...parsed,
+      organic: [{ rank: 1, absoluteRank: 1, domain: "immotopia.cloud", url: "https://www.google.com/goto?url=CAESnwEBxCJF", title: "ImmoTopia" }],
+    });
+    expect(manual.top10[0]).toMatchObject({ position: 1, domaine: "immotopia.cloud", url: null });
+    expect(serialiserPageSerp(manual).results).not.toContain("google.com/goto");
+  });
 });
 
 describe("serialiserPageSerp et lirePageSerp", () => {

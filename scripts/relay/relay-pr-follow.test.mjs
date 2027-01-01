@@ -372,8 +372,8 @@ describe("pr-follow main (faux gh + vrai serveur HTTP)", { timeout: 30_000 }, ()
     expect(r.code, r.err).toBe(0);
     expect(stub.seen).toHaveLength(1);
     const [e] = stub.seen[0].body.integrations;
-    expect(e).toEqual({ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "http://127.0.0.1:4100", notes: ["tout est vert"], pullRequests: [8] });
-    expect(Object.keys(e)).toEqual(["repo", "branch", "verdict", "previewUrl", "notes", "pullRequests"]);
+    expect(e).toEqual({ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "http://127.0.0.1:4100", notes: ["tout est vert"], pullRequests: [8], heads: { 8: "sha1" } });
+    expect(Object.keys(e)).toEqual(["repo", "branch", "verdict", "previewUrl", "notes", "pullRequests", "heads"]);
     expect(r.out).toContain("1 intégration(s) jointe(s)");
   });
 
@@ -416,7 +416,7 @@ describe("pr-follow main (faux gh + vrai serveur HTTP)", { timeout: 30_000 }, ()
     expect(r.code).toBe(0);
     expect(stub.seen).toHaveLength(0);
     const json = JSON.parse(r.out.slice(r.out.indexOf("{"), r.out.lastIndexOf("}") + 1));
-    expect(Object.keys(json.integrations[0])).toEqual(["repo", "branch", "verdict", "notes", "pullRequests"]);
+    expect(Object.keys(json.integrations[0])).toEqual(["repo", "branch", "verdict", "notes", "pullRequests", "heads"]);
   });
 
   it("verrou pr-follow tenu : cycle sauté, code 0, aucune requête ; libéré ensuite", async () => {

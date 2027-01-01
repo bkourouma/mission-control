@@ -1,4 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { loadOnDemandOutcomes } from "@/lib/seo/rank-events";
+import { parseRankTag } from "@/lib/seo/rank-collect-logic";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { ON_DEMAND_MAX_KEYWORDS } from "@/lib/seo/rank-releve-types";
 import { RANK_DEVICE_LABELS, RANK_DEVICES, type RankDevice } from "@/lib/seo/rank-types";
@@ -31,6 +33,9 @@ export function formatDevicesFr(devices: readonly RankDevice[], capitalize = fal
     .join(" et ");
   return capitalize ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
+
+/** Ancienneté des relevés à la demande relus dans le journal pour choisir les mots-clés. */
+const RECENT_OUTCOME_MS = 7 * 86_400_000;
 
 export interface SelectionKeyword {
   id: string;
@@ -68,9 +73,9 @@ export interface KeywordSelection {
 }
 
 /**
- * Lecture groupée (un `findMany` des mots-clés suivis + un `groupBy` des relevés) puis sélection. `null` si le site est inconnu.
+ * Lecture groupée (mots-clés suivis, `groupBy` des relevés, journal des relevés à la demande) puis sélection. `null` si le site est inconnu.
  */
-export async function loadKeywordSelection(opts: { siteId: string; device?: RankDevice; devices?: RankDevice[]; prisma?: PrismaClient; limit?: number }): Promise<KeywordSelection | null> {
+export async function loadKeywordSelection(opts: { siteId: string; device?: RankDevice; devices?: RankDevice[]; prisma?: PrismaClient; limit?: number; now?: Date }): Promise<KeywordSelection | null> {
   const db = opts.prisma ?? ((await import("@/lib/db")).prisma as unknown as PrismaClient);
   const site = await db.site.findUnique({ where: { id: opts.siteId }, select: { id: true, country: true, language: true } });
   if (!site) return null;
@@ -87,6 +92,15 @@ export async function loadKeywordSelection(opts: { siteId: string; device?: Rank
     _max: { checkedAt: true },
   });
   const perDevice = new Map(lastChecks.map((r) => [`${r.keywordId}|${wanted.length === 1 ? wanted[0] : (r as { device: string }).device}`, r._max.checkedAt ?? null]));
+  // Un relevé récent sans effet sur la ligne (page illisible) compte comme un passage : sinon le même mot-clé serait rechoisi et repayé.
+  const outcomes = await loadOnDemandOutcomes(db, { siteId: site.id, since: new Date((opts.now ?? new Date()).getTime() - RECENT_OUTCOME_MS) });
+  for (const [tag, outcome] of outcomes) {
+    const key = parseRankTag(tag);
+    if (!key || !wanted.includes(key.device)) continue;
+    const id = `${key.keywordId}|${key.device}`;
+    const known = perDevice.get(id) ?? null;
+    if (known === null || known < outcome.at) perDevice.set(id, outcome.at);
+  }
   const lastOf = (keywordId: string): Date | null => {
     let oldest: Date | null = null;
     for (const d of wanted) {

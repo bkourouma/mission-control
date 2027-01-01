@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
 import { AI_COMPLETE_MAX_ATTEMPTS } from "@/lib/seo/ai/types";
-import { SERP_LIVE_COST_PER_PAGE_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
+import { SERP_TOP10_LIVE_COST_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
 import type { AiPort } from "./ai-port";
 import { BRIEF_MAX_OUTPUT_TOKENS, BRIEF_VARIABLE_USER_MAX_CHARS, buildBriefRequest } from "./brief";
 import { BRIEF_MAX_AI_CALLS, briefCostChangedMessage, buildBriefQuote, getBriefQuote, type BriefQuoteInput } from "./brief-quote";
@@ -49,8 +49,8 @@ describe("buildBriefQuote", () => {
     const perCall = expectedAiPerCall("bulletin scolaire en ligne");
     expect(quote.ai.perCallUsd).toBe(perCall);
     expect(quote.ai.usd).toBeCloseTo(perCall * BRIEF_MAX_AI_CALLS, 10);
-    expect(quote.serp).toEqual({ cached: false, collectedAt: null, usd: SERP_LIVE_COST_PER_PAGE_USD });
-    const raw = perCall * 2 + SERP_LIVE_COST_PER_PAGE_USD;
+    expect(quote.serp).toEqual({ cached: false, collectedAt: null, usd: SERP_TOP10_LIVE_COST_USD });
+    const raw = perCall * 2 + SERP_TOP10_LIVE_COST_USD;
     expect(quote.totalUsd).toBeGreaterThanOrEqual(raw);
     // Somme des deux parts arrondies chacune par excès au centime : au plus 2 centimes au-dessus du coût brut.
     expect(quote.totalUsd).toBeLessThan(raw + 0.02);
@@ -134,7 +134,7 @@ describe("getBriefQuote", () => {
     get.mockClear();
     const fresh = await getBriefQuote({ ...p, refresh: true }, deps);
     expect(get).not.toHaveBeenCalled();
-    expect(fresh.serp).toEqual({ cached: false, collectedAt: null, usd: SERP_LIVE_COST_PER_PAGE_USD });
+    expect(fresh.serp).toEqual({ cached: false, collectedAt: null, usd: SERP_TOP10_LIVE_COST_USD });
     expect(fresh.totalUsd).toBeGreaterThanOrEqual(cached.totalUsd);
     expect(fresh.totalUsd).toBe(buildBriefQuote(input({ remainingAiUsd: 10 })).totalUsd);
     expect((await getBriefQuote({ ...p, refresh: true }, { ...deps, env: {} })).block?.code).toBe("serp_not_configured");

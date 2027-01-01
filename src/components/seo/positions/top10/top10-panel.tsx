@@ -96,7 +96,7 @@ export function Top10Panel({ siteId, keywordId, readOnly }: { siteId: string; ke
   const titreTableau = lecture ? `Top 10 Google pour « ${lecture.motCle.requete} », ${libelleAppareil(appareil).toLowerCase()}` : "Top 10 Google";
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <fieldset className="min-w-0">
           <legend className="mb-1 text-xs text-muted-foreground">Appareil</legend>

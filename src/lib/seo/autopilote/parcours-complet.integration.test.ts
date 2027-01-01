@@ -409,7 +409,7 @@ async function runUntilMerged() {
           status: "READY_TO_MERGE",
         },
       ],
-      integrations: [{ repo: REPO, branch: "integration/test", verdict: "READY_TO_MERGE", pullRequests: [PR_NUMBER] }],
+      integrations: [{ repo: REPO, branch: "integration/test", verdict: "READY_TO_MERGE", pullRequests: [PR_NUMBER], heads: { [PR_NUMBER]: pr.headSha } }],
     },
     { now: () => at(2) },
   );

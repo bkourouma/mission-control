@@ -122,29 +122,29 @@ describe("requestOnDemandRanks : erreurs métier", () => {
 });
 
 describe("requestOnDemandRanks : cas nominal", () => {
-  it("coût estimé exact (n × 0,006 $), file standard (priority 1, jamais 2), top 100, journal et marqueurs", async () => {
+  it("coût estimé exact (n × 0,0066 $), file standard (priority 1, jamais 2), top 100, journal et marqueurs", async () => {
     await seedMain();
     const fake = fakeServer();
     const res = await ask(fake, ["k1", "k2", "k3"]);
-    expect(res).toMatchObject({ dryRun: false, launched: true, unitCostUsd: 0.006, estimatedUsd: 0.018, refused: [] });
+    expect(res).toMatchObject({ dryRun: false, launched: true, unitCostUsd: 0.0066, estimatedUsd: 0.0198, refused: [] });
     expect(res.runId).toMatch(/^\d+$/);
     expect(res.accepted).toEqual([
       { keywordId: "k1", query: "audit seo" },
       { keywordId: "k2", query: "agence web" },
       { keywordId: "k3", query: "mot trois" },
     ]);
-    expect(res.message).toBe("3 relevé(s) lancé(s) (≈ 0,018 $). Résultat dans quelques minutes.");
+    expect(res.message).toBe("3 relevé(s) lancé(s) (≈ 0,02 $). Résultat dans quelques minutes.");
     expect(res.budget).toMatchObject({ month: "2026-10", capUsd: 50, paused: false });
 
     expect(fake.calls.taskPost).toBe(1);
     const body = fake.postBodies[0]!;
     expect(body.map((b) => b.tag)).toEqual([od1("k1"), od1("k2"), od1("k3")]);
-    expect(body.every((b) => b.priority === 1 && b.depth === 100 && b.device === "desktop")).toBe(true);
+    expect(body.every((b) => b.priority === 1 && b.depth === 100 && b.device === "desktop" && b.se_domain === "google.ci" && b.resolve_goto_urls === true && b.resolve_poisoned_results === true)).toBe(true);
     expect(body.some((b) => b.priority === 2)).toBe(false);
 
     expect((await markers()).map((m) => m.taskId)).toEqual([od1("k1"), od1("k2"), od1("k3")]);
     const [request] = await events(["request"]);
-    expect(request).toMatchObject({ type: "request", siteId: "siteA", device: "desktop", estimatedUsd: 0.018, tags: [od1("k1"), od1("k2"), od1("k3")] });
+    expect(request).toMatchObject({ type: "request", siteId: "siteA", device: "desktop", estimatedUsd: 0.0198, tags: [od1("k1"), od1("k2"), od1("k3")] });
     expect(String(request!.id)).toBe(res.runId);
   });
 
@@ -171,7 +171,7 @@ describe("requestOnDemandRanks : cas nominal", () => {
     ]);
     expect(after.keywords.find((k) => k.id === "k1")).toMatchObject({ hasPlace: true, lastCheckedAt: { desktop: null, mobile: "2026-10-21T10:00:00.000Z" } });
     expect(after.keywords.find((k) => k.id === "k3")!.lastCheckedAt).toEqual({ desktop: null, mobile: null });
-    expect(after).toMatchObject({ configured: true, unitCostUsd: 0.006 });
+    expect(after).toMatchObject({ configured: true, unitCostUsd: 0.0066 });
     expect(after.weekly).toMatchObject({ weekStart: WEEK, expected: 6, collected: 2 });
   });
 });
@@ -179,7 +179,7 @@ describe("requestOnDemandRanks : cas nominal", () => {
 describe("requestOnDemandRanks : refus", () => {
   it("plafond presque épuisé : seuls les premiers mots-clés passent, les autres sont refusés « cap »", async () => {
     await seedMain();
-    await addSpend(49.99); // reste 0,01 $ : une seule tâche à 0,006 $
+    await addSpend(49.99); // reste 0,01 $ : une seule tâche à 0,0066 $
     const fake = fakeServer();
     const res = await ask(fake, ["k1", "k2", "k3"]);
     expect(res.launched).toBe(true);
@@ -188,7 +188,7 @@ describe("requestOnDemandRanks : refus", () => {
       { keywordId: "k2", query: "agence web", reason: "cap", message: "Plafond mensuel DataForSEO : budget restant insuffisant." },
       { keywordId: "k3", query: "mot trois", reason: "cap", message: "Plafond mensuel DataForSEO : budget restant insuffisant." },
     ]);
-    expect(res.estimatedUsd).toBe(0.006);
+    expect(res.estimatedUsd).toBe(0.0066);
     expect(res.budget).toMatchObject({ spentUsd: 49.99, capUsd: 50, remainingUsd: 0.01, paused: false });
     expect(fake.postBodies[0]!.map((b) => b.keyword)).toEqual(["audit seo"]);
   });
@@ -210,8 +210,8 @@ describe("requestOnDemandRanks : refus", () => {
     await seedMain();
     const fake = fakeServer();
     const now = TEST_NOW;
-    const client = createDataForSeoClient({ transport: fake.transport, ledger: createPrismaSpendLedger(db.prisma as unknown as PrismaLike), now: () => now, monthlyCapUsd: 0.013 });
-    const res = await od.requestOnDemandRanks({ client, siteId: "siteA", keywordIds: ["k1", "k2", "k3"], device: "desktop", now, monthlyCapUsd: 0.013 });
+    const client = createDataForSeoClient({ transport: fake.transport, ledger: createPrismaSpendLedger(db.prisma as unknown as PrismaLike), now: () => now, monthlyCapUsd: 0.014 });
+    const res = await od.requestOnDemandRanks({ client, siteId: "siteA", keywordIds: ["k1", "k2", "k3"], device: "desktop", now, monthlyCapUsd: 0.014 });
     expect(res.accepted.map((a) => a.keywordId)).toEqual(["k1", "k2"]);
     expect(res.refused.map((r) => [r.keywordId, r.reason])).toEqual([["k3", "cap"]]);
   });
@@ -250,6 +250,16 @@ describe("requestOnDemandRanks : refus", () => {
     expect((await ask(fake, ["k1"], { device: "mobile" })).launched).toBe(true);
   });
 
+  it("mot-clé déjà en attente d'une confirmation `:cf` : « already_pending » sans double dépense", async () => {
+    await seedMain();
+    await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:cf` } });
+    const fake = fakeServer();
+    const res = await ask(fake, ["k1"]);
+    expect(res).toMatchObject({ launched: false, runId: null, accepted: [] });
+    expect(res.refused).toEqual([{ keywordId: "k1", query: "audit seo", reason: "already_pending", message: expect.any(String) }]);
+    expect(fake.calls.taskPost).toBe(0);
+  });
+
   it("simulation : estimation et refus, rien n'est écrit ni envoyé", async () => {
     await seedMain();
     await addKeyword("k9", "siteA", "autre mot");
@@ -258,7 +268,7 @@ describe("requestOnDemandRanks : refus", () => {
     const markersBefore = await markers();
     const eventsBefore = await db.prisma.dataForSeoSpend.count();
     const res = await ask(fake, ["k1", "k2", "inconnu", "k3"], { dryRun: true });
-    expect(res).toMatchObject({ dryRun: true, launched: false, runId: null, estimatedUsd: 0.012, unitCostUsd: 0.006 });
+    expect(res).toMatchObject({ dryRun: true, launched: false, runId: null, estimatedUsd: 0.0132, unitCostUsd: 0.0066 });
     expect(res.accepted.map((a) => a.keywordId)).toEqual(["k1", "k3"]);
     expect(res.refused.map((r) => [r.keywordId, r.reason])).toEqual([
       ["k2", "already_pending"],
@@ -296,7 +306,7 @@ describe("requestOnDemandRanks : idempotence et concurrence", () => {
 
     const later = new Date(TEST_NOW.getTime() + 2 * HOUR);
     const fourth = await ask(fake, ["k1"], { now: later });
-    expect(fourth).toMatchObject({ launched: true, estimatedUsd: 0.006 });
+    expect(fourth).toMatchObject({ launched: true, estimatedUsd: 0.0066 });
     expect(fake.calls.taskPost).toBe(2);
     expect(await ingest(fake, new Date(later.getTime() + 60_000))).toMatchObject({ ingested: 1 });
     const rows2 = await checks();
@@ -515,11 +525,11 @@ describe("requestOnDemandRanks : plusieurs appareils", () => {
     await seedMain();
     const fake = fakeServer();
     const res = await askDevices(fake, ["k1", "k2", "k3"], ["mobile", "desktop"], { dryRun: true });
-    expect(res).toMatchObject({ dryRun: true, launched: false, runId: null, tasks: 6, devices: ["desktop", "mobile"], estimatedUsd: 0.036 });
+    expect(res).toMatchObject({ dryRun: true, launched: false, runId: null, tasks: 6, devices: ["desktop", "mobile"], estimatedUsd: 0.0396 });
     expect(res.accepted.map((a) => [a.keywordId, a.device])).toEqual([
       ["k1", "desktop"], ["k1", "mobile"], ["k2", "desktop"], ["k2", "mobile"], ["k3", "desktop"], ["k3", "mobile"],
     ]);
-    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,036 $.");
+    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,04 $.");
     expect(fake.calls).toEqual({ taskPost: 0, tasksReady: 0, taskGet: 0 });
     expect(await markers()).toHaveLength(0);
     expect(await events()).toHaveLength(0);
@@ -529,8 +539,8 @@ describe("requestOnDemandRanks : plusieurs appareils", () => {
     await seedMain();
     const fake = fakeServer();
     const res = await askDevices(fake, ["k1", "k2"], ["desktop", "mobile"]);
-    expect(res).toMatchObject({ launched: true, tasks: 4, devices: ["desktop", "mobile"], estimatedUsd: 0.024 });
-    expect(res.message).toBe("4 tâches lancées (2 mots-clés x ordinateur et mobile), ≈ 0,024 $. Résultat dans quelques minutes.");
+    expect(res).toMatchObject({ launched: true, tasks: 4, devices: ["desktop", "mobile"], estimatedUsd: 0.0264 });
+    expect(res.message).toBe("4 tâches lancées (2 mots-clés x ordinateur et mobile), ≈ 0,026 $. Résultat dans quelques minutes.");
     expect(fake.postBodies[0]!.map((b) => [b.keyword, b.device, b.depth, b.priority])).toEqual([
       ["audit seo", "desktop", 100, 1], ["audit seo", "mobile", 100, 1], ["agence web", "desktop", 100, 1], ["agence web", "mobile", 100, 1],
     ]);
@@ -538,14 +548,14 @@ describe("requestOnDemandRanks : plusieurs appareils", () => {
     const req = await events(["request"]);
     expect(req).toHaveLength(2);
     const byDevice = new Map(req.map((e) => [(e as { device: string }).device, e as unknown as { tags: string[]; estimatedUsd: number; id: number }]));
-    expect(byDevice.get("desktop")).toMatchObject({ tags: [od1("k1"), od1("k2")], estimatedUsd: 0.012 });
-    expect(byDevice.get("mobile")).toMatchObject({ tags: [od1("k1", "m"), od1("k2", "m")], estimatedUsd: 0.012 });
+    expect(byDevice.get("desktop")).toMatchObject({ tags: [od1("k1"), od1("k2")], estimatedUsd: 0.0132 });
+    expect(byDevice.get("mobile")).toMatchObject({ tags: [od1("k1", "m"), od1("k2", "m")], estimatedUsd: 0.0132 });
     expect(res.runId).toBe(String(Math.min(...req.map((e) => e.id))));
   });
 
   it("plafond cumulatif sur toutes les tâches : 3 tâches sur 4, en simulation comme en réel", async () => {
     await seedMain();
-    await addSpend(49.98); // reste 0,02 $ : 3 tâches à 0,006 $
+    await addSpend(49.98); // reste 0,02 $ : 3 tâches à 0,0066 $
     const fake = fakeServer();
     const dry = await askDevices(fake, ["k1", "k2"], ["desktop", "mobile"], { dryRun: true });
     expect(dry.tasks).toBe(3);

@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { InfoTip } from "@/components/seo/ui/info-tip";
+import { formatShortDate } from "@/components/seo/ui/format";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { TrendChart } from "@/components/seo/ui/trend-chart";
@@ -38,7 +39,10 @@ function ChartSlot({
   const selectId = useId();
   const def = INDICATOR_DEFS[indicator];
   const trend = useMemo(() => indicatorSeries(indicator, series, previousSeries), [indicator, series, previousSeries]);
-  const last = trend[0].points.at(-1)?.value ?? null;
+  const lastPoint = trend[0].points.at(-1);
+  const last = lastPoint?.value ?? null;
+  // La valeur est datée : une semaine non mesurée sort de la courbe, le dernier point n'est pas forcément le dernier relevé.
+  const basisWeek = series.at(-1)?.week;
   const basis = useMemo(() => lastWeekBasisLabel(series), [series]);
   return (
     <div className="relative flex min-w-0 flex-col gap-2">
@@ -57,7 +61,7 @@ function ChartSlot({
       </div>
       <p className="text-2xl font-semibold tracking-tight tabular-nums">
         {formatIndicator(indicator, last)}
-        <span className="ml-2 text-xs font-normal text-muted-foreground">dernière semaine</span>
+        {lastPoint ? <span className="ml-2 text-xs font-normal text-muted-foreground">{`semaine du ${formatShortDate(lastPoint.date)}`}</span> : null}
       </p>
       <TrendChart
         series={trend}
@@ -72,7 +76,7 @@ function ChartSlot({
       />
       {indicator === "position" && basis ? (
         <p className="text-xs text-muted-foreground" title={def.hint}>
-          Dernière semaine : {basis}. {def.hint}
+          {basisWeek ? `Semaine du ${formatShortDate(basisWeek)}` : "Dernière semaine"} : {basis}. {def.hint}
         </p>
       ) : null}
     </div>

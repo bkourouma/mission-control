@@ -3,6 +3,9 @@ import type { LanceurDevis, LancementContexte, LancementSortie } from "@/lib/seo
 import { evaluerConfirmation, lancerOutil, type ContexteOutil } from "../contrat";
 import { monterBaseTemporaire, contexteTest, type BaseTemporaire } from "./test-support";
 
+// Le premier appel charge tous les lanceurs du centre : 18 à 27 s sur une machine chargée.
+vi.setConfig({ testTimeout: 60_000 });
+
 /**
  * Outils `devis_action` et `lancer_action` contre une VRAIE base SQLite temporaire. Les services externes sont simulés :
  * file d'audit, relevé de positions et agent SEO (aucun appel réseau, aucune dépense réelle).
@@ -124,7 +127,7 @@ describe("lancer_action : action payante", () => {
     const ev = await evaluerConfirmation(outils.lancerActionCentre, entrees(), ctx());
     expect(ev.confirmer).toBe(true);
     expect(ev.coutEstimeUsd).toBeCloseTo(0.12, 6);
-    expect(ev.resume).toContain("0,120 $");
+    expect(ev.resume).toContain("0,12 $");
     expect(lancerPositions).not.toHaveBeenCalled();
     expect(await base.db.prisma.seoCentreExecution.count()).toBe(0);
   });
@@ -285,7 +288,7 @@ describe("devis_action", () => {
     expect(donnees.totalUsd as number).toBeCloseTo(0.35, 6);
     expect(donnees).toMatchObject({ gratuit: false, confirmationRequise: true });
     expect(donnees.sites.map((s) => [s.nom, s.coutUsd])).toEqual([["Site A", 0.1], ["Site B", 0.25]]);
-    expect((r as { resume: string }).resume).toContain("0,350 $");
+    expect((r as { resume: string }).resume).toContain("0,35 $");
     expect(lancerPositions).not.toHaveBeenCalled();
   });
 

@@ -71,7 +71,7 @@ async function seed() {
 
 const opts = (over: Record<string, unknown> = {}) => ({ now: TEST_NOW, env: ENV_OK, ...over });
 const settingsRows = () => db.prisma.seoRankDailySettings.count();
-const q3 = 1.08; // 3 mots-clés × 2 appareils × 30 jours × 0,006 $
+const q3 = 1.188; // 3 mots-clés × 2 appareils × 30 jours × 0,0066 $
 
 async function expect409(promise: Promise<unknown>, code: string) {
   const err = await promise.then(
@@ -105,8 +105,8 @@ describe("lecture", () => {
     expect(await svc.countPriorityKeywords("siteA")).toEqual({ keywords: 3, locations: 2, priorityTag: "prioritaire" });
     expect(await svc.countPriorityKeywords("siteZz")).toMatchObject({ keywords: 0 });
     const quote = await svc.getDailyQuote("siteA", opts());
-    expect(quote).toMatchObject({ keywords: 3, devices: 2, days: 30, tasksPerMonth: 180, unitUsd: 0.006, maxMonthlyUsd: q3, optionCapUsd: 2, effectiveLimitUsd: q3, exceedsOptionCap: false, locations: 2 });
-    expect(quote.lines[0]).toBe("3 mots-clés prioritaires × 2 appareils × 30 jours × 0,006 $ = 1,08 $ au plus par mois.");
+    expect(quote).toMatchObject({ keywords: 3, devices: 2, days: 30, tasksPerMonth: 180, unitUsd: 0.0066, maxMonthlyUsd: q3, optionCapUsd: 2, effectiveLimitUsd: q3, exceedsOptionCap: false, locations: 2 });
+    expect(quote.lines[0]).toBe("3 mots-clés prioritaires × 2 appareils × 30 jours × 0,0066 $ = 1,19 $ au plus par mois.");
     expect(quote.globalCapUsd).toBeGreaterThan(0);
   });
 
@@ -124,7 +124,7 @@ describe("activation et confirmation du devis", () => {
   it("activation sans confirmation : 409 avec le devis courant, rien n'est écrit", async () => {
     await seed();
     const e = await expect409(svc.updateDailySettings("siteA", { enabled: true }, opts()), "confirmation_required");
-    expect(e.message).toContain("1,08 $");
+    expect(e.message).toContain("1,19 $");
     expect(e.quote.maxMonthlyUsd).toBe(q3);
     expect(await settingsRows()).toBe(0);
   });
@@ -132,7 +132,7 @@ describe("activation et confirmation du devis", () => {
   it("confirmation périmée : 409 avec le nouveau devis", async () => {
     await seed();
     const e = await expect409(svc.updateDailySettings("siteA", { enabled: true, confirmedQuoteUsd: 0.72 }, opts()), "quote_changed");
-    expect(e.message).toContain("1,08 $");
+    expect(e.message).toContain("1,19 $");
     expect(e.message).toContain("0,72 $");
     expect(e.quote.maxMonthlyUsd).toBe(q3);
     expect(await settingsRows()).toBe(0);
@@ -147,7 +147,7 @@ describe("activation et confirmation du devis", () => {
 
   it("activation confirmée : devis et date enregistrés, état actif", async () => {
     await seed();
-    const status = await svc.updateDailySettings("siteA", { enabled: true, confirmedQuoteUsd: 1.0805 }, opts());
+    const status = await svc.updateDailySettings("siteA", { enabled: true, confirmedQuoteUsd: 1.1885 }, opts());
     expect(status.settings).toMatchObject({ enabled: true, monthlyCapUsd: 2, acceptedQuoteUsd: q3, acceptedAt: TEST_NOW.toISOString() });
     expect(status.state).toBe("active");
     expect(status.message).toContain("Relevé quotidien actif");
@@ -173,9 +173,9 @@ describe("activation et confirmation du devis", () => {
     await svc.updateDailySettings("siteA", { enabled: true, confirmedQuoteUsd: q3 }, opts());
     await addKeyword("p9", "siteA", "nouveau mot", { tags: PRIO });
     const before = await svc.getDailyStatus("siteA", opts());
-    expect(before.quote).toMatchObject({ maxMonthlyUsd: 1.44, exceedsAcceptedQuote: true });
-    const after = await svc.updateDailySettings("siteA", { confirmedQuoteUsd: 1.44 }, opts());
-    expect(after.settings.acceptedQuoteUsd).toBe(1.44);
+    expect(before.quote).toMatchObject({ maxMonthlyUsd: 1.584, exceedsAcceptedQuote: true });
+    const after = await svc.updateDailySettings("siteA", { confirmedQuoteUsd: 1.584 }, opts());
+    expect(after.settings.acceptedQuoteUsd).toBe(1.584);
     expect(after.quote.exceedsAcceptedQuote).toBe(false);
   });
 

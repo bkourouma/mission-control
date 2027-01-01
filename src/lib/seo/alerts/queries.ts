@@ -2,13 +2,30 @@ import type { Prisma, SeoAlert } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import type { AlertListRouteQuery } from "./list-query";
-import { alertStatusUpdateSchema, parseAlertDetail, type AlertSeverity, type AlertStatus, type SeoAlertDto, type SeoAlertKind } from "./types";
+import {
+  alertStatusUpdateSchema,
+  appearedAtOf,
+  disabledAlertKinds,
+  parseAlertDetail,
+  type AlertSeverity,
+  type AlertStatus,
+  type SeoAlertDto,
+  type SeoAlertKind,
+} from "./types";
 
 /** Lecture et changement de statut des alertes d'un site. */
 
 const STATUS_RANK: Record<string, number> = { OPEN: 0, SEEN: 1, RESOLVED: 2 };
 const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 };
 const DAY_MS = 86_400_000;
+
+/**
+ * Dernière constatation : au plus tard la résolution. Une alerte résolue dont la date a été rafraîchie après coup (ancien défaut) est
+ * ainsi lue avec la date où elle a été close, sans réécrire la base.
+ */
+export function lastSeenOf(row: Pick<SeoAlert, "status" | "lastSeenAt" | "resolvedAt">): Date {
+  return row.status === "RESOLVED" && row.resolvedAt && row.resolvedAt < row.lastSeenAt ? row.resolvedAt : row.lastSeenAt;
+}
 
 /** Ligne de base → DTO (aucune donnée interne : ni clé de dédoublonnage, ni état d'envoi autre que la date). */
 export function toAlertDto(row: SeoAlert): SeoAlertDto {
@@ -21,8 +38,8 @@ export function toAlertDto(row: SeoAlert): SeoAlertDto {
     detail: parseAlertDetail(row.detail),
     severity: row.severity as AlertSeverity,
     status: row.status as AlertStatus,
-    firstSeenAt: row.firstSeenAt.toISOString(),
-    lastSeenAt: row.lastSeenAt.toISOString(),
+    firstSeenAt: appearedAtOf(row).toISOString(),
+    lastSeenAt: lastSeenOf(row).toISOString(),
     resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
     notifiedAt: row.notifiedAt ? row.notifiedAt.toISOString() : null,
     autoResolved: row.autoResolved,
@@ -45,20 +62,35 @@ export async function listAlerts(siteId: string, query: AlertListRouteQuery): Pr
   await assertSiteExists(siteId);
   const where: Prisma.SeoAlertWhereInput = { siteId };
   if (query.status) where.status = query.status;
-  if (query.kind) where.kind = query.kind;
   if (query.severity) where.severity = query.severity;
-  if (query.from || query.to) {
-    where.lastSeenAt = {
-      ...(query.from ? { gte: new Date(`${query.from}T00:00:00.000Z`) } : {}),
-      ...(query.to ? { lt: new Date(new Date(`${query.to}T00:00:00.000Z`).getTime() + DAY_MS) } : {}),
-    };
+
+  let disabled: SeoAlertKind[] = [];
+  if (query.includeDisabled !== true) {
+    const settings = await prisma.seoSiteAlertSettings.findUnique({ where: { siteId } });
+    if (settings) disabled = disabledAlertKinds(settings);
   }
-  const light = await prisma.seoAlert.findMany({ where, select: { id: true, status: true, severity: true, lastSeenAt: true } });
+  if (query.kind) {
+    if (disabled.includes(query.kind)) {
+      return { alerts: [], total: 0, page: query.page, pageSize: query.limit };
+    }
+    where.kind = query.kind;
+  } else if (disabled.length > 0) {
+    where.kind = { notIn: disabled };
+  }
+
+  const from = query.from ? Date.parse(`${query.from}T00:00:00.000Z`) : null;
+  const to = query.to ? Date.parse(`${query.to}T00:00:00.000Z`) + DAY_MS : null;
+  // La date retenue n'est jamais postérieure à lastSeenAt : la borne basse peut être posée en base, la borne haute se juge ici.
+  if (from !== null) where.lastSeenAt = { gte: new Date(from) };
+  const rowsLight = await prisma.seoAlert.findMany({ where, select: { id: true, status: true, severity: true, lastSeenAt: true, resolvedAt: true } });
+  const light = rowsLight
+    .map((r) => ({ id: r.id, status: r.status, severity: r.severity, seen: lastSeenOf(r).getTime() }))
+    .filter((r) => (from === null || r.seen >= from) && (to === null || r.seen < to));
   light.sort(
     (a, b) =>
       (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) ||
       (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) ||
-      b.lastSeenAt.getTime() - a.lastSeenAt.getTime() ||
+      b.seen - a.seen ||
       (a.id < b.id ? -1 : 1),
   );
   const pageSize = query.limit;

@@ -23,7 +23,7 @@ const WEEK = "2026-10-19";
 const HOUR = 3_600_000;
 /** Dernier relevé hebdomadaire : hier 08 h UTC (26 h avant TEST_NOW). */
 const OLD = new Date("2026-10-20T08:00:00Z");
-const UNIT = 0.006;
+const UNIT = 0.0066;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "mc-rankdaily-"));
@@ -146,7 +146,7 @@ describe("collectDailyRanks : cas de base", () => {
     expect(report).toMatchObject({ state: "ok", sites: 1, planned: 4, reserved: 4, posted: 4, uncertain: 0, failed: 0, limitedBy: null });
     const body = fake.postBodies[0]!;
     expect(body.map((b) => b.tag)).toEqual([od("p1"), od("p1", "m"), od("p2"), od("p2", "m")]);
-    expect(body.every((b) => b.depth === 100 && b.priority === 1)).toBe(true);
+    expect(body.every((b) => b.depth === 100 && b.priority === 1 && b.se_domain === "google.ci" && b.resolve_goto_urls === true && b.resolve_poisoned_results === true)).toBe(true);
     expect(body.map((b) => b.keyword)).not.toContain("mot libre");
     const reserved = await rows();
     expect(reserved).toHaveLength(4);
@@ -260,7 +260,7 @@ describe("règles de saut", () => {
 describe("plafonds : jamais de dépassement silencieux", () => {
   it("plafond de l'option : arrêt exact, le N+1e relevé n'est pas envoyé, l'événement est journalisé une seule fois", async () => {
     await seedMain();
-    await enable("siteA", { monthlyCapUsd: 0.018 }); // 3 relevés
+    await enable("siteA", { monthlyCapUsd: 0.0198 }); // 3 relevés
     const fake = fakeServer();
     fake.setReady(false);
     const report = await pass(fake);
@@ -279,9 +279,9 @@ describe("plafonds : jamais de dépassement silencieux", () => {
 
   it("dépense déjà faite ce mois-ci par l'option : seul le reste est utilisé ; mois précédent ignoré", async () => {
     await seedMain();
-    await enable("siteA", { monthlyCapUsd: 0.03 });
+    await enable("siteA", { monthlyCapUsd: 0.033 });
     const old = { siteId: "siteA", keywordId: "n3", device: "desktop", locationCode: 2384 };
-    await db.prisma.seoRankDailyTask.create({ data: { ...old, day: "2026-10-20", month: "2026-10", costUsd: 0.024 } }); // reste 0,006
+    await db.prisma.seoRankDailyTask.create({ data: { ...old, day: "2026-10-20", month: "2026-10", costUsd: 0.0264 } }); // reste 0,0066
     await db.prisma.seoRankDailyTask.create({ data: { ...old, day: "2026-09-30", month: "2026-09", costUsd: 5 } });
     const fake = fakeServer();
     fake.setReady(false);
@@ -292,7 +292,7 @@ describe("plafonds : jamais de dépassement silencieux", () => {
 
   it("devis confirmé atteint : arrêt au devis, même si le plafond de l'option est plus haut", async () => {
     await seedMain();
-    await enable("siteA", { monthlyCapUsd: 2, acceptedQuoteUsd: 0.012 });
+    await enable("siteA", { monthlyCapUsd: 2, acceptedQuoteUsd: 0.0132 });
     const fake = fakeServer();
     fake.setReady(false);
     const report = await pass(fake);
@@ -307,7 +307,7 @@ describe("plafonds : jamais de dépassement silencieux", () => {
     await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_task_post", costUsd: 0.99, taskId: null } });
     const fake = fakeServer();
     fake.setReady(false);
-    const report = await pass(fake, TEST_NOW, { monthlyCapUsd: 1.002 }); // reste 0,012 = 2 relevés
+    const report = await pass(fake, TEST_NOW, { monthlyCapUsd: 1.0032 }); // reste 0,0132 = 2 relevés
     expect(report).toMatchObject({ posted: 2, limitedBy: "global", state: "ok" });
     const ev = await limitEvents();
     expect(ev[0]!.type === "failure" && ev[0]!.message).toContain("plafond mensuel DataForSEO");
@@ -333,19 +333,19 @@ describe("plafonds : jamais de dépassement silencieux", () => {
     await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_task_post", costUsd: 0.99, taskId: null } });
     const fake = fakeServer();
     fake.setReady(false);
-    const report = await pass(fake, TEST_NOW, { monthlyCapUsd: 1.002 }); // 2 relevés pour les deux sites
+    const report = await pass(fake, TEST_NOW, { monthlyCapUsd: 1.0032 }); // 2 relevés pour les deux sites
     expect(report.posted).toBe(2);
     expect((await rows()).map((r) => r.siteId)).toEqual(["siteA", "siteA"]);
   });
 
   it("isolation par site : deux sites, deux plafonds", async () => {
     await seedMain();
-    await enable("siteA", { monthlyCapUsd: 0.012 });
+    await enable("siteA", { monthlyCapUsd: 0.0132 });
     await addSite("siteB", { createdAt: new Date("2026-01-02T00:00:00Z") });
     await addKeyword("b1", "siteB", "mot b", { tags: PRIO });
     await addKeyword("b2", "siteB", "mot b2", { tags: PRIO });
     for (const k of ["b1", "b2"]) for (const d of ["desktop", "mobile"] as const) await addWeekly(k, "siteB", d, OLD);
-    await enable("siteB", { monthlyCapUsd: 0.03 });
+    await enable("siteB", { monthlyCapUsd: 0.033 });
     const fake = fakeServer();
     fake.setReady(false);
     const report = await pass(fake);
@@ -357,7 +357,7 @@ describe("plafonds : jamais de dépassement silencieux", () => {
 
   it("réinitialisation au mois suivant : la dépense d'octobre ne compte plus en novembre", async () => {
     await seedMain();
-    await enable("siteA", { monthlyCapUsd: 0.012 });
+    await enable("siteA", { monthlyCapUsd: 0.0132 });
     const fake = fakeServer();
     fake.setReady(false);
     await pass(fake);
@@ -386,7 +386,7 @@ describe("refus, échecs et créations incertaines", () => {
     expect((await markers()).map((m) => m.taskId)).toEqual([od("p2"), od("p2", "m")]);
     expect([...cooldown.keys()].sort()).toEqual([`acc:p1:d:2384:${WEEK}`, `acc:p1:m:2384:${WEEK}`]);
     const spent = await db.prisma.seoRankDailyTask.aggregate({ _sum: { costUsd: true } });
-    expect(spent._sum.costUsd).toBeCloseTo(0.012, 9);
+    expect(spent._sum.costUsd).toBeCloseTo(0.0132, 9);
     const again = await daily.collectDailyRanks({ client: newClient(fake), now: new Date(TEST_NOW.getTime() + HOUR), cooldown });
     expect(again.posted).toBe(0);
     expect(fake.calls.taskPost).toBe(1);
@@ -397,7 +397,7 @@ describe("refus, échecs et créations incertaines", () => {
     await enable("siteA");
     const fake = fakeServer();
     fake.setReady(false);
-    const report = await daily.collectDailyRanks({ client: newClient(fake, TEST_NOW, 0.012), now: TEST_NOW, cooldown: new Map() });
+    const report = await daily.collectDailyRanks({ client: newClient(fake, TEST_NOW, 0.0132), now: TEST_NOW, cooldown: new Map() });
     expect(report).toMatchObject({ state: "paused", posted: 2, limitedBy: "global" });
     expect(await rows()).toHaveLength(2);
     expect(await markers()).toHaveLength(2);

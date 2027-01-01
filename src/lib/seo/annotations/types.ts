@@ -47,3 +47,6 @@ export const isAnnotationType = (value: unknown): value is AnnotationType => typ
 
 /** Préfixe des identifiants d'événements automatiques (jamais présents dans la table). */
 export const AUTO_ID_PREFIX = "auto:";
+
+/** Mention obligatoire partout où des repères datés sont affichés à côté d'une courbe ou d'une variation. */
+export const CORRELATION_NOTICE = "Repère temporel indicatif : corrélation uniquement, jamais preuve de cause à effet";

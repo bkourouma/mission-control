@@ -63,6 +63,8 @@ export interface CompetitorsContext {
   trackedKeywords: number;
   /** Site archivé : plus aucune collecte. */
   archived: boolean;
+  /** Mots-clés de la dernière semaine sans mesure (non comptés dans `keywordCount`). Absent = aucun. */
+  excludedCount?: number;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -75,8 +77,8 @@ export interface DomainMetrics {
   visibilityPct: number;
   /** Position moyenne des seuls mots-clés classés (`RANKED_AVERAGE_DEFINITION`) ; null si aucun n'est classé (`ranked === 0`). */
   averagePosition: number | null;
-  /** Visites mensuelles estimées : somme des volumes × CTR de la position. */
-  estimatedTraffic: number;
+  /** Visites mensuelles estimées : somme des volumes × CTR de la position ; null si aucun volume n'est connu. */
+  estimatedTraffic: number | null;
   top3: number;
   top10: number;
   /** Mots-clés où le domaine est classé dans le top 100. */
@@ -133,6 +135,8 @@ export interface ComparisonReport {
   previousWeek: IsoDay | null;
   /** Mots-clés relevés la dernière semaine. */
   keywordCount: number;
+  /** Mots-clés de la dernière semaine exclus (absence du site non établie). Absent = aucun. */
+  excludedCount?: number;
   /** Vrai si au moins un mot-clé a un volume connu (sinon tous pèsent 1 : indicateurs non pondérés). */
   volumeWeighted: boolean;
   keywordsWithVolume: number;
@@ -178,6 +182,8 @@ export interface DiscoveryReport {
   /** Profondeur commune aux deux semaines : 100 (relevés complets) ou 20 (relevés réduits par la rétention). */
   depth: 20 | 100;
   keywordCount: number;
+  /** Mots-clés de la dernière semaine sans mesure (non comptés dans `keywordCount`). Absent = aucun. */
+  excludedCount?: number;
   /** Domaines les plus présents (visibilité décroissante), site exclu, 50 au plus. */
   mostPresent: DiscoveryRow[];
   /** Présents dans la profondeur commune cette semaine mais pas à la semaine de référence, 50 au plus. */
@@ -230,6 +236,8 @@ export interface VariationsReport {
   counts: Record<VariationKind, number>;
   /** Mots-clés présents aux deux semaines. */
   comparedKeywords: number;
+  /** Mots-clés non mesurés à l'une des deux dates au moins, exclus de la comparaison. Absent = aucun. */
+  excludedCount?: number;
   rows: VariationRow[];
 }
 

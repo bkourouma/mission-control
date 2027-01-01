@@ -83,6 +83,19 @@ describe("alertes : nombres", () => {
   });
 });
 
+describe("alertes : date d'apparition", () => {
+  it("alerte réarmée en octobre : comptée en août, à sa date d'origine comme sur la carte, et ouverte fin septembre", async () => {
+    await db.prisma.site.create({ data: { id: "D", name: "D", domain: "D.com", scopeValue: "D.com" } });
+    await db.prisma.seoAlert.create({
+      data: { siteId: "D", kind: "position_drop", severity: "critical", status: "OPEN", dedupKey: "rearmee", subject: "s", title: "t", detail: JSON.stringify({ appearedAt: at(8, 20).toISOString() }), firstSeenAt: at(10, 3), lastSeenAt: at(10, 3) },
+    });
+    const count = asType(await mod.resolveAlertsBlock(metric("count"), ctxOf("D")), "metric");
+    expect([count.value, count.previous]).toEqual([0, 1]);
+    const open = asType(await mod.resolveAlertsBlock(metric("open"), ctxOf("D")), "metric");
+    expect([open.value, open.previous]).toEqual([1, 1]);
+  });
+});
+
 describe("alertes : courbe, tableau, barres, anneau", () => {
   it("courbe quotidienne avec la période précédente", async () => {
     const block: DataBlock = { type: "line", id: "l", source: "alerts", period: "report", measures: ["count", "open"], compare: true };
@@ -168,7 +181,7 @@ describe("alertes : courbe, tableau, barres, anneau", () => {
 });
 
 describe("alertes : fonctions pures", () => {
-  const item = (o: Partial<AlertItem>): AlertItem => ({ kind: "page_error", severity: "warning", status: "OPEN", firstSeenAt: at(9, 10), resolvedAt: null, ...o });
+  const item = (o: Partial<AlertItem>): AlertItem => ({ kind: "page_error", severity: "warning", status: "OPEN", appearedAt: at(9, 10), resolvedAt: null, ...o });
   const w = () => common.windowOf(PERIOD);
 
   it("alerte résolue sans date : ni ouverte ni résolue", () => {
@@ -179,13 +192,13 @@ describe("alertes : fonctions pures", () => {
   });
 
   it("alerte apparue après la fin : pas ouverte à la fin", () => {
-    expect(mod.alertMeasure("open", [item({ firstSeenAt: at(10, 2) })], w())).toBe(0);
+    expect(mod.alertMeasure("open", [item({ appearedAt: at(10, 2) })], w())).toBe(0);
   });
 
   it("bornes de jour : minuit local inclus, minuit suivant exclu", () => {
     const last = common.dayEndExclusive("2026-09-30");
-    expect(mod.alertMeasure("count", [item({ firstSeenAt: common.dayStart("2026-09-01") })], w())).toBe(1);
-    expect(mod.alertMeasure("count", [item({ firstSeenAt: last })], w())).toBe(0);
+    expect(mod.alertMeasure("count", [item({ appearedAt: common.dayStart("2026-09-01") })], w())).toBe(1);
+    expect(mod.alertMeasure("count", [item({ appearedAt: last })], w())).toBe(0);
     expect(common.localDay(new Date(last.getTime() - 1))).toBe("2026-09-30");
     expect(common.localDay(last)).toBe("2026-10-01");
   });

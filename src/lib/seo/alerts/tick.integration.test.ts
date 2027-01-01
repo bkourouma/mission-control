@@ -72,7 +72,7 @@ describe("seoAlertsTick", () => {
     }
     const kinds = m.reconcileAlerts.mock.calls.map((c) => c[0].kinds);
     expect(kinds).toEqual([
-      ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"],
+      ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"],
       ["new_keywords", "traffic_drop"],
       ["new_blocking_issue"],
       ["traffic_anomaly"],
@@ -120,6 +120,14 @@ describe("seoAlertsTick", () => {
     expect(m.rank).toHaveBeenCalledTimes(++calls);
 
     await t.db.prisma.seoRankCheck.create({ data: { siteId: site.id, keywordId: kw.id, device: "desktop", locationCode: 0, languageCode: "fr", weekStart: "2026-10-19", position: 3 } });
+    await tick.seoAlertsTick({ now: NOW });
+    expect(m.rank).toHaveBeenCalledTimes(++calls);
+
+    // Une confirmation :cf (changement status / confirmStatus / confirmedAt même sans changement de checkedAt) réévalue aussitôt.
+    await t.db.prisma.seoRankCheck.updateMany({
+      where: { siteId: site.id, keywordId: kw.id },
+      data: { status: "OK", confirmStatus: "CONFIRMED", confirmedAt: NOW },
+    });
     await tick.seoAlertsTick({ now: NOW });
     expect(m.rank).toHaveBeenCalledTimes(++calls);
 

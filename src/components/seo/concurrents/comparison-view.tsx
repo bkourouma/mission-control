@@ -8,13 +8,14 @@ import { relativeChange } from "@/components/seo/ui/delta";
 import { formatShortDate, pointsUnit } from "@/components/seo/ui/format";
 import { placesUnit } from "@/components/seo/positions/landscape/logic";
 import { SEO_CHART_VARS, seoChartColor } from "@/components/seo/ui/palette";
+import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import type { ComparisonReport, CompetitorsContext } from "@/lib/seo/competitors-types";
-import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
+import { RANKED_AVERAGE_DEFINITION, excludedLabel, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
 import { SERP_FEATURE_LABELS, RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { ComparisonTable } from "./comparison-table";
 import { InsufficientHistory, InlineNote, NoCompetitors } from "./empty-states";
-import { competitorsSentence, diff, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
+import { comparisonStraddlesRankBreak, competitorsSentence, diff, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
 
 const HELP = {
   visibility: "Part des clics possibles que le site capte sur vos mots-clés suivis (la position 1 seule vaut environ 30 %), pondérée par le volume de recherche.",
@@ -45,6 +46,8 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
   const posGain = positionGain(cur?.averagePosition, prev?.averagePosition);
   const topDelta = diff(cur?.top10, prev?.top10);
   const noPrevious = report.previousWeek === null;
+  // Dernière semaine sans aucun mot-clé mesuré : rien n'est connu de la page de résultats.
+  const unmeasured = report.keywordCount === 0 && !!report.excludedCount;
   // Occupants inconnus pour au moins un concurrent : relevés d'avant leur enregistrement.
   const unknownHolders = report.rows.some((r) => !r.isSite && r.occupiedFeatures === null);
   const competitorCount = report.rows.filter((r) => !r.isSite).length;
@@ -53,7 +56,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
     <div className="space-y-6">
       {report.latestWeek && (
         <p className="text-sm text-muted-foreground">
-          {`Semaine du ${formatShortDate(report.latestWeek)} · ${RANK_DEVICE_LABELS[report.device]} · ${formatCount(report.keywordCount)} ${report.keywordCount > 1 ? "mots-clés suivis" : "mot-clé suivi"}`}
+          {`Semaine du ${formatShortDate(report.latestWeek)} · ${RANK_DEVICE_LABELS[report.device]} · ${formatCount(report.keywordCount)} ${report.keywordCount > 1 ? "mots-clés mesurés" : "mot-clé mesuré"}${report.excludedCount ? ` · ${excludedLabel(report.excludedCount)}` : ""}`}
         </p>
       )}
 
@@ -64,6 +67,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
       )}
       {noPrevious && <InsufficientHistory />}
       {context.competitors.length === 0 && <NoCompetitors siteId={siteId} />}
+      <RankMethodBreakNotice show={comparisonStraddlesRankBreak(report)} />
 
       <section aria-labelledby="cmp-kpis" className="space-y-3">
         <h2 id="cmp-kpis" className="text-sm font-semibold">
@@ -83,7 +87,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
           <KpiCard
             label="Position moyenne"
             value={formatPosition(cur?.averagePosition)}
-            hint={cur ? rankedBasisLabel({ ranked: cur.ranked, total: cur.keywords }) : undefined}
+            hint={cur ? rankedBasisLabel({ ranked: cur.ranked, total: cur.keywords, excluded: report.excludedCount }) : undefined}
             change={hasPrevious ? posGain : undefined}
             deltaMode="absolute"
             deltaAbsolute={hasPrevious ? posGain : undefined}
@@ -165,7 +169,11 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
         </div>
         <ComparisonTable rows={report.rows} siteDomain={context.site.domain} />
         <InlineNote>
-          {unknownHolders ? `Éléments SERP occupés : « n/d » pour les concurrents. ${HELP.serpMissing}` : HELP.serp}
+          {unmeasured
+            ? "Éléments SERP occupés : « n/d », aucun mot-clé mesuré cette semaine."
+            : unknownHolders
+              ? `Éléments SERP occupés : « n/d » pour les concurrents. ${HELP.serpMissing}`
+              : HELP.serp}
         </InlineNote>
       </section>
 
@@ -174,7 +182,9 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
           Éléments de la page de résultats pour votre site
         </h2>
         {report.serpFeatures.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Aucun élément particulier (extrait optimisé, images, vidéos…) relevé cette semaine.</p>
+          <p className="text-sm text-muted-foreground">
+            {unmeasured ? "Non mesuré cette semaine." : "Aucun élément particulier (extrait optimisé, images, vidéos…) relevé cette semaine."}
+          </p>
         ) : (
           <ul className="divide-y divide-border/60 rounded-xl border border-border bg-card">
             {report.serpFeatures.map((f) => (

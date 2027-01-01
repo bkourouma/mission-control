@@ -8,7 +8,7 @@ import { RANK_DEPTH, RANK_DEVICES } from "@/lib/seo/rank-types";
  * Principe : l'option relève chaque jour, au plus UNE fois par mot-clé, appareil, lieu et jour UTC, les mots-clés suivis portant
  * l'étiquette « prioritaire ». Elle complète le relevé hebdomadaire (elle met à jour la ligne de la semaine) sans le remplacer.
  * Chaque SeoKeyword = UN lieu : « mots-clés prioritaires × appareils » compte donc déjà les lieux.
- * Coût : file standard uniquement (jamais la file prioritaire), 0,006 $ par relevé au top 100.
+ * Coût : file standard uniquement (jamais la file prioritaire), 0,0066 $ par relevé au top 100.
  */
 
 /** Jours comptés dans le devis mensuel. */
@@ -126,13 +126,13 @@ export function quoteMatches(confirmed: number, quote: Pick<DailyQuote, "maxMont
 }
 
 /**
- * Phrases du devis, en français. La première est le calcul : « 12 mots-clés prioritaires × 2 appareils × 30 jours × 0,006 $ =
- * 4,32 $ au plus par mois ». Les suivantes signalent ce qui limitera réellement la dépense.
+ * Phrases du devis, en français. La première est le calcul : « 12 mots-clés prioritaires × 2 appareils × 30 jours × 0,0066 $ =
+ * 4,75 $ au plus par mois ». Les suivantes signalent ce qui limitera réellement la dépense.
  */
 export function buildQuoteLines(quote: DailyQuote): string[] {
   const k = quote.keywords;
   const lines = [
-    `${k} ${plural(k, "mot-clé prioritaire", "mots-clés prioritaires")} × ${quote.devices} ${plural(quote.devices, "appareil", "appareils")} × ${quote.days} jours × ${formatDailyUsd(quote.unitUsd, 3)} = ${formatDailyUsd(quote.maxMonthlyUsd)} au plus par mois.`,
+    `${k} ${plural(k, "mot-clé prioritaire", "mots-clés prioritaires")} × ${quote.devices} ${plural(quote.devices, "appareil", "appareils")} × ${quote.days} jours × ${formatDailyUsd(quote.unitUsd, 4)} = ${formatDailyUsd(quote.maxMonthlyUsd)} au plus par mois.`,
   ];
   if (quote.exceedsOptionCap) {
     lines.push(

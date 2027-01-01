@@ -78,8 +78,8 @@ describe("regler_releve_quotidien", () => {
     await seed("sA", 3);
     const { evaluation } = await evaluer(entrees("sA", true, null), ctx("sA"));
     expect(evaluation.confirmer).toBe(true);
-    expect(evaluation.coutEstimeUsd).toBeCloseTo(1.08, 4);
-    expect(evaluation.resume).toContain("1,08 $");
+    expect(evaluation.coutEstimeUsd).toBeCloseTo(1.188, 4);
+    expect(evaluation.resume).toContain("1,19 $");
     expect(evaluation.resume).toContain("3 mot(s)-clé(s) prioritaire(s)");
     expect(evaluation.resume).toContain("2,00 $");
     expect(evaluation.refus).toBeNull();
@@ -93,7 +93,7 @@ describe("regler_releve_quotidien", () => {
     expect(r.ok).toBe(true);
     const ligne = await reglage("sA");
     expect(ligne?.enabled).toBe(true);
-    expect(ligne?.acceptedQuoteUsd).toBeCloseTo(1.08, 4);
+    expect(ligne?.acceptedQuoteUsd).toBeCloseTo(1.188, 4);
     if (r.ok) expect(r.coutReelUsd ?? 0).toBe(0);
   });
 
@@ -143,7 +143,7 @@ describe("regler_releve_quotidien", () => {
     await lancerOutil(o.reglerReleveQuotidien, a.analyse.json, ctx("sA", { confirme: true, plafondConfirmeUsd: a.evaluation.coutEstimeUsd }));
     const releve = await evaluer(entrees("sA", null, 5), ctx("sA"));
     expect(releve.evaluation.confirmer).toBe(true);
-    expect(releve.evaluation.coutEstimeUsd).toBeCloseTo(1.08, 4);
+    expect(releve.evaluation.coutEstimeUsd).toBeCloseTo(1.188, 4);
     expect((await reglage("sA"))?.monthlyCapUsd).toBe(2);
     const baisse = await evaluer(entrees("sA", null, 1), ctx("sA"));
     expect(baisse.evaluation.confirmer).toBe(false);

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AlertTriangle, Archive, ChevronRight } from "lucide-react";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import type { ReactNode } from "react";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, formatDecimal, formatPercent, formatShortDate, pointsUnit } from "@/components/seo/ui/format";
@@ -117,6 +118,13 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
           </p>
         </div>
       );
+    case "NOT_MEASURED":
+      return (
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium">Dernier relevé non mesuré</p>
+          <p className="text-xs text-muted-foreground">{excludedLabel(visibility.excludedCount)}.</p>
+        </div>
+      );
     case "OK":
       return (
         <Metric spark={visibility.sparkline} sparkLabel="Part de visibilité par semaine">
@@ -132,7 +140,8 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
               <> · aucune position observée ({visibility.unrankedCount} Hors top 100)</>
             ) : visibility.averagePosition !== null ? (
               ` · position moyenne (pénalisée) ${formatDecimal(visibility.averagePosition, 1)}`
-            ) : null} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
+            ) : null}
+            {visibility.excludedCount ? ` · ${excludedLabel(visibility.excludedCount)}` : ""} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
           </p>
         </Metric>
       );

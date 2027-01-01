@@ -44,8 +44,8 @@ describe("GET /api/seo/[siteId]/mots-cles/collecte", () => {
     expect(body.status).toMatchObject({ configured: false, state: "not_configured", expected: 200 });
     expect(body.status.spend).toMatchObject({ paused: false, capUsd: 50, configured: false });
     expect(body.status.message).toMatch(/DATAFORSEO_LOGIN/);
-    // 100 mots-clés x 2 appareils x 4,33 x 0,006 $ = 5,196 $ de positions
-    expect(body.estimate.positionsUsd).toBeCloseTo(5.196, 3);
+    // 100 mots-clés x 2 appareils x 4,33 x 0,0066 $ = 5,7156 $ de positions
+    expect(body.estimate.positionsUsd).toBeCloseTo(5.7156, 3);
     expect(body.estimate.totalUsd).toBeGreaterThan(body.estimate.positionsUsd);
     expect(body.estimate.withinCap).toBe(true);
     expect(body.spend).toMatchObject({ capUsd: 50, spentUsd: 0, alertLevel: "ok", configured: false });

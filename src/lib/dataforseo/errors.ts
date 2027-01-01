@@ -34,11 +34,19 @@ export type DataForSeoErrorCode =
   | "invalid_param"
   | "not_found"
   | "not_ready"
+  | "no_results"
+  | "engine_error"
+  | "task_failed"
   | "network"
   | "timeout"
   | "unexpected"
   | "subscription"
   | "unknown";
+
+/** Code DataForSEO « No Search Results. » : Google n'a renvoyé aucun résultat pour la requête (non réessayable). */
+export const DATAFORSEO_NO_SEARCH_RESULTS_CODE = 40102;
+/** Code DataForSEO « résultats partiels » : seules les pages lues sont rendues (et facturées) ; le relevé est exploitable, mais tronqué. */
+export const DATAFORSEO_PARTIAL_RESULTS_CODE = 40106;
 
 export class DataForSeoApiError extends Error {
   readonly code: DataForSeoErrorCode;
@@ -192,8 +200,17 @@ export const BACKLINKS_SUBSCRIPTION_TEXT =
 export function translateApiError(httpStatus?: number | null, apiCode?: number | null, apiMessage?: string | null): DataForSeoApiError {
   const meta = { httpStatus: httpStatus ?? null, apiCode: apiCode ?? null, apiStatusMessage: sanitizeApiMessage(apiMessage) };
   const is = (...codes: number[]) => codes.includes(apiCode ?? -1) || codes.includes(httpStatus ?? -1);
-  if (is(40100, 40101, 401)) {
+  if (is(40101)) {
+    return new DataForSeoApiError("engine_error", "Google n'a pas répondu à DataForSEO pour ce relevé (erreur temporaire).", { ...meta, retryable: true });
+  }
+  if (is(40103)) {
+    return new DataForSeoApiError("task_failed", "DataForSEO n'a pas réussi à exécuter ce relevé.", meta);
+  }
+  if (is(40100, 401)) {
     return new DataForSeoApiError("auth", "DataForSEO a refusé les identifiants : vérifiez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD (page « API Access » de votre compte DataForSEO).", meta);
+  }
+  if (is(DATAFORSEO_NO_SEARCH_RESULTS_CODE)) {
+    return new DataForSeoApiError("no_results", "Google n'a renvoyé aucun résultat pour cette requête.", { ...meta, retryable: false });
   }
   if (is(40200, 402)) {
     return new DataForSeoApiError("balance", "Le solde du compte DataForSEO est insuffisant : rechargez-le sur app.dataforseo.com.", meta);
@@ -208,7 +225,7 @@ export function translateApiError(httpStatus?: number | null, apiCode?: number |
     const invalidField = invalidFieldFromMessage(apiMessage);
     return new DataForSeoApiError("invalid_param", invalidParamMessage(invalidField), { ...meta, invalidField });
   }
-  if (is(40400, 404)) {
+  if (is(40400, 40401, 40403, 404)) {
     return new DataForSeoApiError("not_found", "DataForSEO ne trouve pas la ressource demandée (tâche expirée ou inconnue).", meta);
   }
   if (is(40601, 40602)) {

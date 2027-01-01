@@ -6,7 +6,7 @@
  *
  * Politique de confirmation (règle de sécurité : une option qui peut DÉPENSER n'est jamais activée sans carte) :
  *  - ACTIVER l'option, ou RELEVER le plafond d'une option active : carte de confirmation, `coutEstimeUsd` = devis mensuel MAXIMAL
- *    courant (mots-clés prioritaires × appareils × 30 jours × 0,006 $), résumé calculé par le serveur (devis, plafond, nombre de
+ *    courant (mots-clés prioritaires × appareils × 30 jours × 0,0066 $), résumé calculé par le serveur (devis, plafond, nombre de
  *    mots-clés) ;
  *  - DÉSACTIVER ou BAISSER le plafond : ne peut que réduire la dépense, exécuté sans carte (coût 0).
  * À l'exécution après confirmation, le devis est RECALCULÉ : s'il dépasse le coût confirmé (plafond de dépense de l'appel), rien
@@ -62,7 +62,7 @@ function refusSansMotCle(): ResultatEchec {
 }
 
 function resumeCarte(actuel: DailySettings, p: ReturnType<typeof plan>, quote: DailyQuoteResult): string {
-  const base = `${quote.keywords} mot(s)-clé(s) prioritaire(s) × ${quote.devices} appareils × ${quote.days} jours × ${quote.unitUsd.toFixed(3).replace(".", ",")} $ = ${dollars(quote.maxMonthlyUsd)} au plus par mois`;
+  const base = `${quote.keywords} mot(s)-clé(s) prioritaire(s) × ${quote.devices} appareils × ${quote.days} jours × ${quote.unitUsd.toFixed(4).replace(".", ",")} $ = ${dollars(quote.maxMonthlyUsd)} au plus par mois`;
   const depassement = quote.maxMonthlyUsd > p.plafond + 1e-9 ? ` ; le plafond de l'option (${dollars(p.plafond)}) arrêtera les relevés avant` : "";
   return p.activation
     ? `Activer le relevé quotidien : ${base}${depassement}. Plafond de l'option : ${dollars(p.plafond)} par mois`
@@ -75,7 +75,7 @@ export const reglerReleveQuotidien = definirOutil({
   libelle: "Réglage du relevé quotidien des mots-clés prioritaires",
   description:
     "Active ou désactive le relevé QUOTIDIEN optionnel des mots-clés prioritaires d'un site (désactivé par défaut) et règle son plafond mensuel propre (0,1 à 50 dollars, 2 par défaut). " +
-    "ACTIVER l'option, ou RELEVER son plafond quand elle est active, peut autoriser de la dépense : une carte de confirmation avec le devis (mots-clés prioritaires × appareils × 30 jours × 0,006 $, coût mensuel maximal) " +
+    "ACTIVER l'option, ou RELEVER son plafond quand elle est active, peut autoriser de la dépense : une carte de confirmation avec le devis (mots-clés prioritaires × appareils × 30 jours × 0,0066 $, coût mensuel maximal) " +
     "est TOUJOURS demandée, rien n'est modifié avant la réponse de l'utilisateur. DÉSACTIVER ou BAISSER le plafond s'applique tout de suite, sans carte. " +
     "Le devis est recalculé au moment de la confirmation ; s'il a changé, l'activation est refusée. Les relevés partent ensuite chaque jour dans la limite du plafond de l'option et du plafond mensuel DataForSEO ; activer ne dépense rien sur le moment. " +
     "Lisez d'abord l'état avec lire_releve_quotidien (groupe positions-mots-cles, via charger_outils). N'activez que si l'utilisateur le demande explicitement ; n'invente jamais un plafond.",

@@ -1,4 +1,6 @@
 import { GitMerge } from "lucide-react";
+import { PublicationGateBanner } from "@/components/seo/publication/publication-gate-banner";
+import { extractPublicationGateReport } from "@/components/seo/publication/publication-gate-logic";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { READY_TO_MERGE_STEPS } from "./logic";
@@ -22,19 +24,25 @@ export function ReadyToMergeSection({ items, onOpenDetail }: { items: Recommenda
         aussitôt sur le site en production ; sinon, il vous reste à le déployer.
       </Alert>
       <ul className="divide-y divide-border">
-        {items.map((item) => (
-          <li key={item.id} className="flex min-w-0 flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-            <div className="min-w-0 space-y-1">
-              <p className="type-caption text-muted-foreground">{item.site?.name ?? item.siteId}</p>
-              <p className="type-card-title break-words">{item.title}</p>
-              <TrackingLinks rec={item} />
-            </div>
-            <Button type="button" variant="outline" className="shrink-0 self-start sm:self-center" onClick={() => onOpenDetail(item.id)}>
-              Voir le détail
-              <span className="sr-only"> : {item.title}</span>
-            </Button>
-          </li>
-        ))}
+        {items.map((item) => {
+          const gate = extractPublicationGateReport(item);
+          return (
+            <li key={item.id} className="min-w-0 space-y-2 py-3">
+              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0 space-y-1">
+                  <p className="type-caption text-muted-foreground">{item.site?.name ?? item.siteId}</p>
+                  <p className="type-card-title break-words">{item.title}</p>
+                  <TrackingLinks rec={item} />
+                </div>
+                <Button type="button" variant="outline" className="shrink-0 self-start sm:self-center" onClick={() => onOpenDetail(item.id)}>
+                  Voir le détail
+                  <span className="sr-only"> : {item.title}</span>
+                </Button>
+              </div>
+              {gate && <PublicationGateBanner report={gate} compact />}
+            </li>
+          );
+        })}
       </ul>
       <div className="rounded-lg bg-surface-sunken p-3">
         <h3 className="type-card-title">Ce que vous avez à faire</h3>

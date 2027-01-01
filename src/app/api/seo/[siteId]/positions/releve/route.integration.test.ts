@@ -96,14 +96,14 @@ describe("POST /api/seo/[siteId]/positions/releve", () => {
     const { site, ids } = await seed();
     const dry = await post(site.id, { keywordIds: ids.slice(0, 3), device: "mobile", dryRun: true });
     expect(dry.status).toBe(200);
-    expect(await dry.json()).toMatchObject({ dryRun: true, launched: false, runId: null, estimatedUsd: 0.018, unitCostUsd: 0.006 });
+    expect(await dry.json()).toMatchObject({ dryRun: true, launched: false, runId: null, estimatedUsd: 0.0198, unitCostUsd: 0.0066 });
     expect(fake.calls.taskPost).toBe(0);
 
     const res = await post(site.id, { keywordIds: ids.slice(0, 10), device: "mobile" });
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
-    expect(body).toMatchObject({ dryRun: false, launched: true, estimatedUsd: 0.06, refused: [] });
+    expect(body).toMatchObject({ dryRun: false, launched: true, estimatedUsd: 0.066, refused: [] });
     expect(body.accepted).toHaveLength(10);
     expect(fake.calls.taskPost).toBe(1);
     expect(fake.postBodies[0]).toHaveLength(10);
@@ -115,6 +115,21 @@ describe("POST /api/seo/[siteId]/positions/releve", () => {
   });
 });
 
+describe("POST : montant confirmé à l'écran", () => {
+  it("409 si le devis recalculé dépasse le montant accepté (rien envoyé ni écrit), 200 sinon", async () => {
+    const { site, ids } = await seed(3);
+    const higher = await post(site.id, { keywordIds: ids, device: "mobile", acceptedUsd: 0.0132 });
+    expect(higher.status).toBe(409);
+    expect((await higher.json()).error).toContain("Le devis a changé");
+    expect(fake.calls.taskPost).toBe(0);
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+    const ok = await post(site.id, { keywordIds: ids, device: "mobile", acceptedUsd: 0.0198 });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ launched: true });
+    expect(fake.calls.taskPost).toBe(1);
+  });
+});
+
 describe("GET /api/seo/[siteId]/positions/releve", () => {
   it("structure RelevesState, sans cache", async () => {
     const { site, ids } = await seed(3);
@@ -123,7 +138,7 @@ describe("GET /api/seo/[siteId]/positions/releve", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
     expect(Object.keys(body).sort()).toEqual(["budget", "configured", "keywords", "runs", "unitCostUsd", "weekly"]);
-    expect(body).toMatchObject({ configured: false, unitCostUsd: 0.006, runs: [] });
+    expect(body).toMatchObject({ configured: false, unitCostUsd: 0.0066, runs: [] });
     expect(body.budget).toMatchObject({ capUsd: 50, spentUsd: 0, remainingUsd: 50, paused: false });
     expect(body.keywords).toHaveLength(3);
     expect(body.keywords[0]).toEqual({ id: ids[0], query: "mot 0", hasPlace: true, lastCheckedAt: { desktop: null, mobile: null } });

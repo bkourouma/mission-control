@@ -23,16 +23,16 @@ function combo(k: string, device: "desktop" | "mobile" = "desktop"): PlannedTask
 }
 
 describe("estimateDailyQuote", () => {
-  it("formule : mots-clés × appareils × 30 jours × 0,006 $, arrondie", () => {
+  it("formule : mots-clés × appareils × 30 jours × 0,0066 $, arrondie", () => {
     const q = estimateDailyQuote({ keywords: 12, optionCapUsd: 10 });
-    expect(q).toMatchObject({ keywords: 12, devices: 2, days: 30, tasksPerDay: 24, tasksPerMonth: 720, unitUsd: 0.006, maxMonthlyUsd: 4.32, effectiveLimitUsd: 4.32, exceedsOptionCap: false });
-    expect(estimateDailyQuote({ keywords: 10, optionCapUsd: 10 }).maxMonthlyUsd).toBe(3.6);
+    expect(q).toMatchObject({ keywords: 12, devices: 2, days: 30, tasksPerDay: 24, tasksPerMonth: 720, unitUsd: 0.0066, maxMonthlyUsd: 4.752, effectiveLimitUsd: 4.752, exceedsOptionCap: false });
+    expect(estimateDailyQuote({ keywords: 10, optionCapUsd: 10 }).maxMonthlyUsd).toBe(3.96);
     expect(estimateDailyQuote({ keywords: 0, optionCapUsd: 2 })).toMatchObject({ tasksPerMonth: 0, maxMonthlyUsd: 0 });
   });
 
   it("plafond de l'option, devis confirmé et reste global limitent sans fausser le devis", () => {
     const q = estimateDailyQuote({ keywords: 10, optionCapUsd: 2, acceptedQuoteUsd: 1.5, globalRemainingUsd: 1, globalCapUsd: 50 });
-    expect(q.maxMonthlyUsd).toBe(3.6);
+    expect(q.maxMonthlyUsd).toBe(3.96);
     expect(q.effectiveLimitUsd).toBe(1.5);
     expect(q).toMatchObject({ exceedsOptionCap: true, exceedsAcceptedQuote: true, exceedsGlobalRemaining: true });
     expect(estimateDailyQuote({ keywords: 10, optionCapUsd: 2 }).effectiveLimitUsd).toBe(2);
@@ -46,17 +46,17 @@ describe("estimateDailyQuote", () => {
 
   it("buildQuoteLines : phrase française du calcul, pluriels et mises en garde", () => {
     const lines = buildQuoteLines(estimateDailyQuote({ keywords: 12, optionCapUsd: 2, locations: 3 }));
-    expect(lines[0]).toBe("12 mots-clés prioritaires × 2 appareils × 30 jours × 0,006 $ = 4,32 $ au plus par mois.");
+    expect(lines[0]).toBe("12 mots-clés prioritaires × 2 appareils × 30 jours × 0,0066 $ = 4,75 $ au plus par mois.");
     expect(lines.join(" ")).toContain("plafond de l'option (2,00 $");
     expect(lines.join(" ")).toContain("3 lieux différents");
-    expect(buildQuoteLines(estimateDailyQuote({ keywords: 1, optionCapUsd: 5 }))[0]).toBe("1 mot-clé prioritaire × 2 appareils × 30 jours × 0,006 $ = 0,36 $ au plus par mois.");
+    expect(buildQuoteLines(estimateDailyQuote({ keywords: 1, optionCapUsd: 5 }))[0]).toBe("1 mot-clé prioritaire × 2 appareils × 30 jours × 0,0066 $ = 0,40 $ au plus par mois.");
   });
 
   it("quoteMatches : à 0,0005 $ près", () => {
     const q = estimateDailyQuote({ keywords: 12, optionCapUsd: 10 });
-    expect(quoteMatches(4.32, q)).toBe(true);
-    expect(quoteMatches(4.3204, q)).toBe(true);
-    expect(quoteMatches(4.321, q)).toBe(false);
+    expect(quoteMatches(4.752, q)).toBe(true);
+    expect(quoteMatches(4.7524, q)).toBe(true);
+    expect(quoteMatches(4.753, q)).toBe(false);
     expect(quoteMatches(Number.NaN, q)).toBe(false);
   });
 });

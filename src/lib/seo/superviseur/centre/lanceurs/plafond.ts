@@ -1,3 +1,5 @@
+import { formatUsd as formatMontant } from "@/lib/format-usd";
+
 /** Marge de comparaison des montants en dollars. */
 export const EPSILON_USD = 1e-9;
 
@@ -11,7 +13,7 @@ export function depassePlafond(coutUsd: number | null | undefined, maxCostUsd: n
   return !(coutUsd <= maxCostUsd + EPSILON_USD);
 }
 
-/** Montant lisible (« 0,120 $ ») ; un montant invalide ne s'affiche jamais « NaN ». */
+/** Montant lisible (« 0,12 $ »), avec une espace simple. */
 export function formatUsd(valeur: number | null | undefined): string {
-  return typeof valeur === "number" && Number.isFinite(valeur) ? `${valeur.toFixed(3).replace(".", ",")} $` : "montant invalide";
+  return formatMontant(valeur, " ");
 }

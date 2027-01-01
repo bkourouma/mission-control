@@ -5,6 +5,7 @@
  */
 import { basename } from "node:path";
 import { maskSecrets } from "./preview.mjs";
+import { clip, groupIssues } from "./smoke.mjs";
 
 export const DEFAULT_INTEGRATION_BRANCH = "claude/integration";
 /** Seules les branches sous ce préfixe peuvent être poussées ou intégrées. */
@@ -108,6 +109,34 @@ export function buildPushArgs({ remote, branch, defaultBranch, leaseSha }) {
   return args;
 }
 
+/**
+ * Adresse publique des sites suivis, par dépôt GitHub. Copie de `origin` dans docs/superviseur/sites.json (un test vérifie l'accord) :
+ * ce fichier n'est pas embarqué dans l'image du superviseur, qui ne reçoit que les modules *.mjs.
+ */
+export const SITE_ORIGINS = Object.freeze({
+  "bkourouma/allianceconsultants_net": "https://allianceconsultants.net",
+  "bkourouma/cliniquepro_web_v2": "https://cliniquepro.cloud",
+  "bkourouma/ecoledigitale_web": "https://ecoledigitale.cloud",
+  "bkourouma/immotopia_website_v2": "https://immotopia.cloud",
+});
+
+/** Adresse publique du site d'après l'adresse du dépôt distant (https ou ssh), ou null si le dépôt n'est pas connu. */
+export function siteOriginFromRemote(remoteUrl) {
+  const m = /(?:^|[/@.])github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(String(remoteUrl ?? "").trim());
+  const repo = m?.[1].toLowerCase();
+  return repo && Object.hasOwn(SITE_ORIGINS, repo) ? SITE_ORIGINS[repo] : null;
+}
+
+/** Normalise une adresse de site fournie en option (« https://exemple.fr/… » → origine), ou null si elle est invalide. */
+export function normalizeSiteOrigin(raw) {
+  try {
+    const url = new URL(String(raw).trim());
+    return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 const INT = (v, d, min, max) => {
   const n = Number(v);
   return Number.isInteger(n) && n >= min && n <= max ? n : d;
@@ -140,6 +169,7 @@ const VALUE_OPTIONS = {
   "--preview-port": "previewPort",
   "--out": "out",
   "--work-root": "workRoot",
+  "--site-origin": "siteOrigin",
 };
 const FLAG_OPTIONS = { "--keep-running": "keepRunning", "--no-push": "noPush", "--no-baseline": "noBaseline", "--help": "help" };
 
@@ -160,6 +190,7 @@ export function parseArgs(argv, env = process.env) {
     previewPort: null,
     out: null,
     workRoot: null,
+    siteOrigin: null,
     keepRunning: false,
     noPush: false,
     noBaseline: false,
@@ -190,6 +221,9 @@ export function parseArgs(argv, env = process.env) {
       const port = Number(value);
       if (!Number.isInteger(port) || port < 1024 || port > 65535) return { error: "--preview-port : entier entre 1024 et 65535 attendu." };
       opts.previewPort = port;
+    } else if (key === "siteOrigin") {
+      opts.siteOrigin = normalizeSiteOrigin(value);
+      if (!opts.siteOrigin) return { error: "--site-origin : adresse publique du site attendue (ex. https://exemple.fr)." };
     } else opts[key] = String(value).trim() || null;
   }
   opts.portRangeRaw = env.MC_PREVIEW_PORT_RANGE ?? null;
@@ -211,6 +245,7 @@ Usage : node scripts/integration/integrate.mjs --repo-dir <clone> --branches cla
   --default-branch <nom>        branche par défaut (défaut : détectée ; jamais écrite)
   --integration-branch <nom>    branche d'intégration (défaut claude/integration ; toujours sous claude/)
   --page <chemin> | --pages     pages du test de fumée (défaut : / + pages modifiées déductibles)
+  --site-origin <adresse>       adresse publique du site (défaut : déduite du dépôt distant s'il est connu, sinon du sitemap)
   --install-cmd / --build-cmd / --start-cmd   commandes (défaut : détectées ; {port} remplacé dans --start-cmd)
   --preview-port <n>            port fixe, libre et compris dans MC_PREVIEW_PORT_RANGE (défaut 4100-4199) ; sinon : un port libre de cette plage
   --keep-running                laisse le site tourner (PID noté dans le résultat) et garde le dossier de travail
@@ -222,8 +257,12 @@ Usage : node scripts/integration/integrate.mjs --repo-dir <clone> --branches cla
 Sortie : le résultat JSON sur la sortie standard (les journaux vont sur l'erreur standard).
 Code de sortie : 0 = résultat produit (lire "verdict"), 1 = plantage inattendu, 2 = mauvais usage.`;
 
+const otherPages = (group) => (group.others > 0 ? ` et ${group.others} autre(s) page(s)` : "");
+
 /**
- * Verdict. FAILED = la prévisualisation n'a pas pu être produite (git, installation, build, démarrage, test de fumée) ;
+ * Verdict. FAILED = la prévisualisation n'a pas pu être produite (git, installation, build, démarrage, test de fumée), ou le contrôle est
+ * incomplet : aucune page lisible, ou des cibles nouvelles non vérifiées (le relais relance). Une erreur déjà prouvée l'emporte sur un contrôle
+ * incomplet : relancer ne la corrigerait pas ;
  * NEEDS_FIX = prévisualisation produite mais à corriger (conflit, branche introuvable, anomalie SEO nouvelle de niveau erreur) ;
  * READY_TO_MERGE = tout est intégré, le site tourne et aucune nouvelle erreur SEO par rapport à la branche par défaut.
  */
@@ -250,7 +289,17 @@ export function computeVerdict({ fatalError = null, branches = [], steps = {}, s
     if (!failed.length && !smoke) failed.push("Le test de fumée n'a pas pu être exécuté.");
     if (smoke && !failed.length) {
       const fresh = (comparison?.newIssues ?? smoke.issues ?? []).filter((i) => i.level === "error");
-      for (const i of fresh) fix.push(`SEO : ${i.path} — ${i.message}`);
+      for (const g of groupIssues(fresh)) fix.push(`SEO : ${g.path}${otherPages(g)} — ${g.message}`);
+      // Tout en 5xx ou redirigé, même des deux côtés : rien n'a été contrôlé.
+      if (smoke.pages?.length > 0 && !smoke.pages.some((p) => p.status === 200 && p.analysis)) {
+        (fix.length > 0 ? fix : failed).push("Aucune page sondée n'a rendu de HTML en 200 : rien n'a pu être contrôlé.");
+      }
+      const unchecked = comparison?.uncheckedNew ?? [];
+      if (unchecked.length > 0) {
+        const sample = unchecked.slice(0, 5).map(clip).join(", ");
+        const reason = `Contrôle SEO incomplet : ${unchecked.length} lien(s) ou cible(s) nouveau(x) non vérifié(s) : ${sample}${unchecked.length > 5 ? "…" : ""}.`;
+        (fix.length > 0 ? fix : failed).push(reason);
+      }
     }
   }
   const reasons = [...failed, ...fix];
@@ -262,18 +311,18 @@ export function computeVerdict({ fatalError = null, branches = [], steps = {}, s
 const ICON = { integree: "OK", conflit: "CONFLIT", deja_a_jour: "déjà à jour", introuvable: "introuvable", erreur: "ERREUR" };
 /**
  * Texte non fiable (titres de pages, journaux, noms, messages) inséré dans le Markdown d'un commentaire de PR :
- * balises HTML neutralisées (`<`, `>`), mentions GitHub désamorcées (`@`), pas de saut de ligne, pas de `|` qui casse un tableau.
+ * balises HTML neutralisées (`<`, `>`), mentions et renvois GitHub désamorcés (`@`, `#`), pas de saut de ligne, pas de `|` qui casse un
+ * tableau, et aucun lien cliquable : ni `[texte](adresse)`, ni adresse nue (`https://…`, `www.…`) que GitHub transformerait en lien.
  */
+const MARKDOWN_ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "@": "&#64;", "#": "&#35;", "[": "&#91;", "]": "&#93;", "\\": "&#92;", "`": "'", "|": "\\|" };
+const neutralize = (s, chars) => String(s ?? "").replace(/[\r\n\u2028\u2029]+/g, " ").replace(chars, (c) => MARKDOWN_ENTITIES[c]);
 const esc = (s) =>
-  String(s ?? "")
-    .replace(/\r?\n/g, " ")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/@/g, "&#64;")
-    .replace(/`/g, "'")
-    .replace(/\|/g, "\\|");
+  neutralize(s, /[&<>@#[\]\\`|]/g)
+    .replace(/:\/\//g, "&#58;//")
+    .replace(/www\./gi, (m) => `${m.slice(0, 3)}&#46;`);
 const cell = esc;
+/** Texte entre accents graves (chemin, commande) : GitHub n'y crée pas de lien et n'y décode pas les entités, seul le minimum est neutralisé. */
+const code = (s) => neutralize(s, /[&<>@`|]/g);
 /** Contenu d'un bloc de code ``` : une suite de trois accents graves ne doit pas pouvoir le refermer. */
 const fenced = (s) => String(s ?? "").replace(/`{3,}/g, "'''");
 
@@ -282,7 +331,7 @@ export function renderMarkdown(r) {
   const L = [];
   const label = { READY_TO_MERGE: "PRÊT À FUSIONNER", NEEDS_FIX: "À CORRIGER", FAILED: "ÉCHEC" }[r.verdict] ?? r.verdict;
   L.push(`## Intégration et prévisualisation — ${label}`, "");
-  L.push(`Branche d'intégration : \`${cell(r.integrationBranch)}\` (depuis \`${cell(r.defaultBranch)}\`${r.defaultSha ? ` @ ${String(r.defaultSha).slice(0, 7)}` : ""}).`);
+  L.push(`Branche d'intégration : \`${code(r.integrationBranch)}\` (depuis \`${code(r.defaultBranch)}\`${r.defaultSha ? ` @ ${String(r.defaultSha).slice(0, 7)}` : ""}).`);
   if (r.push?.done) L.push(`Poussée sur \`${r.remote}\` : oui.`);
   else if (r.push) L.push(`Poussée : non${r.push.reason ? ` (${esc(r.push.reason)})` : ""}.`);
   L.push("");
@@ -293,7 +342,7 @@ export function renderMarkdown(r) {
   }
   if (r.branches?.length) {
     L.push("### Branches", "", "| Branche | Résultat | Détail |", "|---|---|---|");
-    for (const b of r.branches) L.push(`| \`${cell(b.name)}\` | ${ICON[b.status] ?? b.status} | ${cell(b.detail)} |`);
+    for (const b of r.branches) L.push(`| \`${code(b.name)}\` | ${ICON[b.status] ?? b.status} | ${cell(b.detail)} |`);
     L.push("");
   }
   const stepRows = Object.values(r.steps ?? {}).filter(Boolean);
@@ -301,7 +350,7 @@ export function renderMarkdown(r) {
     L.push("### Construction et démarrage", "", "| Étape | Résultat | Durée | Commande |", "|---|---|---|---|");
     for (const s of stepRows) {
       const res = s.skipped ? "ignorée" : s.ok ? "OK" : s.timedOut ? "délai dépassé" : "ÉCHEC";
-      L.push(`| ${cell(s.name)} | ${res} | ${s.durationMs != null ? `${(s.durationMs / 1000).toFixed(1)} s` : "—"} | ${s.command ? `\`${cell(maskSecrets(s.command))}\`` : "—"} |`);
+      L.push(`| ${cell(s.name)} | ${res} | ${s.durationMs != null ? `${(s.durationMs / 1000).toFixed(1)} s` : "—"} | ${s.command ? `\`${code(maskSecrets(s.command))}\`` : "—"} |`);
     }
     L.push("");
     for (const s of stepRows.filter((x) => x.ok === false && x.logExcerpt)) L.push(`<details><summary>Journal : ${cell(s.name)}</summary>`, "", "```", fenced(String(s.logExcerpt).slice(0, 3000)), "```", "", "</details>", "");
@@ -312,17 +361,18 @@ export function renderMarkdown(r) {
     L.push(`${r.smoke.pages?.length ?? 0} page(s) testée(s), ${ok} en 200 ; ${r.smoke.errors ?? 0} erreur(s), ${r.smoke.warnings ?? 0} avertissement(s).`, "");
     const cmp = r.comparison;
     if (cmp?.hasBaseline) {
-      L.push(`Comparaison avec \`${r.defaultBranch}\` : ${cmp.newIssues.length} anomalie(s) nouvelle(s), ${cmp.existingIssues.length} déjà présente(s), ${cmp.fixedIssues.length} corrigée(s).`, "");
+      const freshErrors = cmp.newIssues.filter((i) => i.level === "error").length;
+      L.push(`Comparaison avec \`${r.defaultBranch}\` : ${cmp.newIssues.length} anomalie(s) nouvelle(s), ${cmp.existingIssues.length} déjà présente(s), ${cmp.fixedIssues.length} corrigée(s).${freshErrors > 0 ? ` Erreurs nouvelles : ${freshErrors}.` : ""}`, "");
       if (cmp.changes?.length) {
         L.push("| Page | Champ | Avant | Après |", "|---|---|---|---|");
-        for (const c of cmp.changes.slice(0, 30)) L.push(`| \`${cell(c.path)}\` | ${c.field} | ${cell(c.before)} | ${cell(c.after)} |`);
+        for (const c of cmp.changes.slice(0, 30)) L.push(`| \`${code(c.path)}\` | ${c.field} | ${cell(clip(c.before))} | ${cell(clip(c.after))} |`);
         L.push("");
       }
     } else if (r.baseline?.note) L.push(`Pas de comparaison avant/après : ${esc(r.baseline.note)}`, "");
-    const list = cmp?.hasBaseline ? cmp.newIssues : r.smoke.issues ?? [];
+    const list = groupIssues(cmp?.hasBaseline ? cmp.newIssues : r.smoke.issues ?? []);
     if (list.length) {
       L.push(cmp?.hasBaseline ? "Anomalies nouvelles :" : "Anomalies :", "");
-      for (const i of list.slice(0, 40)) L.push(`- ${i.level === "error" ? "**erreur**" : "avertissement"} \`${cell(i.path)}\` — ${esc(i.message)}`);
+      for (const i of list.slice(0, 40)) L.push(`- ${i.level === "error" ? "**erreur**" : "avertissement"} \`${code(i.path)}\`${otherPages(i)} — ${esc(i.message)}`);
       L.push("");
     }
   }

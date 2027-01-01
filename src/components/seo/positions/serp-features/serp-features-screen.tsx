@@ -140,7 +140,7 @@ function FeatureCard({ row, checked, competitorDomains }: { row: SerpFeatureRow;
               <li key={k.keywordId} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 text-xs">
                 <span className="min-w-0 flex-1 basis-32 font-medium break-words">{k.query}</span>
                 <span className="text-muted-foreground">
-                  Position <PositionValue position={k.position} className="text-foreground" />
+                  Position <PositionValue position={k.position} note={k.positionNote} className="text-foreground" />
                 </span>
                 <span className={cn("min-w-0", k.owned ? "font-medium text-ok" : "text-muted-foreground")}>
                   <span aria-hidden>{k.owned ? "✓ " : "• "}</span>

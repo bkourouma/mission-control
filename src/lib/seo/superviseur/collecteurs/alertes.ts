@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { dayLabel } from "@/lib/seo/alerts/anomaly";
 import { indexationAlertAdvice } from "@/lib/seo/alerts/indexation-eval";
-import { parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
+import { disabledAlertKinds, parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import type { RecommendationCandidate, RecommendationKind, RecommendationPriority } from "../types";
 import { contentKind, unchangedResult, type CollectSite, type Collector } from "./types";
 
@@ -37,7 +37,11 @@ function jourDeLaClef(dedupKey: string): string | null {
 /** « 62 % de clics en moins qu'un mardi habituel » (explication de l'alerte, sans le point final). */
 const explication = (d: AlertDetail) => (d.note ?? "").trim().replace(/\.$/, "");
 
+/** Chute brutale vue une seule semaine : rien ne doit être modifié avant que le relevé suivant ne la confirme. */
+const enAttente = (type: string, detail: AlertDetail): boolean => detail.awaitingConfirmation === true && (type === "position_drop" || type === "position_drop_batch" || type === "leave_top10");
+
 function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetail = {}): string {
+  if (enAttente(type, detail)) return `Chute brutale vue sur un seul relevé (${subject}) : attendez le prochain relevé hebdomadaire avant toute modification.`;
   switch (type as SeoAlertKind) {
     case "page_error":
       return `La page ${subject} répond par une erreur : vérifiez-la et corrigez la cause.`;
@@ -51,6 +55,8 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
       return `Le dernier audit détecte un nouveau problème bloquant (${subject}) : corrigez-le en priorité.`;
     case "position_drop":
       return `Le mot-clé « ${subject} » a perdu des places dans Google : revoyez le contenu de la page visée.`;
+    case "position_drop_batch":
+      return `Plusieurs mots-clés (${subject}) ont chuté brutalement sur le même relevé : vérifiez d'abord la collecte, l'indexation ou une éventuelle pénalité avant toute modification.`;
     case "leave_top10":
       return `Le mot-clé « ${subject} » est sorti du top 10 : renforcez le contenu de la page visée.`;
     case "competitor_ahead":
@@ -76,30 +82,46 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
 const valeur = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 function rationaleOf(d: AlertDetail): string {
-  const avant = valeur(d.before);
-  const apres = valeur(d.after);
   const unite = d.unit ? ` ${d.unit}` : "";
-  if (avant !== "" && apres !== "") return `Avant : ${avant}${unite} ; après : ${apres}${unite}`;
-  if (apres !== "") return `Valeur actuelle : ${apres}${unite}`;
-  if (avant !== "") return `Valeur précédente : ${avant}${unite}`;
+  const texte = (v: unknown, autre: unknown) => {
+    if (v === null && d.unit === "place" && typeof autre === "number") return "hors du top 100";
+    if (d.unit === "place" && typeof v === "number") return `${v}${v === 1 ? "re" : "e"} place`;
+    return valeur(v) === "" ? "" : `${valeur(v)}${unite}`;
+  };
+  const avant = texte(d.before, d.after);
+  const apres = texte(d.after, d.before);
+  if (avant !== "" && apres !== "") return `Avant : ${avant} ; après : ${apres}`;
+  if (apres !== "") return `Valeur actuelle : ${apres}`;
+  if (avant !== "") return `Valeur précédente : ${avant}`;
   return "";
 }
 
 export const collecteAlertes: Collector = async (ctx) => {
+  const settings = await prisma.seoSiteAlertSettings.findUnique({ where: { siteId: ctx.site.id } });
+  const disabled = settings ? disabledAlertKinds(settings) : [];
+
   if (ctx.since !== null) {
     const since = ctx.since;
-    const modifiees = await prisma.seoAlert.count({
-      where: {
-        siteId: ctx.site.id,
-        NOT: SILENT_ALERT_WHERE, // une hausse inhabituelle du trafic n'est pas un problème à traiter
-        OR: [{ lastSeenAt: { gt: since } }, { resolvedAt: { gt: since } }, { firstSeenAt: { gt: since } }],
-      },
-    });
-    if (modifiees === 0) return unchangedResult("ALERT");
+    const settingsChanged = settings !== null && settings.updatedAt > since;
+    if (!settingsChanged) {
+      const modifiees = await prisma.seoAlert.count({
+        where: {
+          siteId: ctx.site.id,
+          NOT: SILENT_ALERT_WHERE, // une hausse inhabituelle du trafic n'est pas un problème à traiter
+          OR: [{ lastSeenAt: { gt: since } }, { resolvedAt: { gt: since } }, { firstSeenAt: { gt: since } }],
+        },
+      });
+      if (modifiees === 0) return unchangedResult("ALERT");
+    }
   }
 
+  if (settings && !settings.enabled) {
+    return { source: "ALERT", unchanged: false, candidates: [] };
+  }
+
+  const excludedKinds = [...new Set<string>(["digest", ...disabled])];
   const rows = await prisma.seoAlert.findMany({
-    where: { siteId: ctx.site.id, status: { in: ["OPEN", "SEEN"] }, kind: { not: "digest" }, NOT: SILENT_ALERT_WHERE },
+    where: { siteId: ctx.site.id, status: { in: ["OPEN", "SEEN"] }, kind: { notIn: excludedKinds }, NOT: SILENT_ALERT_WHERE },
     orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
   });
 
@@ -114,7 +136,7 @@ export const collecteAlertes: Collector = async (ctx) => {
       detail: phrase(a.kind, a.subject, a.dedupKey, detail),
       rationale: rationaleOf(detail),
       pageUrl: estUneUrl(a.subject) ? a.subject.trim() : null,
-      priority: PRIORITE[a.severity] ?? "MEDIUM",
+      priority: enAttente(a.kind, detail) ? "LOW" : (PRIORITE[a.severity] ?? "MEDIUM"),
       kind: kindOf(a.kind, ctx.site),
     };
   });

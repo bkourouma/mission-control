@@ -15,7 +15,7 @@
  * - « variation » / « gain » en places : POSITIF = le site monte (previousPosition − position) ;
  * - l'unité d'un relevé est la semaine (`weekStart` = lundi) : une « période » est un ensemble de semaines.
  */
-import type { FeatureHolders, KeywordIntent, IsoDay, PositionBucketId, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
+import type { FeatureHolders, KeywordIntent, IsoDay, OwnUrlEntry, PositionBucketId, RankCheckStatus, RankConfirmStatus, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
 import type { PeriodState } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 
@@ -181,6 +181,18 @@ export interface RankPoint {
    * (si `features` n'est pas vide) : voir `holdersKnown` dans rank-feature-holders.ts.
    */
   featureHolders?: FeatureHolders;
+  /** URLs propres du domaine classées dans la même SERP (`[[rang, url], …]`, issu de `SeoRankCheck.ownUrls`). Absent = vide. */
+  ownUrls?: OwnUrlEntry[];
+  /** Statut de collecte du relevé (« OK » | « ERREUR » | « SUSPECT »). Absent = « OK » (rétrocompatibilité). */
+  status?: RankCheckStatus;
+  /** État de confirmation automatique (`:cf`) du relevé. Absent = « NONE ». */
+  confirmStatus?: RankConfirmStatus;
+  /** Lecture du relevé (`measureCheck`). « unknown » = absence non établie. Absent = établie. */
+  measure?: "ranked" | "absent" | "unknown";
+  /** Relevé faible (`isWeakCheck`) : sans rang, il n'entre dans aucun calcul. */
+  weak?: boolean;
+  /** Dernier rang réellement lu dans la page de résultats ; null ou absent = inconnu. */
+  depthRead?: number | null;
 }
 
 /** Métriques d'un mot-clé (SeoKeywordMetric), champs inconnus = null. */
@@ -279,6 +291,8 @@ export interface RankIndicators {
   observedAveragePosition?: number | null;
   /** Nombre de mots-clés non classés (hors top 100). */
   unrankedCount?: number;
+  /** Mots-clés relevés sans rang dont l'absence n'est pas établie : exclus de tous les chiffres ci-dessus. Absent = aucun. */
+  excludedCount?: number;
   /**
    * Part de voix en % (0-100, 1 décimale) : part des clics estimés du site parmi lui et les concurrents suivis (voir
    * `rank-share-of-voice.ts`). `computeIndicators` la laisse à null : elle dépend des positions des concurrents, que seules
@@ -304,6 +318,8 @@ export interface CompetitorRanks {
    * anciens relevés sans résultats) n'a pas de données de concurrents : sa part de voix est inconnue (null), pas 100 %.
    */
   hasResults: boolean;
+  /** Page de résultats tronquée à ce rang : un concurrent absent n'est alors pas mesuré. Absent = lecture complète. */
+  depthRead?: number | null;
 }
 
 /** Un point de courbe : les indicateurs d'une semaine. */
@@ -368,8 +384,10 @@ export interface OtherDevicePosition {
   device: RankDevice;
   /** Faux = aucun relevé de cet appareil dans la fenêtre (afficher « pas relevé », pas « Hors top 100 »). */
   checked: boolean;
-  /** null = hors top 100 (si `checked`). */
+  /** null = hors top 100 (si `checked` et sans `positionNote`). */
   position: number | null;
+  /** « À confirmer », « Non confirmé » ou « Non mesuré au-delà du rang N » ; absent = relevé sûr. */
+  positionNote?: string;
   /** Date réelle de ce relevé (ISO) ; null si inconnue ou non relevé. */
   checkedAt: string | null;
 }
@@ -465,7 +483,7 @@ export interface LandingPage {
   url: string;
   keywords: number;
   averagePosition: number;
-  estimatedTraffic: number;
+  estimatedTraffic: number | null;
   top3: number;
   /** Meilleur mot-clé de la page (position la plus haute, puis volume). */
   bestKeyword: { query: string; position: number };
@@ -496,7 +514,7 @@ export interface LandscapeView {
    */
   averagePosition: KpiSeries;
   /** Base de la moyenne : « `ranked` classés sur `total` ». */
-  averagePositionBasis: { ranked: number; total: number };
+  averagePositionBasis: { ranked: number; total: number; excluded?: number };
   observedAveragePosition?: number | null;
   unrankedCount?: number;
   /**
@@ -542,11 +560,15 @@ export interface OverviewRow {
   position: number | null;
   /** Le mot-clé a-t-il au moins un relevé ? Faux = « pas encore relevé ». */
   checked: boolean;
+  /** « À confirmer », « Non confirmé » ou « Non mesuré au-delà du rang N » ; absent = relevé sûr. */
+  positionNote?: string;
   previousPosition: number | null;
   places: number | null;
   kind: MoveKind | null;
   /** Position de chaque concurrent suivi, par domaine (clé = domaine normalisé), dans le top 100 de la dernière semaine ; null = absent. */
   competitorPositions: Record<string, number | null>;
+  /** Concurrents non trouvés sur une page tronquée : « Non mesuré au-delà du rang N » (par domaine). */
+  competitorNotes?: Record<string, string>;
   volume: number | null;
   difficulty: number | null;
   intent: KeywordIntent | null;
@@ -574,6 +596,10 @@ export interface OverviewRow {
    * pour le trafic estimé parce que le volume de recherche est inconnu. Absent ou null = non utilisée (volume connu, ou aucune impression).
    */
   impressionDemand?: number | null;
+  /** Statut de collecte du dernier relevé affiché (« OK » | « SUSPECT »). Absent = « OK ». */
+  status?: RankCheckStatus;
+  /** État de confirmation automatique (`:cf`) du dernier relevé affiché. */
+  confirmStatus?: RankConfirmStatus;
 }
 
 export interface OverviewView {
@@ -600,6 +626,8 @@ export interface OverviewView {
   ctrCurve?: CtrCurveInfo;
   /** Origine de la demande des mots-clés relevés (volume, impressions Google, aucune). Absent = non calculée. */
   demandCoverage?: DemandCoverage;
+  /** Mots-clés de la sélection sans mesure (absents des séries et des indicateurs). Absent = aucun. */
+  excludedCount?: number;
 }
 
 export interface ProposedKeyword {
@@ -642,7 +670,7 @@ export interface PageRow {
   url: string;
   keywords: PageKeyword[];
   averagePosition: number;
-  estimatedTraffic: number;
+  estimatedTraffic: number | null;
   top3: number;
   top10: number;
 }
@@ -665,6 +693,8 @@ export interface PagesView {
   /** Pages classées, du plus fort trafic estimé au plus faible. */
   pages: PageRow[];
   targets: TargetRow[];
+  /** Mots-clés retirés de `targets` et `states` faute de mesure (erreur, page tronquée, doute non confirmé). */
+  excludedTargets: number;
   /** Compteurs par état (mots-clés suivis relevés). */
   states: Record<TargetState, number>;
 }
@@ -688,6 +718,7 @@ export interface CannibalizedKeyword {
   query: string;
   volume: number | null;
   position: number | null;
+  positionNote?: string;
   targetPage: string | null;
   /** Au moins 2 URL, de la plus récente à la plus ancienne. */
   urls: CannibalizingUrl[];
@@ -716,6 +747,7 @@ export interface SerpFeatureKeyword {
   keywordId: string;
   query: string;
   position: number | null;
+  positionNote?: string;
   volume: number | null;
   /** Le site occupe cet élément sur ce mot-clé. */
   owned: boolean;
@@ -752,6 +784,7 @@ export interface SerpMatrixRow {
   keywordId: string;
   query: string;
   position: number | null;
+  positionNote?: string;
   volume: number | null;
   features: SerpFeature[];
   ownFeatures: SerpFeature[];
@@ -796,4 +829,6 @@ export interface SiteRankBlockData extends SiteRankSummary {
   observedAveragePosition?: number | null;
   /** Nombre de mots-clés non classés / hors top 100. */
   unrankedCount?: number;
+  /** Relevés exclus de la dernière semaine (absence non établie). Absent = aucun. */
+  excludedCount?: number;
 }

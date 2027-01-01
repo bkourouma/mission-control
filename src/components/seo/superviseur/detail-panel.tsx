@@ -1,6 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { PublicationGateBanner } from "@/components/seo/publication/publication-gate-banner";
+import { extractPublicationGateReport } from "@/components/seo/publication/publication-gate-logic";
 import { ErrorState } from "@/components/ui/error-state";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -104,12 +106,14 @@ export function Body({ detail, props }: { detail: RecommendationDetailDto; props
   const { recommendation: rec, runs } = detail;
   const page = safeHttpUrl(rec.pageUrl);
   const brief = rowActions(rec).apply ? decisionBrief(rec.kind) : null;
+  const publicationGate = extractPublicationGateReport(rec);
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={rec.status} />
         <PriorityBadge priority={rec.priority} />
       </div>
+      {publicationGate && <PublicationGateBanner report={publicationGate} />}
       {rec.detail.trim() && (
         <Section title="Proposition">
           <p className="whitespace-pre-wrap break-words text-sm">{rec.detail}</p>

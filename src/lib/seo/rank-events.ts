@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { monthKey } from "@/lib/dataforseo/spend";
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { parseRankTag, baseRankTag } from "@/lib/seo/rank-collect-logic";
 import {
   FAILURE_RECENT_MS,
@@ -123,6 +124,23 @@ export async function loadRankEvents(db: PrismaClient, opts: LoadOptions = {}): 
   return out;
 }
 
+/**
+ * Relevés à la demande (et quotidiens) revenus depuis `since`, quel qu'en soit le résultat : étiquette `:od` -> le dernier
+ * (`noResult` : aucun résultat reçu, tâche en échec ou jamais revenue en 24 h). Un relevé payé dont la page était illisible ne change pas la ligne de la semaine : ce journal
+ * est la seule trace de sa date.
+ */
+export async function loadOnDemandOutcomes(
+  db: PrismaClient,
+  opts: { siteId: string; since: Date },
+): Promise<Map<string, { at: Date; ok: boolean; noResult: boolean }>> {
+  const out = new Map<string, { at: Date; ok: boolean; noResult: boolean }>();
+  for (const e of await loadRankEvents(db, { siteId: opts.siteId, types: ["done", "failure"], since: opts.since })) {
+    if (e.type === "request" || !e.tag || (e.type === "failure" && (!e.onDemand || e.source === "post"))) continue;
+    if (!out.has(e.tag)) out.set(e.tag, { at: new Date(e.at), ok: e.type === "done", noResult: e.type === "failure" && (e.source === "expired" || e.source === "task") });
+  }
+  return out;
+}
+
 /** Supprime les événements plus vieux que la durée de conservation. */
 export async function pruneRankEvents(db: PrismaClient, now: Date): Promise<number> {
   const res = await db.dataForSeoSpend.deleteMany({
@@ -133,7 +151,7 @@ export async function pruneRankEvents(db: PrismaClient, now: Date): Promise<numb
 
 /**
  * Échecs du relevé hebdomadaire (onDemand = false) des FAILURE_RECENT_MS dernières heures, le plus récent d'abord, sans ceux dont le
- * relevé a été refait depuis (une ligne SeoRankCheck existe pour la clé de l'étiquette, ou un événement `done` plus récent existe
+ * relevé a été refait depuis (une ligne SeoRankCheck LISIBLE existe pour la clé de l'étiquette, ou un événement `done` plus récent existe
  * pour la même combinaison). Un échec sans étiquette (liste illisible, envoi) n'est conservé que UNTAGGED_FAILURE_OPEN_MS.
  */
 export async function loadOpenWeeklyFailures(db: PrismaClient, opts: { siteId?: string; now: Date }): Promise<StoredFailure[]> {
@@ -152,7 +170,7 @@ export async function loadOpenWeeklyFailures(db: PrismaClient, opts: { siteId?: 
     const ids = [...new Set(keys.map((k) => k.keywordId))];
     for (let i = 0; i < ids.length; i += IN_CHUNK) {
       const rows = await db.seoRankCheck.findMany({
-        where: { keywordId: { in: ids.slice(i, i + IN_CHUNK) }, weekStart: { in: weeks } },
+        where: { keywordId: { in: ids.slice(i, i + IN_CHUNK) }, weekStart: { in: weeks }, ...READABLE_CHECK },
         select: { keywordId: true, device: true, locationCode: true, weekStart: true },
       });
       for (const r of rows) refreshed.add(`${r.keywordId}|${r.device}|${r.locationCode}|${r.weekStart}`);

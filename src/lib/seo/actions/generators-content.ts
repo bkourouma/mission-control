@@ -467,6 +467,9 @@ export async function loadAuditKnownPages(siteId: string): Promise<KnownPage[]> 
   }
 }
 
+/** Ancienneté maximale, avant la dernière semaine relevée du site, du relevé mesuré repris pour un mot-clé. */
+export const RANK_LOOKBACK_DAYS = 35;
+
 export async function loadTrackedKeywords(
   siteId: string,
 ): Promise<{ keywords: TrackedKeywordInput[]; documentKeywords: string[]; priorityTag: string; site: { name: string; domain: string } | null; pages: KnownPage[] }> {
@@ -495,14 +498,25 @@ export async function loadTrackedKeywords(
   });
   const volumeByKey = new Map(metrics.map((m) => [`${m.query}|${m.locationCode}|${m.languageCode}`, m.volume]));
 
-  const checks = lastWeek
-    ? await prisma.seoRankCheck.findMany({
-        where: { siteId, weekStart: lastWeek.weekStart, keywordId: { in: rows.map((k) => k.id) }, ...READABLE_CHECK },
-        select: { keywordId: true, device: true, locationCode: true, position: true, url: true, status: true, depthRead: true },
-      })
-    : [];
+  const ids = rows.map((k) => k.id);
+  const [checks, attempted] = await Promise.all([
+    lastWeek
+      ? prisma.seoRankCheck.findMany({
+          where: { siteId, weekStart: { gte: shiftDays(lastWeek.weekStart, -RANK_LOOKBACK_DAYS) }, keywordId: { in: ids }, ...READABLE_CHECK },
+          select: { keywordId: true, weekStart: true, device: true, locationCode: true, position: true, url: true, status: true, depthRead: true },
+        })
+      : [],
+    prisma.seoRankCheck.groupBy({ by: ["keywordId"], where: { siteId, keywordId: { in: ids } } }),
+  ]);
+  // Par mot-clé : la semaine la plus récente qui porte un relevé MESURÉ.
+  const measured = checks.filter((c) => measureCheck(c) !== "unknown");
+  const latestWeek = new Map<string, string>();
+  for (const c of measured) if (c.weekStart > (latestWeek.get(c.keywordId) ?? "")) latestWeek.set(c.keywordId, c.weekStart);
+  // Relevé au moins une fois mais jamais mesuré récemment : on ne sait rien, donc aucune idée (ce n'est pas une absence).
+  // Un mot-clé jamais relevé garde le traitement habituel.
+  const unmeasured = new Set(attempted.map((c) => c.keywordId).filter((id) => !latestWeek.has(id)));
   const positionOf = (keywordId: string, locationCode: number | undefined): { position: number | null; url: string | null } => {
-    const list = checks.filter((c) => c.keywordId === keywordId && measureCheck(c) !== "unknown");
+    const list = measured.filter((c) => c.keywordId === keywordId && c.weekStart === latestWeek.get(keywordId));
     for (const device of ["desktop", "mobile"]) {
       const ofDevice = list.filter((c) => c.device === device);
       const hit = ofDevice.find((c) => c.locationCode === locationCode) ?? ofDevice[0];
@@ -511,7 +525,7 @@ export async function loadTrackedKeywords(
     return { position: null, url: null };
   };
 
-  const keywords = rows.map((k): TrackedKeywordInput => {
+  const keywords = rows.filter((k) => !unmeasured.has(k.id)).map((k): TrackedKeywordInput => {
     const place = places.get(k.id) ?? null;
     const ranked = positionOf(k.id, place?.locationCode);
     return {

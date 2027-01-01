@@ -11,9 +11,12 @@
  * (à l'arrondi près). La variation d'un mot-clé = contribution maintenant − contribution avant ; la somme des variations est la variation
  * de visibilité. Un mot-clé relevé d'un seul côté (nouveau ou plus relevé) compte 0 de l'autre côté. NB : une variation non nulle sans
  * changement de position vient du changement de poids relatif des autres mots-clés (le dénominateur Σ poids change).
+ *
+ * Comme l'écran, un mot-clé non mesuré (`isExcludedRankPoint`) n'entre dans aucun chiffre de sa période : il n'est jamais compté comme
+ * absent. Le nombre écarté est donné par `excludedKeywords` et `previousExcludedKeywords`.
  */
 import type { CtrFn } from "@/lib/seo/rank-ctr";
-import { buildIndex, keywordWeights, resolveWindow, round1, selectLatest, toIndicatorInputs, type Selected } from "@/lib/seo/rank-metrics-core";
+import { buildIndex, isExcludedRankPoint, keywordWeights, resolveWindow, round1, selectLatest, toIndicatorInputs, type Selected } from "@/lib/seo/rank-metrics-core";
 import { ctrOfDataset } from "@/lib/seo/rank-metrics";
 import type { RankDataset } from "@/lib/seo/rank-metrics-types";
 import type { IsoDay } from "@/lib/seo/rank-types";
@@ -54,6 +57,9 @@ export interface VisibilityImpact {
   previousWeek: IsoDay | null;
   checkedKeywords: number;
   previousCheckedKeywords: number;
+  /** Mots-clés non mesurés, exclus du calcul, maintenant / avant. */
+  excludedKeywords: number;
+  previousExcludedKeywords: number;
   /** Mots-clés sans volume connu (poids estimé), maintenant. */
   keywordsWithoutVolume: number;
   rows: VisibilityKeywordImpact[];
@@ -87,13 +93,18 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
   const idx = buildIndex(ds);
   const win = resolveWindow(ds, idx);
   const ctr = ctrOfDataset(ds);
-  const sel = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
+  const all = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
+  const sel = all.filter((s) => !isExcludedRankPoint(s.point));
   const now = sideOf(sel, ctr);
+  let previousExcludedKeywords = 0;
   let before: ReturnType<typeof sideOf> = { total: 0, value: null, map: new Map() };
   let previousWeek: IsoDay | null = null;
   if (win.previousWeeks.length > 0) {
     previousWeek = win.previousWeeks[win.previousWeeks.length - 1];
-    before = sideOf(selectLatest(idx, previousWeek, win.previousWeeks[0]), ctr);
+    const allBefore = selectLatest(idx, previousWeek, win.previousWeeks[0]);
+    const selBefore = allBefore.filter((s) => !isExcludedRankPoint(s.point));
+    previousExcludedKeywords = allBefore.length - selBefore.length;
+    before = sideOf(selBefore, ctr);
   }
   const ids = new Set<string>([...now.map.keys(), ...before.map.keys()]);
   const rows: VisibilityKeywordImpact[] = [];
@@ -128,6 +139,8 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
     previousWeek,
     checkedKeywords: now.total,
     previousCheckedKeywords: before.total,
+    excludedKeywords: all.length - sel.length,
+    previousExcludedKeywords,
     keywordsWithoutVolume: sel.filter((s) => s.volume === null).length,
     rows,
   };

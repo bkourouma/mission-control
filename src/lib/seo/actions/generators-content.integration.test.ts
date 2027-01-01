@@ -230,3 +230,32 @@ describe("generateWritingIdeas", () => {
     expect(await gen.generateWritingIdeas("inconnu", NOW)).toEqual([]);
   });
 });
+
+describe("idées de mots-clés : relevés non mesurés", () => {
+  const releve = (siteId: string, keywordId: string, weekStart: string, position: number | null, depthRead: number | null = null) =>
+    db.prisma.seoRankCheck.create({
+      data: { siteId, keywordId, device: "desktop", locationCode: LOCATION, languageCode: LANGUAGE, weekStart, checkedAt: new Date(`${weekStart}T06:00:00.000Z`), position, depthRead, results: "[]" },
+    });
+  const idees = async (siteId: string) =>
+    (await gen.generateWritingIdeas(siteId, NOW)).filter((i) => i.rule === "tracked-keyword-without-document").map((i) => i.subject);
+
+  it("page tronquée la dernière semaine : la dernière position mesurée reste", async () => {
+    const a = await addSite("a");
+    const k = await addKeyword(a.id, "chauffe-eau");
+    await releve(a.id, k.id, "2026-10-05", 2);
+    await releve(a.id, k.id, "2026-10-12", 2);
+    await releve(a.id, k.id, "2026-10-19", null, 18);
+    expect((await gen.loadTrackedKeywords(a.id)).keywords[0].position).toBe(2);
+  });
+
+  it("relevé mais jamais mesuré, ou mesuré il y a plus de 35 jours : aucune idée ; jamais relevé : idée comme avant", async () => {
+    const a = await addSite("a");
+    const tronque = await addKeyword(a.id, "robinet");
+    const ancien = await addKeyword(a.id, "siphon");
+    await addKeyword(a.id, "radiateur");
+    await releve(a.id, tronque.id, "2026-10-19", null, 18);
+    await releve(a.id, ancien.id, "2026-09-07", 4);
+    await releve(a.id, ancien.id, "2026-10-19", null, 18);
+    expect(await idees(a.id)).toEqual(["radiateur"]);
+  });
+});

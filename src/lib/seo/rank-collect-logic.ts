@@ -3,7 +3,7 @@ import { DATAFORSEO_NO_SEARCH_RESULTS_CODE, DATAFORSEO_PARTIAL_RESULTS_CODE } fr
 import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { findOwnRank, ownedFeatures, toRankResults, type ParsedOrganic, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
-import { isFullDepth } from "@/lib/seo/rank-measure";
+import { FULL_DEPTH_READ, isFullDepth } from "@/lib/seo/rank-measure";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { domainAliasesFor } from "@/lib/seo/superviseur/blog/site-profiles";
 import { CONFIRM_TAG_SUFFIX, ON_DEMAND_TAG_SUFFIX } from "@/lib/seo/rank-releve-types";
@@ -264,13 +264,14 @@ function resolvedOrganicCountOf(parsed: ParsedSerp): number {
 
 /**
  * Profondeur lue : 100 quand DataForSEO dit avoir lu toutes les pages demandées, sinon le plus grand rang organique rendu. Une réponse
- * partielle (40106) ou très courte n'est jamais comptée comme complète, quoi qu'annonce `pages_count`.
+ * partielle (40106), même longue, ou une page très courte n'est jamais comptée comme complète, quoi qu'annonce `pages_count`.
  */
 export function depthReadOf(parsed: ParsedSerp): number | null {
   const maxRank = parsed.organic.reduce((max, o) => Math.max(max, o.rank), 0);
   if (maxRank <= 0) return null;
   const allPages = parsed.pagesCount !== undefined && parsed.pagesCount >= RANK_DEPTH / RESULTS_PER_PAGE;
-  if (allPages && parsed.statusCode !== DATAFORSEO_PARTIAL_RESULTS_CODE && maxRank >= COMPLETE_MIN_DEPTH) return RANK_DEPTH;
+  if (parsed.statusCode === DATAFORSEO_PARTIAL_RESULTS_CODE) return Math.min(maxRank, FULL_DEPTH_READ - 1);
+  if (allPages && maxRank >= COMPLETE_MIN_DEPTH) return RANK_DEPTH;
   return Math.min(maxRank, RANK_DEPTH);
 }
 

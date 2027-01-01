@@ -3,6 +3,7 @@ import { formatShortDate } from "@/components/seo/ui/format";
 import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import type { DiscoveryReport } from "@/lib/seo/competitors-types";
 import { straddlesRankBreak } from "@/lib/seo/rank-method";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { DiscoveryTable } from "./discovery-tables";
 import { InlineNote } from "./empty-states";
@@ -21,7 +22,7 @@ export function DiscoveryView({ siteId, state, report }: { siteId: string; state
       <div className="space-y-1.5">
         {report.latestWeek && (
           <p className="text-sm text-muted-foreground">
-            {`Semaine du ${formatShortDate(report.latestWeek)} · ${RANK_DEVICE_LABELS[report.device]} · ${report.keywordCount} ${report.keywordCount > 1 ? "mots-clés" : "mot-clé"} analysé${report.keywordCount > 1 ? "s" : ""}`}
+            {`Semaine du ${formatShortDate(report.latestWeek)} · ${RANK_DEVICE_LABELS[report.device]} · ${report.keywordCount} ${report.keywordCount > 1 ? "mots-clés" : "mot-clé"} analysé${report.keywordCount > 1 ? "s" : ""}${report.excludedCount ? ` · ${excludedLabel(report.excludedCount)}` : ""}`}
             {report.referenceWeek && ` · comparé à la semaine du ${formatShortDate(report.referenceWeek)}`}
           </p>
         )}

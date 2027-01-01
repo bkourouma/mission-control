@@ -10,7 +10,7 @@ import { placesUnit } from "@/components/seo/positions/landscape/logic";
 import { SEO_CHART_VARS, seoChartColor } from "@/components/seo/ui/palette";
 import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import type { ComparisonReport, CompetitorsContext } from "@/lib/seo/competitors-types";
-import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
+import { RANKED_AVERAGE_DEFINITION, excludedLabel, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
 import { SERP_FEATURE_LABELS, RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { ComparisonTable } from "./comparison-table";
@@ -54,7 +54,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
     <div className="space-y-6">
       {report.latestWeek && (
         <p className="text-sm text-muted-foreground">
-          {`Semaine du ${formatShortDate(report.latestWeek)} · ${RANK_DEVICE_LABELS[report.device]} · ${formatCount(report.keywordCount)} ${report.keywordCount > 1 ? "mots-clés suivis" : "mot-clé suivi"}`}
+          {`Semaine du ${formatShortDate(report.latestWeek)} · ${RANK_DEVICE_LABELS[report.device]} · ${formatCount(report.keywordCount)} ${report.keywordCount > 1 ? "mots-clés mesurés" : "mot-clé mesuré"}${report.excludedCount ? ` · ${excludedLabel(report.excludedCount)}` : ""}`}
         </p>
       )}
 

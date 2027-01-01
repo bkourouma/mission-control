@@ -318,6 +318,8 @@ export interface CompetitorRanks {
    * anciens relevés sans résultats) n'a pas de données de concurrents : sa part de voix est inconnue (null), pas 100 %.
    */
   hasResults: boolean;
+  /** Page de résultats tronquée à ce rang : un concurrent absent n'est alors pas mesuré. Absent = lecture complète. */
+  depthRead?: number | null;
 }
 
 /** Un point de courbe : les indicateurs d'une semaine. */
@@ -565,6 +567,8 @@ export interface OverviewRow {
   kind: MoveKind | null;
   /** Position de chaque concurrent suivi, par domaine (clé = domaine normalisé), dans le top 100 de la dernière semaine ; null = absent. */
   competitorPositions: Record<string, number | null>;
+  /** Concurrents non trouvés sur une page tronquée : « Non mesuré au-delà du rang N » (par domaine). */
+  competitorNotes?: Record<string, string>;
   volume: number | null;
   difficulty: number | null;
   intent: KeywordIntent | null;
@@ -622,6 +626,8 @@ export interface OverviewView {
   ctrCurve?: CtrCurveInfo;
   /** Origine de la demande des mots-clés relevés (volume, impressions Google, aucune). Absent = non calculée. */
   demandCoverage?: DemandCoverage;
+  /** Mots-clés de la sélection sans mesure (absents des séries et des indicateurs). Absent = aucun. */
+  excludedCount?: number;
 }
 
 export interface ProposedKeyword {

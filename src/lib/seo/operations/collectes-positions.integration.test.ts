@@ -63,6 +63,13 @@ describe("collecte des positions", () => {
     expect(await run()).toMatchObject({ status: "DONE", stage: "MEASURED", result: { measured: 1, expected: 2 } });
   });
 
+  it("chute relevée mais position de la semaine conservée : relevé obtenu, pas un échec", async () => {
+    await check("k1", after(-600));
+    await check("k2", after(5));
+    await recordRankEvent(prisma, { type: "done", siteId: "s", at: after(5).toISOString(), tag: tagOf("k1"), checkedAt: after(4).toISOString(), message: "Chute à confirmer." });
+    expect(await run()).toMatchObject({ status: "DONE", stage: "MEASURED", result: { measured: 2, expected: 2 } });
+  });
+
   it("aucun relevé exploitable : échec dit comme tel", async () => {
     await unreadable("k1");
     await unreadable("k2");

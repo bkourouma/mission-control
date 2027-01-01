@@ -65,8 +65,10 @@ export function runStatusLabel(run: ReleveRun): string {
   switch (run.status) {
     case "running":
       return "en cours…";
-    case "success":
-      return run.finishedAt ? `terminé le ${formatDateTimeFr(run.finishedAt)}` : "terminé";
+    case "success": {
+      const notes = [...new Set(run.items.flatMap((i) => (i.state === "done" && i.message ? [i.message] : [])))];
+      return [run.finishedAt ? `terminé le ${formatDateTimeFr(run.finishedAt)}` : "terminé", ...notes].join(" · ");
+    }
     case "failed":
       return `échec : ${reason}`;
     case "partial": {

@@ -66,6 +66,18 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
       </OverviewPanel>
     );
   }
+  if (block.state === "NOT_MEASURED") {
+    return (
+      <OverviewPanel {...panel}>
+        <OverviewNotice icon={Hourglass} title="Dernier relevé non mesuré">
+          <p>
+            {excludedLabel(block.excludedCount)}. Les résultats de Google n&apos;ont pas été lus assez loin ; les chiffres reviendront au prochain relevé.
+          </p>
+        </OverviewNotice>
+        <Sparkline values={block.sparkline} height={44} label="Visibilité, semaines mesurées" />
+      </OverviewPanel>
+    );
+  }
   if (block.state !== "OK") return null;
 
   return (

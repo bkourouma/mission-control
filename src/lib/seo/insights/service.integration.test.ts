@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openTestDb, seedSite, type TestDb } from "@/lib/seo/audit/checks-logic-dbkit";
 import { insightWindows } from "./windows";
+import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 
 /** computeInsights sur une base SQLite réelle : le dernier jour importé borne les fenêtres de comparaison. */
 
@@ -20,6 +21,8 @@ beforeEach(async () => {
   await p.gscPageDay.deleteMany();
   await p.gscDay.deleteMany();
   await p.siteAudit.deleteMany();
+  await p.seoRankCheck.deleteMany();
+  await p.seoKeyword.deleteMany();
   await p.site.deleteMany();
 });
 
@@ -45,5 +48,23 @@ describe("computeInsights : dernier jour importé", () => {
     expect(withLatest.find((i) => i.id === "brand-clicks-drop")?.title).toContain("(400 → 40)");
     const withoutLatest = await computeInsights(site.id, NOW);
     expect(withoutLatest.find((i) => i.id === "brand-clicks-drop")).toBeUndefined();
+  });
+});
+
+describe("sorties du top 10 des mots-clés suivis", () => {
+  it("un relevé qui n'a pas lu assez loin n'est pas une sortie du classement", async () => {
+    const site = await seedSite(t, { name: "Exemple" });
+    const p = t.db.prisma;
+    const locationCode = locationCodeForCountry(site.country) ?? 0;
+    for (const [query, depthRead] of [["tronque", 30], ["mesure", null]] as const) {
+      const k = await p.seoKeyword.create({ data: { siteId: site.id, seoSiteId: site.id, siteDomain: "exemple.com", query, status: "TRACKED" } });
+      for (const [weekStart, position] of [["2026-11-23", 4], ["2026-11-30", null]] as const) {
+        await p.seoRankCheck.create({
+          data: { siteId: site.id, keywordId: k.id, device: "mobile", locationCode, languageCode: "fr", weekStart, position, depthRead: position === null ? depthRead : null, results: '[[1,"autre.com"]]' },
+        });
+      }
+    }
+    const { loadKeywordExits } = await import("./loader");
+    expect((await loadKeywordExits(site.id)).map((e) => e.query)).toEqual(["mesure"]);
   });
 });

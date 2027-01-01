@@ -484,11 +484,14 @@ async function runPositions(
       .filter((c) => c.position !== null || (c.results && c.results !== "[]"))
       .map((c) => c.keywordId),
   );
-  // Un relevé revenu sans position exploitable (page illisible, tâche perdue) ne reviendra pas : inutile de l'attendre 48 h.
+  // Relevé réussi mais non appliqué (chute à confirmer, position de la semaine conservée) : obtenu. Relevé revenu sans position
+  // exploitable (page illisible, tâche perdue) : il ne reviendra pas, inutile de l'attendre 48 h.
   const failed = new Set<string>();
   for (const [tag, outcome] of await loadOnDemandOutcomes(prisma, { siteId: job.siteId, since })) {
     const key = parseRankTag(tag);
-    if (key && !outcome.ok && key.device === "mobile" && !measured.has(key.keywordId)) failed.add(key.keywordId);
+    if (!key || key.device !== "mobile" || !ids.includes(key.keywordId)) continue;
+    if (outcome.ok) measured.add(key.keywordId);
+    else if (!measured.has(key.keywordId)) failed.add(key.keywordId);
   }
   const unfinished = new Set<string>();
   if (failed.size > 0) {

@@ -506,7 +506,7 @@ describe("discipline de lecture", () => {
     const weeks = [...((reads[0][0]?.where?.weekStart as { in: string[] }).in)].sort();
     expect(weeks).toEqual(["2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-10-19"]);
     expect(reads[0][0]?.where).toMatchObject({ siteId: site.id, device: "desktop", locationCode: 2384 });
-    expect(reads[0][0]?.select).toEqual({ keywordId: true, weekStart: true, results: true });
+    expect(reads[0][0]?.select).toEqual({ keywordId: true, weekStart: true, depthRead: true, results: true });
     spy.mockClear();
     await q.loadLandscapeView(ctx!);
     expect((spy.mock.calls as [FindManyArgs][]).filter(([args]) => args?.select?.results)).toHaveLength(1);

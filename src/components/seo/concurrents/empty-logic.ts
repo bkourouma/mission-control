@@ -10,11 +10,11 @@ import type { CompetitorsContext } from "@/lib/seo/competitors-types";
  */
 export type RankingsEmptyKind = "no-keywords" | "archived" | "not-configured" | "pending" | "no-data";
 
-type EmptyInput = Pick<CompetitorsContext, "trackedKeywords" | "archived" | "devicesWithData" | "latestWeek" | "keywordCount">;
+type EmptyInput = Pick<CompetitorsContext, "trackedKeywords" | "archived" | "devicesWithData" | "latestWeek" | "keywordCount" | "excludedCount">;
 
 /** Null s'il y a des relevés à comparer (dernière semaine non vide). */
 export function rankingsEmptyKind(context: EmptyInput, opts: { dataForSeoConfigured: boolean }): RankingsEmptyKind | null {
-  if (context.latestWeek !== null && context.keywordCount > 0) return null;
+  if (context.latestWeek !== null && context.keywordCount + (context.excludedCount ?? 0) > 0) return null;
   // Des relevés existent, mais pas pour l'appareil retenu (ou aucun mot-clé relevé la dernière semaine).
   if (context.devicesWithData.length > 0) return "no-data";
   if (context.trackedKeywords <= 0) return "no-keywords";

@@ -60,7 +60,7 @@ export function RunView({ run }: { run: ReleveRun }) {
                 {item.state === "running"
                   ? `en cours…${item.message ? ` (dernière tentative : ${item.message})` : ""}`
                   : item.state === "done"
-                    ? `terminé${item.checkedAt ? ` le ${formatDateTimeFr(item.checkedAt)}` : ""}`
+                    ? `terminé${item.checkedAt ? ` le ${formatDateTimeFr(item.checkedAt)}` : ""}${item.message ? ` · ${item.message}` : ""}`
                     : `échec : ${item.message ?? "raison inconnue"}`}
               </li>
             ))}

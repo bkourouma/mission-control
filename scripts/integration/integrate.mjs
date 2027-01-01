@@ -29,7 +29,7 @@ import {
 } from "./core.mjs";
 import { addWorktree, changedFiles, createGit, detectDefaultBranch, fetchBranch, headSha, mergeBranch, pushIntegration, remoteSha, removeWorktree } from "./git.mjs";
 import { DEFAULT_PORT_RANGE, checkPackageManager, detectCommands, isPortFree, maskSecrets, parsePortRange, pickFreePort, previewEnv, releasePid, runStep, startServer, stopAllTracked } from "./preview.mjs";
-import { DEFAULT_BUDGET_MS, MAX_PRIORITY_TARGETS, compareSmoke, deducePages, runSmoke } from "./smoke.mjs";
+import { DEFAULT_BUDGET_MS, compareSmoke, deducePages, runSmoke, targetsToRecheck } from "./smoke.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STATIC_SERVER = join(HERE, "static-server.mjs");
@@ -48,9 +48,10 @@ function readPackage(dir) {
 
 /**
  * Installe, construit, démarre le site d'un worktree, lance le test de fumée, puis arrête le site (sauf `keep`).
+ * `built` : worktree déjà installé et construit, à redémarrer seulement ; `previous` : relevé à compléter (voir runSmoke).
  * Ne lève jamais : les échecs sont décrits dans le résultat.
  */
-async function previewSite({ dir, label, opts, timeouts, remaining, pages, port, logDir, keep, notes, log, homeDir, checkAbort, siteOrigin, priorityTargets = [] }) {
+async function previewSite({ dir, label, opts, timeouts, remaining, pages, port, logDir, keep, notes, log, homeDir, checkAbort, siteOrigin, priorityTargets = [], previous = null, built = false }) {
   const out = { label, steps: { install: null, build: null, start: null }, detection: null, smoke: null, server: null, port };
   const pkg = readPackage(dir);
   const files = readdirSync(dir);
@@ -69,13 +70,13 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
   const clamp = (ms) => Math.max(5000, Math.min(ms, remaining()));
   const names = { install: "installation", build: "construction", start: "démarrage" };
 
-  const managerCheck = await checkPackageManager(det.packageManager, { cwd: dir, env: installEnv });
+  const managerCheck = built ? { ok: true } : await checkPackageManager(det.packageManager, { cwd: dir, env: installEnv });
   if (!managerCheck.ok) {
     out.steps.install = { ...managerCheck, name: names.install, command: det.install, source: det.source.install };
     return out;
   }
 
-  for (const key of ["install", "build"]) {
+  for (const key of built ? [] : ["install", "build"]) {
     checkAbort();
     const cmd = det[key];
     if (!cmd) {
@@ -121,7 +122,7 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
   out.server = server;
   try {
     log(`[${label}] test de fumée : ${pages.join(" ")}`);
-    out.smoke = await runSmoke({ baseUrl: server.url, pages, siteOrigin, priorityTargets, timeoutMs: timeouts.pageMs, budgetMs: clamp(DEFAULT_BUDGET_MS) });
+    out.smoke = await runSmoke({ baseUrl: server.url, pages, siteOrigin, priorityTargets, previous, timeoutMs: timeouts.pageMs, budgetMs: clamp(DEFAULT_BUDGET_MS) });
   } catch (e) {
     notes.push(`Test de fumée (${label}) impossible : ${e.message}`);
   }
@@ -290,8 +291,8 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
           cleanups.push(() => removeWorktree(git, repoDir, baseDir));
           const fixedFree = opts.previewPort && !opts.keepRunning && (await isPortFree(opts.previewPort));
           const basePort = fixedFree ? opts.previewPort : await pickFreePort(range);
-          // Les liens cassés de la branche sont revérifiés d'abord sur la référence : déjà cassés, ils ne sont pas dus aux PR.
-          const priorityTargets = [...new Set(main.smoke.issues.filter((i) => i.code === "internal_link_broken").map((i) => i.target))].slice(0, MAX_PRIORITY_TARGETS);
+          // Les cibles en erreur de la branche sont vérifiées d'abord sur la référence : déjà en erreur, elles ne sont pas dues aux PR.
+          const priorityTargets = targetsToRecheck(main.smoke);
           const base = await previewSite({ dir: baseDir, label: "baseline", opts, timeouts, remaining, pages: result.pages, port: basePort, logDir, keep: false, notes, log, homeDir, checkAbort, siteOrigin: result.siteOrigin, priorityTargets });
           result.baseline = { ran: true, note: null, steps: base.steps, smoke: base.smoke };
           if (!base.smoke) result.baseline.note = "la branche par défaut n'a pas pu être démarrée : pas de comparaison";
@@ -301,6 +302,27 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
         checkAbort();
       }
       result.comparison = result.smoke ? compareSmoke(result.baseline.smoke, result.smoke) : null;
+      // Les cibles nouvelles ne sont connues qu'une fois la référence relevée : si le temps a manqué, second passage de la branche, sans
+      // reconstruction, qui commence par elles. Ce qui reste malgré tout non vérifié rend le contrôle incomplet (computeVerdict).
+      const unchecked = result.comparison?.uncheckedNew ?? [];
+      if (unchecked.length > 0 && remaining() > 0) {
+        log(`[integration] ${unchecked.length} cible(s) nouvelle(s) non vérifiée(s) : second passage`);
+        const pass = { pages: result.pages, siteOrigin: result.siteOrigin, previous: main.smoke, priorityTargets: unchecked };
+        try {
+          const again = main.server
+            ? await runSmoke({ baseUrl: main.server.url, ...pass, timeoutMs: timeouts.pageMs, budgetMs: Math.max(5000, Math.min(DEFAULT_BUDGET_MS, remaining())) })
+            : (await previewSite({ dir: integDir, label: "integration-second-passage", opts, timeouts, remaining, port: await pickFreePort(range), logDir, keep: false, notes, log, homeDir, checkAbort, built: true, ...pass })).smoke;
+          if (again) {
+            result.smoke = again;
+            result.comparison = compareSmoke(result.baseline.smoke, again);
+          } else notes.push("Second passage impossible : le site n'a pas redémarré.");
+        } catch (e) {
+          notes.push(`Second passage impossible : ${maskSecrets(e.message)}`);
+        }
+        checkAbort();
+      }
+      // Le relevé des cibles ne sert qu'à la comparaison : il alourdirait le résultat JSON.
+      for (const smoke of [result.smoke, result.baseline.smoke]) if (smoke) delete smoke.targets;
       smokeCmp = result.comparison;
 
       // 6. Poussée de la seule branche d'intégration.

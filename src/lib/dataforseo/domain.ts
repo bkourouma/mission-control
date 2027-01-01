@@ -27,6 +27,26 @@ export function isGoogleHost(host: string | null | undefined): boolean {
   return Boolean(n) && GOOGLE_HOST_RE.test(n);
 }
 
+/** Domaine avec TLD valide (au moins un point et une extension alphabétique ou punycode), hors domaines Google. */
+const VALID_RESOLVED_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/i;
+
+export function isValidResolvedDomain(domain: string | null | undefined): boolean {
+  if (!domain) return false;
+  const n = normalizeDomain(domain);
+  return Boolean(n) && !isGoogleHost(n) && VALID_RESOLVED_DOMAIN_RE.test(n);
+}
+
+/** Vrai si l'URL pointe vers une redirection Google `/goto` (ex. `https://www.google.com/goto?url=...`). */
+export function isGoogleGotoUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return isGoogleHost(parsed.hostname) && /^\/goto(?:\/|$)/i.test(parsed.pathname);
+  } catch {
+    return /(?:^|\/\/)(?:[a-z0-9-]+\.)*google\.[a-z.]{2,}\/goto(?:[/?#]|$)/i.test(url);
+  }
+}
+
 function hostOfHttpUrl(url: string | null | undefined): string {
   if (!url) return "";
   try {

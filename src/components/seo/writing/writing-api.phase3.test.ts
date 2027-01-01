@@ -109,18 +109,18 @@ describe("API de démonstration : originalité et réécriture (phase 3)", () =>
   it("refuse un plafond inférieur au devis avec paraphrase, puis la renvoie dans le relevé", async () => {
     const api = make();
     const quote = await api.quoteOriginality(id, { withParaphrase: true });
-    await expect(api.runOriginality(id, { maxCostUsd: 0.002, withParaphrase: true })).rejects.toMatchObject({ status: 409 });
+    await expect(api.runOriginality(id, { maxCostUsd: 0.004, withParaphrase: true })).rejects.toMatchObject({ status: 409 });
     const run = await api.runOriginality(id, { maxCostUsd: quote.estimatedCostUsd, withParaphrase: true });
     expect(run.report.paraphrases).toEqual([]);
     expect(run.report.paraphraseAnalysis?.checked).toBe(true);
-    const plain = await api.runOriginality(id, { maxCostUsd: 0.002 });
+    const plain = await api.runOriginality(id, { maxCostUsd: 0.004 });
     expect(plain.report.paraphrases).toBeUndefined();
   });
 
   it("la réécriture contrôle le relevé et les passages (aucun passage repris en démonstration)", async () => {
     const api = make();
     await expect(api.quoteRewrite(id, { runId: "inconnu", passageIndexes: [0] })).rejects.toMatchObject({ status: 404 });
-    const run = await api.runOriginality(id, { maxCostUsd: 0.002 });
+    const run = await api.runOriginality(id, { maxCostUsd: 0.004 });
     await expect(api.quoteRewrite(id, { runId: run.id, passageIndexes: [0] })).rejects.toMatchObject({ status: 400 });
     await expect(api.runRewrite(id, { runId: run.id, passageIndexes: [], maxCostUsd: 0.01 })).rejects.toMatchObject({ status: 400 });
   });

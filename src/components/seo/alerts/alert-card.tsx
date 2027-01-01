@@ -4,14 +4,16 @@ import { Check, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ALERT_KIND_LABELS, ALERT_SEVERITY_LABELS, ALERT_STATUS_LABELS, type AlertSeverity, type AlertStatus, type SeoAlertDto } from "@/lib/seo/alerts/types";
+import { ALERT_KIND_LABELS, ALERT_SEVERITY_LABELS, ALERT_STATUS_LABELS, type AlertSeverity, type AlertStatus, type SeoAlertDto, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import { cn } from "@/lib/utils";
 import {
   DEVICE_LABELS,
   absoluteDateLabel,
   alertActions,
   alertObjectLink,
+  batchKeywordsPreview,
   beforeAfterText,
+  currentDetailText,
   formatDetailValue,
   hasDetail,
   relativeDateLabel,
@@ -32,24 +34,37 @@ const STATUS_TONE: Record<AlertStatus, string> = {
   RESOLVED: "text-ok",
 };
 
-/** Détail déplié : valeur avant → après, appareil, page, mot-clé, lignes détaillées et note. */
-export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detail">; id: string }) {
+/** Détail déplié : valeur avant → après, position actuelle, appareil, page, mot-clé, lignes détaillées et note. */
+export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detail"> & { kind?: SeoAlertKind }; id: string }) {
   const d = alert.detail;
   const ba = beforeAfterText(d);
+  const currentText = currentDetailText(d);
   const items = d.items ?? [];
+  const isBatch = alert.kind === "position_drop_batch";
   const showItemValues = items.some((i) => i.before !== undefined || i.after !== undefined);
   return (
     <div id={id} className="mt-3 min-w-0 space-y-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
-      {ba && (
+      {(ba || currentText) && (
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1" aria-label="Avant et après">
-          <span className="text-xs text-muted-foreground">Avant</span>
-          <span className="font-medium tabular-nums">{ba.before}</span>
-          <span aria-hidden="true" className="text-muted-foreground">→</span>
-          <span className="text-xs text-muted-foreground">Après</span>
-          <span className="font-medium tabular-nums">{ba.after}</span>
+          {ba && (
+            <>
+              <span className="text-xs text-muted-foreground">Avant</span>
+              <span className="font-medium tabular-nums">{ba.before}</span>
+              <span aria-hidden="true" className="text-muted-foreground">→</span>
+              <span className="text-xs text-muted-foreground">Après</span>
+              <span className="font-medium tabular-nums">{ba.after}</span>
+            </>
+          )}
+          {currentText && (
+            <>
+              {ba && <span aria-hidden="true" className="text-muted-foreground">·</span>}
+              <span className="text-xs text-muted-foreground">Actuelle</span>
+              <span className="font-medium tabular-nums">{currentText}</span>
+            </>
+          )}
         </p>
       )}
-      {(d.beforeWeek || d.weekStart || d.device || d.keyword || d.page) && (
+      {(d.beforeWeek || d.weekStart || d.device || d.keyword || d.page || d.targetPage || d.previousUrl) && (
         <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
           {(d.beforeWeek || d.weekStart) && (
             <>
@@ -81,10 +96,22 @@ export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detai
               <dd className="break-words">{d.keyword}</dd>
             </>
           )}
+          {d.targetPage && (
+            <>
+              <dt className="text-xs text-muted-foreground">Page cible</dt>
+              <dd className="break-all">{d.targetPage}</dd>
+            </>
+          )}
           {d.page && (
             <>
               <dt className="text-xs text-muted-foreground">Page</dt>
               <dd className="break-all">{d.page}</dd>
+            </>
+          )}
+          {d.previousUrl && d.previousUrl !== d.page && (
+            <>
+              <dt className="text-xs text-muted-foreground">Page précédente</dt>
+              <dd className="break-all">{d.previousUrl}</dd>
             </>
           )}
         </dl>
@@ -95,17 +122,21 @@ export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detai
             <caption className="sr-only">Détail ligne par ligne</caption>
             <thead className="bg-muted/50 text-xs text-muted-foreground">
               <tr>
-                <th scope="col" className="px-3 py-1.5 font-medium">Élément</th>
+                <th scope="col" className="px-3 py-1.5 font-medium">{isBatch ? "Mot-clé" : "Élément"}</th>
                 {showItemValues && <th scope="col" className="px-3 py-1.5 text-right font-medium">Avant</th>}
                 {showItemValues && <th scope="col" className="px-3 py-1.5 text-right font-medium">Après</th>}
               </tr>
             </thead>
             <tbody>
               {items.map((item, i) => (
-                <tr key={`${item.label}-${i}`} className="border-t border-border">
-                  <td className="break-words px-3 py-1.5">{item.label}</td>
+                <tr key={`${item.keywordId ?? item.label}-${i}`} className="border-t border-border">
+                  <td className="break-words px-3 py-1.5">{item.query ?? item.label}</td>
                   {showItemValues && <td className="px-3 py-1.5 text-right tabular-nums">{formatDetailValue(item.before)}</td>}
-                  {showItemValues && <td className="px-3 py-1.5 text-right tabular-nums">{formatDetailValue(item.after)}</td>}
+                  {showItemValues && (
+                    <td className="px-3 py-1.5 text-right tabular-nums">
+                      {isBatch && item.after === null ? "Hors top 100" : formatDetailValue(item.after)}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -142,6 +173,8 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
   const [taskError, setTaskError] = useState<string | null>(null);
   const busy = useRef(false);
   const link = alertObjectLink(alert, siteId);
+  const currentText = currentDetailText(alert.detail);
+  const batchPreview = alert.kind === "position_drop_batch" ? batchKeywordsPreview(alert.detail.items) : null;
 
   async function createTask() {
     if (busy.current) return; // empêche le double clic avant que le bouton soit désactivé
@@ -199,6 +232,16 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
               </>
             )
           )}
+        </p>
+      )}
+      {currentText && (
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Position actuelle : <span className="font-medium tabular-nums text-foreground">{currentText}</span>
+        </p>
+      )}
+      {batchPreview && (
+        <p className="mt-0.5 break-words text-xs text-muted-foreground">
+          Mots-clés impactés : <span className="text-foreground">{batchPreview}</span>
         </p>
       )}
 

@@ -31,7 +31,7 @@ import { monthKey, type SpendLedger } from "@/lib/dataforseo/spend";
 import { createFetchTransport, type Transport } from "@/lib/dataforseo/transport";
 import { asArray, asRecord, num, str } from "@/lib/dataforseo/util";
 import { HttpError } from "@/lib/http";
-import { LABS_CACHE_KINDS, SERP_LIVE_COST_PER_PAGE_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
+import { LABS_CACHE_KINDS, SERP_TOP10_LIVE_COST_USD, keywordCacheTarget } from "@/lib/seo/keywords-research/cost";
 import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
 import { cleanQuestionText, questionKey } from "./brief-questions";
 import { isLabsCacheFresh } from "@/lib/seo/rank-types";
@@ -337,7 +337,7 @@ export async function getSerpTop10(
     // Plafond vérifié avant l'envoi.
     const month = monthKey(now());
     const spentUsd = roundUsd(await ledger.monthSpentUsd(month));
-    const estimatedUsd = SERP_LIVE_COST_PER_PAGE_USD;
+    const estimatedUsd = SERP_TOP10_LIVE_COST_USD;
     if (roundUsd(spentUsd + estimatedUsd) > capUsd) throw new DataForSeoCapReachedError({ spentUsd, capUsd, estimatedUsd, month });
 
     let res: Awaited<ReturnType<Transport>>;
@@ -356,6 +356,7 @@ export async function getSerpTop10(
             os: "windows",
             depth: SERP_TOP_SIZE,
             resolve_poisoned_results: true,
+            resolve_goto_urls: true,
           },
         ],
       });

@@ -21,9 +21,13 @@ export interface FakeTask {
   read: boolean;
 }
 
-/** Contenu SERP d'une tâche : résultats ordonnés (rang 1, 2, …, complétés jusqu'à 100) et éléments de page avec leurs domaines. */
+/** Contenu SERP d'une tâche : résultats ordonnés (rang 1, 2, …, complétés jusqu'à 100 sauf `exactResults: true`) et éléments de page avec leurs domaines. */
 export interface FakeSerpSpec {
-  results?: Array<{ domain: string; url: string }>;
+  results?: Array<{ domain: string; url: string; breadcrumb?: string; title?: string }>;
+  /** Vrai : n'ajoute pas de résultats de remplissage `filler-*` après `results` (permet de simuler une SERP vide ou dégradée). */
+  exactResults?: boolean;
+  /** Code d'état de la tâche DataForSEO (ex. 40102). Défaut : 20000. */
+  statusCode?: number;
   features?: Partial<Record<SerpFeature, string[]>>;
   /** Questions « Autres questions posées » : ajoutées à l'élément people_also_ask (créé au besoin), forme `title` + `expanded_element`. */
   paaQuestions?: string[];
@@ -61,14 +65,33 @@ export interface FakeDataForSeo {
 
 /** Réponse SERP task_get/advanced d'une tâche. */
 export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, datetime = "2026-10-21 10:00:00 +00:00"): Record<string, unknown> {
+  if (spec.statusCode === 40102) {
+    return {
+      id: task.id,
+      status_code: 40102,
+      status_message: "No Search Results.",
+      cost: 0,
+      result: null,
+      data: { keyword: task.keyword, location_code: task.locationCode, language_code: task.languageCode, device: task.device },
+    };
+  }
   const results = spec.results ?? [];
   const items: Array<Record<string, unknown>> = [];
   let abs = 1;
-  for (let rank = 1; rank <= Math.min(task.depth, 100); rank++) {
+  const totalOrganic = spec.exactResults ? results.length : Math.min(task.depth, 100);
+  for (let rank = 1; rank <= totalOrganic; rank++) {
     const given = results[rank - 1];
     const domain = given?.domain ?? `filler-${rank}.example.net`;
     const url = given?.url ?? `https://${domain}/page-${rank}`;
-    items.push({ type: "organic", rank_group: rank, rank_absolute: abs++, domain, url, title: `Résultat ${rank}` });
+    items.push({
+      type: "organic",
+      rank_group: rank,
+      rank_absolute: abs++,
+      domain,
+      url,
+      ...(given?.breadcrumb ? { breadcrumb: given.breadcrumb } : {}),
+      title: given?.title ?? `Résultat ${rank}`,
+    });
   }
   for (const [feature, domains] of Object.entries(spec.features ?? {})) {
     items.push({

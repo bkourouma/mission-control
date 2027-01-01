@@ -3,6 +3,8 @@
 # Idempotent : on peut le relancer à chaque mise à jour. Il ne touche ni aux autres conteneurs, ni à nginx, ni aux autres ports.
 #   MC_HOST  alias SSH du VPS            (défaut : CGCI)
 #   MC_DIR   dossier sur le VPS          (défaut : /home/deployer/mission-control)
+#   MC_HEALTH_TIMEOUT / MC_HEALTH_INTERVAL / MC_PUBLIC_TRIES : attente du conteneur (300 s), pause entre essais (5 s),
+#   essais de l'adresse publique (6)
 #
 # ORDRE DE DÉPLOIEMENT avec le superviseur SEO (conteneur « superviseur-seo », deploy/superviseur) :
 #   1. déployer d'abord la nouvelle version de deploy.sh (déploiement normal, le superviseur n'est pas encore installé, rien ne
@@ -44,6 +46,7 @@ echo "→ [2/4] Préparation de l'image, démarrage et vérification"
 # Réglages transmis au serveur par l'entrée standard (jamais dans la ligne de commande, visible dans la liste des processus).
 PREAMBLE="$(printf 'export MC_PUBLIC_URL=%q GOOGLE_CLIENT_ID=%q GOOGLE_CLIENT_SECRET=%q GIT_COMMIT_SHA=%q' "${MC_PUBLIC_URL:-https://dashboard.allianceconsultants.net}" "${GOOGLE_CLIENT_ID:-}" "${GOOGLE_CLIENT_SECRET:-}" "$DEPLOY_SHA")"
 { printf '%s\n' "$PREAMBLE"
+  printf 'HEALTH_TIMEOUT=%q HEALTH_INTERVAL=%q PUBLIC_TRIES=%q\n' "${MC_HEALTH_TIMEOUT:-300}" "${MC_HEALTH_INTERVAL:-5}" "${MC_PUBLIC_TRIES:-6}"
   printf 'IMAGE_REF=%q REGISTRY_USER=%q REGISTRY_TOKEN=%q\n' "$IMAGE_REF" "${MC_REGISTRY_USER:-}" "${MC_REGISTRY_TOKEN:-}"
   cat <<'REMOTE'
 set -euo pipefail
@@ -126,17 +129,13 @@ if [ -z "$IMAGE_REF" ]; then
 fi
 # Seulement le dashboard : l'état d'Umami (traité plus haut, avec avertissement) ne doit jamais bloquer son déploiement.
 docker compose up -d --no-build --pull never --no-deps app
-health_url=http://127.0.0.1:3000/api/health
 if [ -n "$IMAGE_REF" ]; then
   test "$(docker container inspect --format '{{.Image}}' mission-control)" = "$image_id"
-  health_url="${MC_PUBLIC_URL%/}/api/health"
 fi
 started_at="$(docker container inspect --format '{{.State.StartedAt}}' mission-control)"
-deadline=$((SECONDS + 300))
-while [ "$SECONDS" -lt "$deadline" ]; do
-  s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
-  if [ "$s" = healthy ]; then
-    if docker exec mission-control node -e '
+# Sonde exécutée dans le conteneur (le jeton n'en sort pas) ; $1 = adresse de /api/health.
+sonde() {
+  docker exec mission-control node -e '
       const [url, expectedSha, startedAt] = process.argv.slice(1);
       const token = process.env.AGENT_TOKEN || "";
       if (token && url !== "http://127.0.0.1:3000/api/health" && new URL(url).protocol !== "https:") {
@@ -160,20 +159,46 @@ while [ "$SECONDS" -lt "$deadline" ]; do
         }
       })
       .catch((err) => {
-        console.error("Sonde de déploiement :", err.name);
+        console.error("Sonde de déploiement :", err.name, err.cause?.code || err.cause?.message || "");
         process.exitCode = 1;
       });
-    ' "$health_url" "$GIT_COMMIT_SHA" "$started_at"; then
-      echo "   ✓ Déploiement vérifié sur $health_url"
-      exit 0
-    fi
+  ' "$1" "$GIT_COMMIT_SHA" "$started_at"
+}
+# La preuve indispensable est locale : nouveau conteneur sain, bon SHA, base connectée, worker en ligne.
+local_url=http://127.0.0.1:3000/api/health
+local_ok=0
+deadline=$((SECONDS + HEALTH_TIMEOUT))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  s=$(docker inspect --format '{{.State.Health.Status}}' mission-control 2>/dev/null || echo absent)
+  if [ "$s" = healthy ] && sonde "$local_url"; then
+    local_ok=1
+    break
   fi
-  sleep 5
+  sleep "$HEALTH_INTERVAL"
 done
 
-echo "   ✗ Santé non confirmée après le démarrage (commit attendu : $GIT_COMMIT_SHA)." >&2
-docker logs --tail 40 mission-control >&2 || true
-exit 1
+if [ "$local_ok" != 1 ]; then
+  echo "   ✗ Santé non confirmée après le démarrage (commit attendu : $GIT_COMMIT_SHA)." >&2
+  docker logs --tail 40 mission-control >&2 || true
+  exit 1
+fi
+echo "   ✓ Déploiement vérifié sur $local_url"
+
+# L'adresse publique (DNS, certificat, nginx) est vérifiée aussi, mais son échec seul n'annule pas un déploiement sain : il est
+# signalé en avertissement GitHub et les étapes suivantes (tâches planifiées, skill, relais) tournent quand même.
+[ -n "$IMAGE_REF" ] || exit 0
+public_url="${MC_PUBLIC_URL%/}/api/health"
+for ((try = 1; try <= PUBLIC_TRIES; try++)); do
+  if result="$(sonde "$public_url" 2>&1)"; then
+    printf '%s\n' "$result"
+    echo "   ✓ Adresse publique vérifiée : $public_url"
+    exit 0
+  fi
+  printf '%s\n' "$result"
+  [ "$try" -ge "$PUBLIC_TRIES" ] || sleep "$HEALTH_INTERVAL"
+done
+echo "::warning::Adresse publique $public_url NON vérifiée après $PUBLIC_TRIES essais ($(printf '%s\n' "$result" | grep -m1 -E 'Sonde|Error|^\{' || true)). Le nouveau conteneur est sain en local : contrôler DNS, certificat et nginx."
+exit 0
 REMOTE
 } | "${SSH[@]}" "DIR='$DIR' bash -s"
 

@@ -1094,4 +1094,57 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     expect(assessment.ok).toBe(true);
     expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
   });
+
+  it("refuse une PR correctrice AUDIT tant que la preview n'est pas PREVIEW_READY (null ou PENDING)", async () => {
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex", "ERROR");
+    const { fns, port } = makePort();
+
+    for (const integrationState of [null, "PENDING"] as const) {
+      const reco = await mkReco(site.id, integrationState === null ? 11 : 12, {
+        source: "AUDIT",
+        sourceRef: "canonical-to-noindex",
+        pageUrl: "https://exemple.com/tarifs",
+        integrationState,
+      });
+
+      const assessment = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+      expect(assessment.ok, String(integrationState)).toBe(false);
+      if (!assessment.ok) {
+        expect(assessment.code).toBe("BLOQUE");
+        expect(assessment.message).toMatch(/noindex/i);
+      }
+      const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+      expect(manual, String(integrationState)).toMatchObject({ merged: false, code: "BLOQUE" });
+    }
+
+    const auto = await run({ github: port });
+    expect(auto.processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("bloque aussi la fusion si integrationState vaut BUILD_FAILED (même sans erreur d'audit prod)", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 13, {
+      status: "PR_OPEN",
+      source: "IDEA",
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "BUILD_FAILED",
+      lastError: "Test d'intégration : Étape « build » en échec.",
+    });
+    const { fns, port } = makePort();
+
+    const assessment = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessment.ok).toBe(false);
+    if (!assessment.ok) {
+      expect(assessment.code).toBe("BLOQUE");
+      expect(assessment.message).toMatch(/build/i);
+    }
+
+    const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(manual).toMatchObject({ merged: false, code: "BLOQUE" });
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
 });

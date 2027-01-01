@@ -1,6 +1,7 @@
 import type { RankDevice, RankResult, SerpFeature } from "@/lib/seo/rank-types";
 import { estTypeBlocSerp, type TypeBlocSerp } from "@/lib/seo/serp-historique/types";
-import { hostMatchesDomain, isGoogleHost, resolveOrganicLink } from "./domain";
+import { hostMatchesDomain, isGoogleGotoUrl, isGoogleHost, isValidResolvedDomain, resolveOrganicLink } from "./domain";
+import { DATAFORSEO_NO_SEARCH_RESULTS_CODE } from "./errors";
 import { asArray, asRecord, num, str } from "./util";
 
 /** Lecture d'une réponse SERP « advanced » de DataForSEO, défensive : jamais d'exception de parsing. */
@@ -41,6 +42,14 @@ export interface ParsedSerp {
   paaQuestions?: string[];
   /** Blocs non organiques reconnus, dans l'ordre de la réponse ; absent s'il n'y en a pas. N'influence jamais `features`. */
   blocks?: ParsedBlock[];
+  /** Nombre d'items organiques résolus avec un domaine TLD valide hors Google. */
+  resolvedOrganicCount?: number;
+  /** Nombre d'items organiques dont l'URL brute était `google.com/goto` non résolue. */
+  gotoCount?: number;
+  /** Ratio `gotoCount / organic.length` (0 si `organic.length === 0`). */
+  gotoRatio?: number;
+  /** Code d'état de tâche DataForSEO particulier (ex. 40102 « No Search Results ») lorsqu'il est signalé. */
+  statusCode?: number;
 }
 
 const MAX_DESCRIPTION = 1000;
@@ -122,7 +131,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
   if (!result) return null;
   const data = asRecord(t.data);
 
-  const organic: ParsedOrganic[] = [];
+  const organicRows: Array<{ entry: ParsedOrganic; unresolvedGoto: boolean }> = [];
   const features = new Set<SerpFeature>();
   const domainsByFeature = new Map<SerpFeature, Set<string>>();
   const paaQuestions: string[] = [];
@@ -137,18 +146,20 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     if (type === "organic") {
       const rank = num(item.rank_group);
       if (rank === null) continue;
+      const rawUrl = str(item.url);
       const rawTitle = str(item.title);
       const { url, domain } = resolveOrganicLink({
-        url: str(item.url),
+        url: rawUrl,
         domain: str(item.domain),
         breadcrumb: str(item.breadcrumb),
         websiteName: str(item.website_name),
         title: rawTitle,
       });
-      const entry: ParsedOrganic = { rank, absoluteRank: num(item.rank_absolute), domain, url: sanitizeRankedUrl(url), title: rawTitle };
+      const cleanUrl = sanitizeRankedUrl(url);
+      const entry: ParsedOrganic = { rank, absoluteRank: num(item.rank_absolute), domain, url: cleanUrl, title: rawTitle };
       const description = (str(item.description) ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION).trim();
       if (description) entry.description = description;
-      organic.push(entry);
+      organicRows.push({ entry, unresolvedGoto: cleanUrl === null && isGoogleGotoUrl(rawUrl) });
       continue;
     }
     const feature = FEATURE_BY_TYPE[type];
@@ -166,13 +177,19 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     if (type === "people_also_ask") extractPaaQuestions(item, paaQuestions, paaSeen);
   }
 
-  organic.sort((a, b) => a.rank - b.rank || (a.absoluteRank ?? 0) - (b.absoluteRank ?? 0));
+  organicRows.sort((a, b) => a.entry.rank - b.entry.rank || (a.entry.absoluteRank ?? 0) - (b.entry.absoluteRank ?? 0));
+  const sliced = organicRows.slice(0, MAX_ORGANIC);
+  const organic = sliced.map((r) => r.entry);
+  const resolvedOrganicCount = organic.filter((o) => isValidResolvedDomain(o.domain)).length;
+  const gotoCount = sliced.filter((r) => r.unresolvedGoto).length;
+  const gotoRatio = organic.length > 0 ? gotoCount / organic.length : 0;
 
   const featureDomains: Partial<Record<SerpFeature, string[]>> = {};
   for (const [feature, set] of domainsByFeature) if (set.size > 0) featureDomains[feature] = [...set];
 
   const device = (str(data?.device) ?? "desktop").toLowerCase() === "mobile" ? "mobile" : "desktop";
   const total = num(result.se_results_count);
+  const apiStatusCode = num(t.status_code);
   const parsed: ParsedSerp = {
     taskId: str(t.id) ?? "",
     keyword: str(result.keyword) ?? str(data?.keyword) ?? "",
@@ -180,10 +197,14 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     languageCode: str(result.language_code) ?? str(data?.language_code) ?? "",
     device,
     checkedAt: parseDatetime(result.datetime) ?? fallbackNow,
-    organic: organic.slice(0, MAX_ORGANIC),
+    organic,
     features: [...features],
     featureDomains,
+    resolvedOrganicCount,
+    gotoCount,
+    gotoRatio,
   };
+  if (apiStatusCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE) parsed.statusCode = apiStatusCode;
   if (total !== null) parsed.totalResults = total;
   if (paaQuestions.length > 0) parsed.paaQuestions = paaQuestions;
   if (blocks.length > 0) parsed.blocks = blocks;
@@ -192,7 +213,17 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
 
 /** URL classée exploitable : écarte toute redirection Google non déballée (ex. `google.com/goto?...`). */
 function sanitizeRankedUrl(url: string | null): string | null {
-  return url && !isGoogleHost(url) ? url : null;
+  return url && !isGoogleRedirectUrl(url) ? url : null;
+}
+
+/** Redirection Google `/goto` ou `/url` seulement : les vraies pages google.* (sites.google.com…) sont conservées. */
+function isGoogleRedirectUrl(url: string): boolean {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return isGoogleHost(hostname) && /^\/(?:goto|url)(?:\/|$)/i.test(pathname);
+  } catch {
+    return isGoogleHost(url); // URL illisible : écartée si elle désigne Google, comme auparavant
+  }
 }
 
 /** Premier résultat naturel du site (domaine ou sous-domaine) : rang et URL ; null si absent du top 100. */

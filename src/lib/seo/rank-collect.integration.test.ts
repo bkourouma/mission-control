@@ -8,7 +8,7 @@ import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend
 import { createFakeDataForSeo, TEST_NOW, type FakeDataForSeo, type FakeDataForSeoOptions } from "@/lib/seo/rank-collect-testkit";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { loadRankEvents } from "@/lib/seo/rank-events";
-import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
+import { parseFeatureHolders, parseOwnUrls, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 /**
  * Collecte hebdomadaire des positions contre une VRAIE base SQLite temporaire (migrations réelles), le VRAI client DataForSEO
@@ -854,5 +854,324 @@ describe("code DataForSEO 40102 (No Search Results)", () => {
     expect(rows.every((r) => !r.results.includes("google.com/goto"))).toBe(true);
     const serps = await db.prisma.serpCheck.findMany();
     expect(serps.every((s) => !s.results.includes("google.com/goto"))).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// PR-2 : statuts OK/ERREUR/SUSPECT, non-écrasement, ownUrls & confirmation :cf bornée
+// ─────────────────────────────────────────────────────────────
+
+describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automatique bornée", () => {
+  const MIN = 60_000;
+  const PREV_WEEK = "2026-10-12";
+  const PREV_CHECKED_AT = new Date("2026-10-14T10:00:00Z");
+
+  async function seedPrevOk(siteId: string, keywordId: string, device: "desktop" | "mobile", position: number, locationCode = 2384) {
+    await db.prisma.seoRankCheck.create({
+      data: {
+        siteId,
+        keywordId,
+        device,
+        locationCode,
+        languageCode: "fr",
+        weekStart: PREV_WEEK,
+        checkedAt: PREV_CHECKED_AT,
+        position,
+        url: "https://www.exemple.com/page",
+        results: JSON.stringify([[position, "exemple.com", "https://www.exemple.com/page"]]),
+        status: "OK",
+        confirmStatus: "NONE",
+      },
+    });
+  }
+
+  it("(1) ingestPending persiste atomiquement confirmStatus = PENDING (zéro perte entre onDemandTick et collectRanks) et countOnDemandPending compte aussi :cf", async () => {
+    await addSite("siteAtom");
+    await addKeyword("k1", "siteAtom", "logiciel syndic");
+    await seedPrevOk("siteAtom", "k1", "desktop", 3);
+    await seedPrevOk("siteAtom", "k1", "mobile", 5);
+
+    const fake = fakeServer({ rankFor: () => null });
+    await pass(fake, TEST_NOW); // poste les 2 tâches hebdo
+    expect(await markers()).toHaveLength(2);
+
+    // Ingestion via ingestPending (comme onDemandTick toutes les 60 s) : ne poste rien mais persiste SUSPECT + PENDING atomiquement !
+    const res = await rc.ingestPending({ client: newClient(fake, TEST_NOW), now: TEST_NOW });
+    expect(res).toEqual({ ingested: 2, ingestErrors: 0 });
+    expect(await markers()).toHaveLength(0);
+
+    const rows = await checks();
+    const cur = rows.filter((r) => r.weekStart === WEEK);
+    expect(cur).toHaveLength(2);
+    expect(cur.every((r) => r.status === "SUSPECT" && r.statusReason === "sudden_drop" && r.confirmStatus === "PENDING")).toBe(true);
+
+    // 25 min plus tard : collectRanks programme les :cf (max 1 car 1 mot-clé suivi -> ceil(0.2 * 1) = 1), et countOnDemandPending le compte !
+    const t25 = new Date(TEST_NOW.getTime() + 25 * MIN);
+    fake.setReady(false);
+    const r2 = await pass(fake, t25);
+    expect(r2.confirmationsPosted).toBe(1);
+    expect(r2.confirmationsCapped).toBe(1);
+    expect(await rc.countOnDemandPending(undefined, t25)).toBe(1);
+  });
+
+  it("(2) non-écrasement : une ingestion ERREUR ou SUSPECT n'écrase JAMAIS une ligne déjà OK de la même semaine", async () => {
+    await addSite("siteProt");
+    await addKeyword("k1", "siteProt", "audit seo");
+    await seedPrevOk("siteProt", "k1", "desktop", 3);
+
+    // Relevé OK déjà présent cette semaine
+    await db.prisma.seoRankCheck.create({
+      data: {
+        siteId: "siteProt",
+        keywordId: "k1",
+        device: "desktop",
+        locationCode: 2384,
+        languageCode: "fr",
+        weekStart: WEEK,
+        checkedAt: TEST_NOW,
+        position: 2,
+        url: "https://www.exemple.com/ok",
+        results: JSON.stringify([[2, "exemple.com", "https://www.exemple.com/ok"]]),
+        status: "OK",
+        confirmStatus: "NONE",
+      },
+    });
+
+    // Cas A : une ingestion dégradée (SERP vide -> ERREUR) arrive pour la même semaine -> ligne OK intacte !
+    const fakeErr = fakeServer({ serpFor: () => ({ exactResults: true, results: [] }) });
+    await postOnDemand(fakeErr, "k1", "audit seo", "desktop", 2384, TEST_NOW);
+    await rc.ingestPending({ client: newClient(fakeErr, OD_NOW), now: OD_NOW });
+    const afterErr = await db.prisma.seoRankCheck.findUniqueOrThrow({
+      where: { keywordId_device_locationCode_weekStart: { keywordId: "k1", device: "desktop", locationCode: 2384, weekStart: WEEK } },
+    });
+    expect(afterErr).toMatchObject({ status: "OK", position: 2, url: "https://www.exemple.com/ok" });
+    expect(await markers()).toHaveLength(0);
+
+    // Cas B : une ingestion SUSPECT (chute Top 2 -> null) arrive pour la même semaine -> ligne OK toujours intacte !
+    const fakeSuspect = fakeServer({ rankFor: () => null });
+    await postOnDemand(fakeSuspect, "k1", "audit seo", "desktop", 2384, OD_NOW);
+    await rc.ingestPending({ client: newClient(fakeSuspect, OD_NOW), now: OD_NOW });
+    const afterSuspect = await db.prisma.seoRankCheck.findUniqueOrThrow({
+      where: { keywordId_device_locationCode_weekStart: { keywordId: "k1", device: "desktop", locationCode: 2384, weekStart: WEEK } },
+    });
+    expect(afterSuspect).toMatchObject({ status: "OK", position: 2, url: "https://www.exemple.com/ok" });
+    expect(await markers()).toHaveLength(0);
+  });
+
+  it("(3) délai minimal 20 min : aucun :cf avant 20 min, envoi exactement dès 20 min", async () => {
+    await addSite("siteDelay");
+    await addKeyword("k1", "siteDelay", "audit seo");
+    await seedPrevOk("siteDelay", "k1", "desktop", 4);
+
+    // Crée directement la ligne SUSPECT / PENDING à TEST_NOW (et un relevé OK mobile pour éviter le plan hebdo)
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        { siteId: "siteDelay", keywordId: "k1", device: "desktop", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: null, status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING", results: '[[1,"a.com"]]' },
+        { siteId: "siteDelay", keywordId: "k1", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: 4, status: "OK", confirmStatus: "NONE", results: '[[4,"exemple.com"]]' },
+      ],
+    });
+
+    const fake = fakeServer();
+    fake.setReady(false);
+    // À +19 min : trop tôt -> 0 envoi, reste PENDING
+    const rEarly = await pass(fake, new Date(TEST_NOW.getTime() + 19 * MIN));
+    expect(rEarly.confirmationsPosted).toBe(0);
+    expect(fake.calls.taskPost).toBe(0);
+
+    // À +20 min : envoyé avec tag `:cf` !
+    const rDue = await pass(fake, new Date(TEST_NOW.getTime() + 20 * MIN));
+    expect(rDue.confirmationsPosted).toBe(1);
+    expect(fake.calls.taskPost).toBe(1);
+    expect(fake.tasks[0]!.tag).toBe(`acc:k1:d:2384:${WEEK}:cf`);
+  });
+
+  it("(4) plafond hebdo par site et réserve budgétaire 5 USD sur le cap 50 USD : UNCONFIRMED_CAP, zéro dépense", async () => {
+    // 4a. Plafond hebdo par site : 10 mots-clés suivis -> maxConfirmPerSiteWeek(10) = 2
+    await addSite("siteCap");
+    for (let i = 1; i <= 10; i++) {
+      await addKeyword(`kc${i}`, "siteCap", `requete ${i}`);
+      await db.prisma.seoRankCheck.createMany({
+        data: [
+          { siteId: "siteCap", keywordId: `kc${i}`, device: "desktop", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: i <= 4 ? null : 5, status: i <= 4 ? "SUSPECT" : "OK", statusReason: i <= 4 ? "sudden_drop" : null, confirmStatus: i <= 4 ? "PENDING" : "NONE", results: '[[1,"a.com"]]' },
+          { siteId: "siteCap", keywordId: `kc${i}`, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: 5, status: "OK", confirmStatus: "NONE", results: '[[5,"exemple.com"]]' },
+        ],
+      });
+    }
+    const fakeSiteCap = fakeServer();
+    fakeSiteCap.setReady(false);
+    const t25 = new Date(TEST_NOW.getTime() + 25 * MIN);
+    const rSite = await pass(fakeSiteCap, t25);
+    expect(rSite.confirmationsPosted).toBe(2);
+    expect(rSite.confirmationsCapped).toBe(2);
+    expect(fakeSiteCap.tasks).toHaveLength(2);
+    const cappedRows = await db.prisma.seoRankCheck.findMany({ where: { siteId: "siteCap", confirmStatus: "UNCONFIRMED_CAP" } });
+    expect(cappedRows).toHaveLength(2);
+
+    // 4b. Réserve budgétaire 5 USD sur cap 50 USD : dépense 45.00 $ (reste exactement 5.00 $) -> 5.00 - 0.0066 < 5 -> 0 dépense !
+    await db.prisma.seoRankCheck.deleteMany();
+    await db.prisma.dataForSeoSpend.deleteMany();
+    await addSpend(45.0);
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        { siteId: "siteCap", keywordId: "kc1", device: "desktop", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: null, status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING", results: '[[1,"a.com"]]' },
+        { siteId: "siteCap", keywordId: "kc1", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: 5, status: "OK", confirmStatus: "NONE", results: '[[5,"exemple.com"]]' },
+      ],
+    });
+    for (let i = 2; i <= 10; i++) {
+      await db.prisma.seoRankCheck.createMany({
+        data: [
+          { siteId: "siteCap", keywordId: `kc${i}`, device: "desktop", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: 5, status: "OK", confirmStatus: "NONE", results: '[[5,"exemple.com"]]' },
+          { siteId: "siteCap", keywordId: `kc${i}`, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: 5, status: "OK", confirmStatus: "NONE", results: '[[5,"exemple.com"]]' },
+        ],
+      });
+    }
+    const fakeReserve = fakeServer();
+    const rReserve = await pass(fakeReserve, t25);
+    expect(rReserve.confirmationsPosted).toBe(0);
+    expect(rReserve.confirmationsCapped).toBe(1);
+    expect(fakeReserve.calls.taskPost).toBe(0);
+    const kc1 = await db.prisma.seoRankCheck.findUniqueOrThrow({
+      where: { keywordId_device_locationCode_weekStart: { keywordId: "kc1", device: "desktop", locationCode: 2384, weekStart: WEEK } },
+    });
+    expect(kc1).toMatchObject({ status: "SUSPECT", confirmStatus: "UNCONFIRMED_CAP" });
+    const totalSpent = await db.prisma.dataForSeoSpend.aggregate({ _sum: { costUsd: true } });
+    expect(totalSpent._sum.costUsd).toBeCloseTo(45.0, 6);
+  });
+
+  it("(5) convergence :cf : rang retrouvé -> OK/CONFIRMED, null sain -> OK(confirmed_null)/CONFIRMED, encore dégradé -> ERREUR/EXPIRED sans boucle", async () => {
+    await addSite("siteConv");
+    for (let i = 1; i <= 15; i++) {
+      await addKeyword(`kv${i}`, "siteConv", `mot ${i}`);
+      await db.prisma.seoRankCheck.createMany({
+        data: [
+          {
+            siteId: "siteConv",
+            keywordId: `kv${i}`,
+            device: "desktop",
+            locationCode: 2384,
+            languageCode: "fr",
+            weekStart: WEEK,
+            checkedAt: TEST_NOW,
+            position: i <= 3 ? null : 5,
+            status: i <= 3 ? "SUSPECT" : "OK",
+            statusReason: i <= 3 ? "sudden_drop" : null,
+            confirmStatus: i <= 3 ? "PENDING" : "NONE",
+            results: '[[1,"a.com"]]',
+          },
+          { siteId: "siteConv", keywordId: `kv${i}`, device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: WEEK, checkedAt: TEST_NOW, position: 5, status: "OK", confirmStatus: "NONE", results: '[[5,"exemple.com"]]' },
+        ],
+      });
+    }
+
+    const fake = fakeServer({
+      datetimeFor: () => "2026-10-21 10:30:00 +00:00",
+      serpFor: (t) => {
+        if (t.keyword === "mot 1") {
+          // Rang retrouvé avec multi-URLs propres
+          return {
+            results: [
+              { domain: "rival.org", url: "https://rival.org/" },
+              { domain: "www.exemple.com", url: "https://www.exemple.com/principal" },
+              { domain: "blog.exemple.com", url: "https://blog.exemple.com/guide" },
+            ],
+          };
+        }
+        if (t.keyword === "mot 2") {
+          // Vrai null sain (100 organiques sans le site)
+          return { results: [] };
+        }
+        // mot 3 : encore dégradé (2 items seulement -> ERREUR)
+        return { exactResults: true, results: [{ domain: "a.org", url: "https://a.org/" }, { domain: "b.org", url: "https://b.org/" }] };
+      },
+    });
+
+    const t25 = new Date(TEST_NOW.getTime() + 25 * MIN);
+    const rPost = await pass(fake, t25);
+    expect(rPost.confirmationsPosted).toBe(3);
+
+    const t30 = new Date(TEST_NOW.getTime() + 30 * MIN);
+    const rIngest = await pass(fake, t30);
+    expect(rIngest.ingested).toBe(3);
+    expect(rIngest.confirmationsPosted).toBe(0);
+
+    const kv1 = await db.prisma.seoRankCheck.findUniqueOrThrow({ where: { keywordId_device_locationCode_weekStart: { keywordId: "kv1", device: "desktop", locationCode: 2384, weekStart: WEEK } } });
+    const kv2 = await db.prisma.seoRankCheck.findUniqueOrThrow({ where: { keywordId_device_locationCode_weekStart: { keywordId: "kv2", device: "desktop", locationCode: 2384, weekStart: WEEK } } });
+    const kv3 = await db.prisma.seoRankCheck.findUniqueOrThrow({ where: { keywordId_device_locationCode_weekStart: { keywordId: "kv3", device: "desktop", locationCode: 2384, weekStart: WEEK } } });
+
+    expect(kv1).toMatchObject({ status: "OK", statusReason: null, confirmStatus: "CONFIRMED", position: 2, url: "https://www.exemple.com/principal", organicCount: 100 });
+    expect(kv1.confirmedAt).toEqual(t30);
+    expect(parseOwnUrls(kv1.ownUrls)).toEqual([
+      [2, "https://www.exemple.com/principal"],
+      [3, "https://blog.exemple.com/guide"],
+    ]);
+
+    expect(kv2).toMatchObject({ status: "OK", statusReason: "confirmed_null", confirmStatus: "CONFIRMED", position: null, url: null, organicCount: 100 });
+    expect(kv2.confirmedAt).toEqual(t30);
+
+    expect(kv3).toMatchObject({ status: "ERREUR", statusReason: "degraded_serp", confirmStatus: "EXPIRED", confirmedAt: null });
+
+    // Passage 1 h plus tard : ZÉRO 2e relance, aucune boucle !
+    const taskPostsBefore = fake.calls.taskPost;
+    const rLater = await pass(fake, new Date(TEST_NOW.getTime() + 90 * MIN));
+    expect(rLater.confirmationsPosted).toBe(0);
+    expect(fake.calls.taskPost).toBe(taskPostsBefore);
+  });
+
+  it("(6) expiration 24 h d'un marqueur :cf : passe confirmStatus de PENDING à EXPIRED (jamais CONFIRMED)", async () => {
+    await addSite("siteExp");
+    await addKeyword("k1", "siteExp", "audit seo");
+    await db.prisma.seoRankCheck.create({
+      data: {
+        siteId: "siteExp",
+        keywordId: "k1",
+        device: "desktop",
+        locationCode: 2384,
+        languageCode: "fr",
+        weekStart: WEEK,
+        checkedAt: TEST_NOW,
+        position: null,
+        status: "SUSPECT",
+        statusReason: "sudden_drop",
+        confirmStatus: "PENDING",
+        results: '[[1,"a.com"]]',
+      },
+    });
+    const oldMarkerAt = new Date(TEST_NOW.getTime() - 25 * HOUR);
+    await db.prisma.dataForSeoSpend.create({
+      data: { month: "2026-10", createdAt: oldMarkerAt, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:cf` },
+    });
+
+    const fake = fakeServer();
+    fake.setReady(false);
+    await rc.ingestPending({ client: newClient(fake, TEST_NOW), now: TEST_NOW });
+    expect(await markers()).toHaveLength(0);
+
+    const row = await db.prisma.seoRankCheck.findUniqueOrThrow({
+      where: { keywordId_device_locationCode_weekStart: { keywordId: "k1", device: "desktop", locationCode: 2384, weekStart: WEEK } },
+    });
+    expect(row).toMatchObject({ status: "SUSPECT", confirmStatus: "EXPIRED", confirmedAt: null });
+  });
+
+  it("(7) effet salve en base : 3 mots-clés passant simultanément à null promeuvent aussi les premiers du lot en SUSPECT (burst_drop, PENDING)", async () => {
+    await addSite("siteBurst");
+    for (let i = 1; i <= 5; i++) {
+      await addKeyword(`kb${i}`, "siteBurst", `mot salve ${i}`);
+      // Semaine précédente : positions 30..34 (hors top 20 donc pas sudden_drop individuel !)
+      await seedPrevOk("siteBurst", `kb${i}`, "desktop", 29 + i);
+      await seedPrevOk("siteBurst", `kb${i}`, "mobile", 29 + i);
+    }
+
+    const fake = fakeServer({
+      rankFor: (t) => (t.device === "desktop" && ["mot salve 1", "mot salve 2", "mot salve 3"].includes(t.keyword) ? null : 30),
+    });
+    await pass(fake, TEST_NOW);
+    await pass(fake, TEST_NOW);
+
+    const curDesktop = await db.prisma.seoRankCheck.findMany({
+      where: { siteId: "siteBurst", device: "desktop", weekStart: WEEK },
+      orderBy: { keywordId: "asc" },
+    });
+    expect(curDesktop.slice(0, 3).every((r) => r.status === "SUSPECT" && r.statusReason === "burst_drop" && r.confirmStatus === "PENDING")).toBe(true);
+    expect(curDesktop.slice(3).every((r) => r.status === "OK" && r.confirmStatus === "NONE")).toBe(true);
   });
 });

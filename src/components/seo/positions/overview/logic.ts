@@ -131,6 +131,11 @@ export function rowStaleText(row: OverviewRow): string | null {
   return row.checked && isRowStale(row) ? "ancien" : null;
 }
 
+/** Texte « À confirmer » (jamais la couleur seule) pour un relevé `SUSPECT` ; null sinon. */
+export function rowSuspectText(row: Pick<OverviewRow, "checked" | "status">): string | null {
+  return row.checked && row.status === "SUSPECT" ? "À confirmer" : null;
+}
+
 /** « dernier relevé connu du 2 nov. (il y a 16 j) » quand le relevé vient d'une semaine précédente ; null sinon. */
 export function rowCarriedText(row: OverviewRow, asOf?: string): string | null {
   if (!row.carried || !row.checked) return null;

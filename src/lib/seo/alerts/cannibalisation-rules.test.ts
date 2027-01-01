@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { alertDetailSchema } from "./types";
+import { alertDetailSchema, cannibalisationKey } from "./types";
+import type { OpenAlertRef } from "./eval-types";
 import {
+  cannibalisationStillHolds,
   cheminDe,
   estLaCible,
   evaluateCannibalisation,
@@ -13,9 +15,14 @@ import {
 const CTX = { siteId: "s1", places: 10 };
 const CIBLE = "https://exemple.ci/casques";
 const AUTRE = "https://exemple.ci/blog/choisir-casque";
-const S = ["2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14"] as const;
+const S = ["2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"] as const;
 
-const releve = (weekStart: string, position: number | null, url: string | null = AUTRE): ReleveCannibalisation => ({ weekStart, position, url });
+const releve = (weekStart: string, position: number | null, url: string | null = AUTRE, over: Partial<ReleveCannibalisation> = {}): ReleveCannibalisation => ({
+  weekStart,
+  position,
+  url,
+  ...over,
+});
 const sortie = (date: string, positionAvant: number | null, positionApres: number | null, over: Partial<ChangementCannibalisation> = {}): ChangementCannibalisation => ({
   date,
   pageAvant: CIBLE,
@@ -40,52 +47,187 @@ describe("cannibalisation : cas sans alerte", () => {
   it("pas de page cible (null, vide, espaces)", () => {
     for (const targetPage of [null, "", "   "]) expect(eval1(serie({ targetPage }))).toBeNull();
   });
-  it("pas de changement enregistré", () => {
-    expect(eval1(serie({ changements: [] }))).toBeNull();
-  });
-  it("un seul relevé après le changement : la baisse n'est pas confirmée", () => {
+  it("un seul relevé sur une mauvaise page : pas d'alerte (exige >= 2 relevés OK consécutifs)", () => {
     expect(eval1(serie({ releves: [releve(S[1], 4, CIBLE), releve(S[2], 16, AUTRE)] }))).toBeNull();
+    expect(eval1(serie({ releves: [releve(S[2], 16, AUTRE)], changements: [] }))).toBeNull();
   });
-  it("deux relevés dégradés d'exactement N places : pas d'alerte (strictement plus que N)", () => {
-    const s = serie({ releves: [releve(S[2], 14, AUTRE), releve(S[3], 14, AUTRE)], changements: [sortie(S[2], 4, 14)] });
-    expect(eval1(s)).toBeNull();
+  it("relevé SUSPECT ne compte pas comme relevé OK pour déclencher", () => {
+    expect(
+      eval1(serie({ releves: [releve(S[2], 16, AUTRE, { status: "OK" }), releve(S[3], 18, AUTRE, { status: "SUSPECT" })], changements: [] })),
+    ).toBeNull();
   });
-  it("deux relevés dégradés de N+1 places : alerte", () => {
-    const s = serie({ releves: [releve(S[2], 15, AUTRE), releve(S[3], 15, AUTRE)], changements: [sortie(S[2], 4, 15)] });
-    expect(eval1(s)).not.toBeNull();
-  });
-  it("le premier relevé dégradé mais le second pas : pas d'alerte", () => {
-    const s = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 9, AUTRE)] });
-    expect(eval1(s)).toBeNull();
-  });
-  it("retour à la cible : pas d'alerte (situation rétablie)", () => {
+  it("retour à la cible : pas de nouveau candidat", () => {
     const s = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE)] });
     expect(eval1(s)).toBeNull();
   });
-  it("position rétablie au dernier relevé : pas d'alerte", () => {
-    const s = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 6, AUTRE)] });
+  it("changement vers la cible avec relevés sur la cible : aucune alerte", () => {
+    const s = serie({
+      releves: [releve(S[1], 16, AUTRE), releve(S[2], 4, CIBLE), releve(S[3], 4, CIBLE)],
+      changements: [{ date: S[2], pageAvant: AUTRE, pageApres: CIBLE, positionAvant: 16, positionApres: 4 }],
+    });
     expect(eval1(s)).toBeNull();
   });
-  it("passage entre deux pages non cibles : ne compte pas", () => {
-    const s = serie({ changements: [sortie(S[2], 4, 16, { pageAvant: "https://exemple.ci/a" })] });
-    expect(eval1(s)).toBeNull();
-  });
-  it("changement vers la cible : ne compte pas", () => {
-    const s = serie({ changements: [{ date: S[2], pageAvant: AUTRE, pageApres: CIBLE, positionAvant: 16, positionApres: 4 }] });
-    expect(eval1(s)).toBeNull();
-  });
-  it("URL absente sur un relevé depuis le changement : pas de devinette", () => {
+  it("URL absente sur un relevé classé (position non nulle) : pas de devinette", () => {
     const s = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, null)] });
     expect(eval1(s)).toBeNull();
     const s2 = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 20, "  ")] });
     expect(eval1(s2)).toBeNull();
   });
-  it("position avant le changement inconnue (hors du top 100) : rien à perdre", () => {
-    expect(eval1(serie({ changements: [sortie(S[2], null, 16)] }))).toBeNull();
+  it("co-classement intra-SERP avec la page cible en 1re position : pas d'alerte", () => {
+    const s = serie({
+      targetPage: "/gestion-locative-cote-divoire",
+      changements: [],
+      releves: [
+        releve(S[2], 3, "https://immotopia.com/gestion-locative-cote-divoire", {
+          ownUrls: [
+            [3, "/gestion-locative-cote-divoire"],
+            [12, "/logiciel-immobilier-cote-divoire"],
+          ],
+        }),
+        releve(S[3], 3, "https://immotopia.com/gestion-locative-cote-divoire", {
+          ownUrls: [
+            [3, "/gestion-locative-cote-divoire"],
+            [14, "/logiciel-immobilier-cote-divoire"],
+          ],
+        }),
+      ],
+    });
+    expect(eval1(s)).toBeNull();
   });
 });
 
-describe("cannibalisation : alerte", () => {
+describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
+  it("1. mauvaise page cible constante sur 2 relevés OK (jamais classée sur la cible avant, scénario Immotopia) -> alerte wrong_target_persistent", () => {
+    const s = serie({
+      keywordId: "kw-immo",
+      query: "gestion locative cote d'ivoire",
+      targetPage: "/gestion-locative-cote-divoire",
+      changements: [],
+      releves: [
+        releve(S[2], 6, "https://immotopia.com/logiciel-immobilier-cote-divoire"),
+        releve(S[3], 7, "https://immotopia.com/logiciel-immobilier-cote-divoire"),
+      ],
+    });
+    const c = eval1(s)!;
+    expect(c).not.toBeNull();
+    expect(c.kind).toBe("cannibalisation");
+    expect(c.severity).toBe("warning");
+    expect(c.dedupKey).toBe("seo:cannibalisation:s1:kw-immo:mobile:2026-11-30");
+    expect(c.detail).toMatchObject({
+      targetPage: "/gestion-locative-cote-divoire",
+      url: "https://immotopia.com/logiciel-immobilier-cote-divoire",
+      previousUrl: "https://immotopia.com/logiciel-immobilier-cote-divoire",
+      device: "mobile",
+      weekStart: S[3],
+      reason: "wrong_target_persistent",
+    });
+    expect(alertDetailSchema.safeParse(c.detail).success).toBe(true);
+    expect(c.title.length).toBeLessThanOrEqual(140);
+    expect(c.detail.note!.length).toBeLessThanOrEqual(500);
+  });
+
+  it("2. changement de page (RankedPageChange ou previousUrl != url) : détecté même sans RankedPageChange et même si un relevé ultérieur passe null", () => {
+    // Sans RankedPageChange mais previousUrl != url dans les relevés.
+    const fromReleves = eval1(serie({ changements: [] }))!;
+    expect(fromReleves).not.toBeNull();
+    expect(fromReleves.detail.reason).toBe("page_changed");
+    expect(fromReleves.detail).toMatchObject({ before: 4, after: 18, previousUrl: CIBLE, url: AUTRE, targetPage: CIBLE });
+
+    // Départ de la cible puis perte complète (position: null, url: null) au relevé suivant : ne s'annule plus à tort !
+    const lostToNull = eval1(
+      serie({
+        releves: [releve(S[1], 4, CIBLE), releve(S[2], 16, AUTRE), releve(S[3], null, null)],
+        changements: [sortie(S[2], 4, 16)],
+      }),
+    )!;
+    expect(lostToNull).not.toBeNull();
+    expect(lostToNull.severity).toBe("critical");
+    expect(lostToNull.detail).toMatchObject({
+      before: 4,
+      after: null,
+      targetPage: CIBLE,
+      url: AUTRE,
+      previousUrl: CIBLE,
+      weekStart: S[3],
+      reason: "page_changed",
+    });
+    expect(alertDetailSchema.safeParse(lostToNull.detail).success).toBe(true);
+
+    // Changement entre deux pages non cibles avec dégradation > places : détecté en page_changed.
+    const nonTargetSwitch = eval1(
+      serie({
+        releves: [releve(S[1], 4, "https://exemple.ci/a"), releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE)],
+        changements: [sortie(S[2], 4, 16, { pageAvant: "https://exemple.ci/a" })],
+      }),
+    )!;
+    expect(nonTargetSwitch.detail.reason).toBe("page_changed");
+    expect(nonTargetSwitch.detail.previousUrl).toBe("https://exemple.ci/a");
+  });
+
+  it("3. double classement intra-SERP via ownUrls ([[3, '/generique'], [12, '/cible']]) sur 2 relevés OK -> alerte intra_serp_co_ranking avec les 2 URLs et rangs", () => {
+    const s = serie({
+      keywordId: "kw-serp",
+      query: "gestion locative",
+      targetPage: "/cible",
+      changements: [],
+      releves: [
+        releve(S[2], 3, "https://exemple.ci/generique", {
+          ownUrls: [
+            [3, "/generique"],
+            [12, "/cible"],
+          ],
+        }),
+        releve(S[3], 3, "https://exemple.ci/generique", {
+          ownUrls: [
+            [3, "/generique"],
+            [12, "/cible"],
+          ],
+        }),
+      ],
+    });
+    const c = eval1(s)!;
+    expect(c).not.toBeNull();
+    expect(c.kind).toBe("cannibalisation");
+    expect(c.severity).toBe("warning");
+    expect(c.dedupKey).toBe("seo:cannibalisation:s1:kw-serp:mobile:2026-11-30");
+    expect(c.detail.reason).toBe("intra_serp_co_ranking");
+    expect(c.detail.targetPage).toBe("/cible");
+    expect(c.detail.url).toBe("/generique");
+    expect(c.detail.items).toEqual([
+      { label: "/generique", after: 3 },
+      { label: "/cible", after: 12 },
+    ]);
+    expect(c.detail.note).toContain("/generique");
+    expect(c.detail.note).toContain("/cible");
+    expect(c.detail.note).toContain("3");
+    expect(c.detail.note).toContain("12");
+    expect(alertDetailSchema.safeParse(c.detail).success).toBe(true);
+
+    // 1 seul relevé intra-SERP (sans mauvaise cible persistante) -> pas d'alerte.
+    expect(eval1({ ...s, releves: [s.releves[0]!] })).toBeNull();
+  });
+
+  it("cannibalisationStillHolds : maintient sur 1 relevé OK revenu sur cible, résout après 2 relevés OK consécutifs sur la cible", () => {
+    const key = cannibalisationKey({ siteId: "s1", keywordId: "k1", device: "mobile", changeDate: S[2] });
+    const open: OpenAlertRef = { dedupKey: key, kind: "cannibalisation", subject: "casque velo ville", detail: {}, ruleId: null };
+
+    // 1 seul relevé OK revenu sur cible (S[4]) -> gardée par hystérésis.
+    const oneBack = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE)] });
+    expect(cannibalisationStillHolds(open, [oneBack])).toBe(true);
+
+    // 2e relevé OK consécutif revenu sur cible (S[5]) -> résolue !
+    const twoBack = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE), releve(S[5], 4, CIBLE)] });
+    expect(cannibalisationStillHolds(open, [twoBack])).toBe(false);
+
+    // Retour sur cible mais 2e relevé est SUSPECT -> gardée.
+    const suspectBack = serie({
+      releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE), releve(S[5], 4, CIBLE, { status: "SUSPECT" })],
+    });
+    expect(cannibalisationStillHolds(open, [suspectBack])).toBe(true);
+  });
+});
+
+describe("cannibalisation : alerte (détails, seuils et formats)", () => {
   it("alerte au second relevé, avec libellé prudent et détail conforme au contrat", () => {
     const c = eval1(serie())!;
     expect(c.kind).toBe("cannibalisation");
@@ -94,7 +236,7 @@ describe("cannibalisation : alerte", () => {
     expect(c.subject).toBe("casque velo ville");
     expect(c.title).toBe("Cannibalisation possible sur « casque velo ville » (mobile) : la page classée n'est plus /casques, position 4 vers 18");
     expect(c.title.length).toBeLessThanOrEqual(140);
-    expect(c.detail).toMatchObject({ before: 4, after: 18, unit: "place", device: "mobile", keyword: "casque velo ville", page: AUTRE });
+    expect(c.detail).toMatchObject({ before: 4, after: 18, unit: "place", device: "mobile", keyword: "casque velo ville", page: AUTRE, targetPage: CIBLE, url: AUTRE, previousUrl: CIBLE, reason: "page_changed" });
     expect(c.detail.note).toContain("Hypothèse à vérifier");
     expect(c.detail.note).toContain("ce n'est pas une preuve de cause");
     expect(c.detail.note).toContain("/casques");
@@ -117,16 +259,16 @@ describe("cannibalisation : alerte", () => {
     const s = serie({ changements: [sortie(S[2], 80, null)], releves: [releve(S[2], null, AUTRE), releve(S[3], null, AUTRE)] });
     expect(eval1(s)).not.toBeNull();
     const proche = serie({ changements: [sortie(S[2], 95, null)], releves: [releve(S[2], null, AUTRE), releve(S[3], null, AUTRE)] });
-    expect(eval1(proche)).toBeNull(); // 100 - 95 = 5, pas plus que 10
+    expect(eval1(proche)).toBeNull(); // 100 - 95 = 5, pas plus que 10 (et position null non classée -> pas wrong_target_persistent)
   });
 
-  it("seuil réglé à 3 ou à 20", () => {
+  it("seuil cannibalisationPlaces gouverne l'escalade page_changed (perte > N) vs wrong_target_persistent", () => {
     const s = serie({ releves: [releve(S[2], 9, AUTRE), releve(S[3], 9, AUTRE)], changements: [sortie(S[2], 4, 9)] });
-    expect(eval1(s, { ...CTX, places: 3 })).not.toBeNull(); // perte de 5 > 3
-    expect(eval1(s, { ...CTX, places: 10 })).toBeNull();
+    expect(eval1(s, { ...CTX, places: 3 })?.detail.reason).toBe("page_changed"); // perte de 5 > 3
+    expect(eval1(s, { ...CTX, places: 10 })?.detail.reason).toBe("wrong_target_persistent"); // 5 <= 10 mais mauvaise page persistante sur 2 relevés OK
     const grosse = serie(); // pertes de 12 puis 14
-    expect(eval1(grosse, { ...CTX, places: 20 })).toBeNull();
-    expect(eval1(grosse, { ...CTX, places: 11 })).not.toBeNull();
+    expect(eval1(grosse, { ...CTX, places: 20 })?.detail.reason).toBe("wrong_target_persistent");
+    expect(eval1(grosse, { ...CTX, places: 11 })?.detail.reason).toBe("page_changed");
   });
 
   it("page cible en chemin relatif ou en adresse absolue, avec paramètres et slash final", () => {

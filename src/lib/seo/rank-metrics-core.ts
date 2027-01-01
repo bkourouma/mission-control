@@ -177,12 +177,18 @@ export interface RankIndex {
   demandOf: (keywordId: string) => number | null;
 }
 
+/** Un relevé classé `ERREUR` est exclu des moyennes, visibilité, trafic estimé, séries et variations. */
+export function isUsableRankPoint(point: Pick<RankPoint, "status">): boolean {
+  return point.status !== "ERREUR";
+}
+
 export function buildIndex(ds: RankDataset): RankIndex {
   const keywords = new Map(ds.keywords.map((k) => [k.id, k]));
   const byKeyword = new Map<string, RankPoint[]>();
-  const weeks = new Set<IsoDay>(ds.weeks);
+  const hasErrorPoints = ds.points.some((p) => !isUsableRankPoint(p));
+  const weeks = new Set<IsoDay>(hasErrorPoints ? [] : ds.weeks);
   for (const p of ds.points) {
-    if (!keywords.has(p.keywordId)) continue;
+    if (!keywords.has(p.keywordId) || !isUsableRankPoint(p)) continue;
     weeks.add(p.weekStart);
     const list = byKeyword.get(p.keywordId);
     if (list) list.push(p);
@@ -260,15 +266,16 @@ export interface SeriesOptions {
   demandOf?: (keywordId: string) => number | null;
 }
 
-/** Indicateurs de chaque semaine présente dans `points` (chaque semaine ne compte que les mots-clés relevés cette semaine-là). */
+/** Indicateurs de chaque semaine présente dans `points` (les relevés `ERREUR` sont exclus ; chaque semaine ne compte que les mots-clés relevés cette semaine-là). */
 export function weeklySeries(
-  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position">[],
+  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position" | "status">[],
   volumeOf: (keywordId: string) => number | null,
   options: SeriesOptions = {},
 ): WeeklyIndicators[] {
   const ctr = options.ctr ?? ctrAt;
   const byWeek = new Map<IsoDay, IndicatorInput[]>();
   for (const p of points) {
+    if (!isUsableRankPoint(p)) continue;
     const row: IndicatorInput = { position: p.position, volume: volumeOf(p.keywordId), demand: options.demandOf?.(p.keywordId) ?? null };
     const list = byWeek.get(p.weekStart);
     if (list) list.push(row);

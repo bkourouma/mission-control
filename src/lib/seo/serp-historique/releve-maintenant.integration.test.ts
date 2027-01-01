@@ -65,7 +65,7 @@ describe("releverTop10Maintenant", () => {
     const fake = createFakeDataForSeo();
     const un = await go(fake, { appareils: ["mobile"] });
     expect(un.devis).toMatchObject({ taches: 1, coutTotalUsd: 0.0066, appareils: ["mobile"] });
-    expect(un.message).toBe("Devis : 1 tâche (mobile), ≈ 0,007 $. Confirmez pour lancer.");
+    expect(un.message).toBe("Devis : 1 tâche (mobile), ≈ 0,0066 $. Confirmez pour lancer.");
     const deux = await go(fake, { appareils: ["mobile", "desktop", "mobile"] });
     expect(deux.devis).toMatchObject({ taches: 2, coutTotalUsd: 0.0132, appareils: ["desktop", "mobile"] });
     expect(fake.calls.taskPost).toBe(0);

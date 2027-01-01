@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { ParsedSerp } from "@/lib/dataforseo/serp-parse";
-import { baseRankTag, buildRankData, buildRankTag, expandCombinations, ownRankInScope, parseRankTag, rankKeyString } from "@/lib/seo/rank-collect-logic";
-import { parseFeatureHolders, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
+import {
+  baseRankTag,
+  buildRankData,
+  buildRankTag,
+  classifySerpCheck,
+  expandCombinations,
+  maxConfirmPerSiteWeek,
+  ownRankInScope,
+  ownUrlsInScope,
+  parseRankTag,
+  rankKeyString,
+} from "@/lib/seo/rank-collect-logic";
+import { parseFeatureHolders, parseOwnUrls, parseRankResults, parseSerpFeatures } from "@/lib/seo/rank-types";
 
 function serp(overrides: Partial<ParsedSerp> = {}, ownAt?: Record<number, { domain: string; url: string }>): ParsedSerp {
   const organic = Array.from({ length: 100 }, (_, i) => {
@@ -57,6 +68,19 @@ describe("étiquettes de tâche", () => {
     expect(baseRankTag("acc:k:d:2384:2026-10-19")).toBe("acc:k:d:2384:2026-10-19");
     const key = { keywordId: "k", device: "desktop" as const, locationCode: 2384, weekStart: "2026-10-19" };
     expect(rankKeyString({ ...key, onDemand: true })).toBe(rankKeyString(key));
+  });
+
+  it("suffixe :cf (confirmation automatique bornée) : construit, relu, baseRankTag et rankKeyString cohérents", () => {
+    const key = { keywordId: "ckabc123", device: "desktop" as const, locationCode: 2384, weekStart: "2026-10-19" };
+    const cf = { ...key, confirm: true };
+    expect(buildRankTag(cf)).toBe("acc:ckabc123:d:2384:2026-10-19:cf");
+    expect(parseRankTag("acc:ckabc123:d:2384:2026-10-19:cf")).toEqual(cf);
+    expect(parseRankTag("acc:ckabc123:d:2384:2026-10-19")).not.toHaveProperty("confirm");
+    expect(baseRankTag("acc:ckabc123:d:2384:2026-10-19:cf")).toBe("acc:ckabc123:d:2384:2026-10-19");
+    expect(rankKeyString(cf)).toBe(rankKeyString(key));
+    expect(parseRankTag("acc:k:d:2384:2026-10-19:cf:cf")).toBeNull();
+    expect(parseRankTag("acc:k:d:2384:2026-10-19:od:cf")).toBeNull();
+    expect(parseRankTag("acc:k:d:2384:2026-10-19:cfx")).toBeNull();
   });
 
   it("étiquettes étrangères ou malformées -> null", () => {
@@ -237,5 +261,174 @@ describe("garde-fou URL google.com/goto", () => {
     expect(data.position).toBe(2);
     expect(data.url).toBeNull();
     expect(data.results).not.toContain("google.com/goto");
+    expect(parseOwnUrls(data.ownUrls)).toEqual([]);
+  });
+});
+
+describe("ownUrlsInScope", () => {
+  it("extrait jusqu'à 5 couples [rank, url] du domaine et de ses alias, sans jamais inclure google.com/goto", () => {
+    const parsed = serp({
+      organic: [
+        { rank: 1, absoluteRank: 1, domain: "autre.net", url: "https://autre.net/", title: "Autre" },
+        { rank: 2, absoluteRank: 2, domain: "immotopia.cloud", url: "https://www.google.com/goto?url=CAES1", title: "Goto" },
+        { rank: 3, absoluteRank: 3, domain: "immotopia.cloud", url: "https://immotopia.cloud/a", title: "A" },
+        { rank: 5, absoluteRank: 5, domain: "immotopia.ci", url: "https://immotopia.ci/b", title: "B" },
+        { rank: 8, absoluteRank: 8, domain: "blog.immotopia.cloud", url: "https://blog.immotopia.cloud/c", title: "C" },
+        { rank: 12, absoluteRank: 12, domain: "immotopia.cloud", url: "https://immotopia.cloud/d", title: "D" },
+        { rank: 19, absoluteRank: 19, domain: "immotopia.net", url: "https://immotopia.net/e", title: "E" },
+        { rank: 25, absoluteRank: 25, domain: "immotopia.cloud", url: "https://immotopia.cloud/f", title: "F" },
+      ],
+    });
+    const urls = ownUrlsInScope(parsed.organic, "immotopia.cloud", "DOMAIN");
+    expect(urls).toEqual([
+      [3, "https://immotopia.cloud/a"],
+      [5, "https://immotopia.ci/b"],
+      [8, "https://blog.immotopia.cloud/c"],
+      [12, "https://immotopia.cloud/d"],
+      [19, "https://immotopia.net/e"],
+    ]);
+    expect(urls.every(([, u]) => !u.includes("google.com/goto"))).toBe(true);
+  });
+
+  it("respecte la portée SUBFOLDER et URL ainsi que des alias explicites", () => {
+    const organic = [
+      { rank: 1, absoluteRank: 1, domain: "exemple.com", url: "https://exemple.com/produits", title: "P" },
+      { rank: 4, absoluteRank: 4, domain: "exemple.com", url: "https://exemple.com/blog/un", title: "B1" },
+      { rank: 9, absoluteRank: 9, domain: "exemple.com", url: "https://exemple.com/blog/deux", title: "B2" },
+      { rank: 11, absoluteRank: 11, domain: "alias-custom.ci", url: "https://alias-custom.ci/x", title: "X" },
+    ];
+    expect(ownUrlsInScope(organic, "exemple.com", { scope: "SUBFOLDER", scopeValue: "exemple.com/blog" })).toEqual([
+      [4, "https://exemple.com/blog/un"],
+      [9, "https://exemple.com/blog/deux"],
+    ]);
+    expect(ownUrlsInScope(organic, "exemple.com", { scope: "URL", scopeValue: "https://exemple.com/blog/un" })).toEqual([
+      [4, "https://exemple.com/blog/un"],
+    ]);
+    expect(ownUrlsInScope(organic, "exemple.com", "DOMAIN", ["alias-custom.ci"])).toEqual([
+      [1, "https://exemple.com/produits"],
+      [4, "https://exemple.com/blog/un"],
+      [9, "https://exemple.com/blog/deux"],
+      [11, "https://alias-custom.ci/x"],
+    ]);
+  });
+});
+
+describe("classifySerpCheck & maxConfirmPerSiteWeek", () => {
+  const NOW = new Date("2026-10-21T10:00:00Z");
+  const PREV_WEEK = new Date("2026-10-14T10:00:00Z");
+
+  it("ERREUR : 40102, SERP vide, < 10 organiques sans position ou goto non résolu, gotoRatio > 0.3", () => {
+    expect(classifySerpCheck({ parsed: serp({ organic: [], resolvedOrganicCount: 0, statusCode: 40102 }), position: null, url: null, now: NOW })).toMatchObject({
+      status: "ERREUR",
+      statusReason: "no_results_40102",
+      confirmStatus: "NONE",
+    });
+    expect(
+      classifySerpCheck({
+        parsed: serp({ organic: [], resolvedOrganicCount: 0, statusCode: 40102 }),
+        position: null,
+        url: null,
+        previousOk: { position: 5, checkedAt: PREV_WEEK },
+        now: NOW,
+      }),
+    ).toMatchObject({ status: "ERREUR", statusReason: "no_results_40102", confirmStatus: "PENDING" });
+
+    expect(classifySerpCheck({ parsed: serp({ organic: [], resolvedOrganicCount: 0 }), position: null, url: null, now: NOW })).toMatchObject({
+      status: "ERREUR",
+      statusReason: "empty_serp",
+      confirmStatus: "PENDING",
+    });
+
+    const sixOrganic = serp({ organic: serp().organic.slice(0, 6), resolvedOrganicCount: 6, gotoCount: 0, gotoRatio: 0 });
+    expect(classifySerpCheck({ parsed: sixOrganic, position: null, url: null, now: NOW })).toMatchObject({
+      status: "ERREUR",
+      statusReason: "degraded_serp",
+      confirmStatus: "PENDING",
+    });
+    // Même avec position trouvée mais URL google.com/goto non résolue (url null) sur < 10 organiques -> ERREUR
+    expect(classifySerpCheck({ parsed: sixOrganic, position: 2, url: null, now: NOW })).toMatchObject({
+      status: "ERREUR",
+      statusReason: "degraded_serp",
+      confirmStatus: "PENDING",
+    });
+    // Requête très niche (< 10 organiques) MAIS le site est explicitement classé avec URL propre -> OK !
+    expect(classifySerpCheck({ parsed: sixOrganic, position: 2, url: "https://immotopia.cloud/page", now: NOW })).toMatchObject({
+      status: "OK",
+      statusReason: null,
+      confirmStatus: "NONE",
+    });
+
+    // gotoRatio > 0.3 -> ERREUR goto_unresolved
+    const poisoned = serp({ resolvedOrganicCount: 20, gotoCount: 40, gotoRatio: 0.4 });
+    expect(classifySerpCheck({ parsed: poisoned, position: null, url: null, now: NOW })).toMatchObject({
+      status: "ERREUR",
+      statusReason: "goto_unresolved",
+      confirmStatus: "PENDING",
+    });
+  });
+
+  it("SUSPECT : chute Top 20 -> null, prioritaire Top 50 -> null, chute numérique > 50, effet salve >= 3 / >= 30 %", () => {
+    const healthy = serp({ resolvedOrganicCount: 100, gotoCount: 0, gotoRatio: 0 });
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, previousOk: { position: 18, checkedAt: PREV_WEEK }, now: NOW }),
+    ).toMatchObject({ status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING" });
+
+    // Non prioritaire à 35 -> null : OK ; prioritaire à 35 -> null : SUSPECT
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, previousOk: { position: 35, checkedAt: PREV_WEEK }, isPriority: false, now: NOW }),
+    ).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, previousOk: { position: 35, checkedAt: PREV_WEEK }, isPriority: true, now: NOW }),
+    ).toMatchObject({ status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING" });
+
+    // Relevé OK trop ancien (> 14 j) -> OK
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, previousOk: { position: 3, checkedAt: new Date("2026-09-20T10:00:00Z") }, now: NOW }),
+    ).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+
+    // Chute numérique > 50 places -> SUSPECT ; exactement 50 -> OK
+    expect(
+      classifySerpCheck({ parsed: healthy, position: 60, url: "https://immotopia.cloud/p", previousOk: { position: 5, checkedAt: PREV_WEEK }, now: NOW }),
+    ).toMatchObject({ status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING" });
+    expect(
+      classifySerpCheck({ parsed: healthy, position: 55, url: "https://immotopia.cloud/p", previousOk: { position: 5, checkedAt: PREV_WEEK }, now: NOW }),
+    ).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+
+    // Effet salve : >= 3 mots-clés OU >= 30 % (avec >= 2)
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, burst: { droppedToNullCount: 3, previousRankedCount: 25 }, now: NOW }),
+    ).toMatchObject({ status: "SUSPECT", statusReason: "burst_drop", confirmStatus: "PENDING" });
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, burst: { droppedToNullCount: 2, previousRankedCount: 5 }, now: NOW }),
+    ).toMatchObject({ status: "SUSPECT", statusReason: "burst_drop", confirmStatus: "PENDING" });
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, burst: { droppedToNullCount: 2, previousRankedCount: 10 }, now: NOW }),
+    ).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+  });
+
+  it("confirmation `:cf` : rang retrouvé -> OK/CONFIRMED, null sain -> OK(confirmed_null)/CONFIRMED, dégradé -> ERREUR/EXPIRED", () => {
+    const healthy = serp({ resolvedOrganicCount: 100, gotoCount: 0, gotoRatio: 0 });
+    expect(
+      classifySerpCheck({ parsed: healthy, position: 4, url: "https://immotopia.cloud/p", isConfirmation: true, now: NOW }),
+    ).toMatchObject({ status: "OK", statusReason: null, confirmStatus: "CONFIRMED", confirmedAt: NOW });
+
+    expect(
+      classifySerpCheck({ parsed: healthy, position: null, url: null, isConfirmation: true, now: NOW }),
+    ).toMatchObject({ status: "OK", statusReason: "confirmed_null", confirmStatus: "CONFIRMED", confirmedAt: NOW });
+
+    const degraded = serp({ organic: serp().organic.slice(0, 4), resolvedOrganicCount: 4, gotoCount: 0, gotoRatio: 0 });
+    expect(
+      classifySerpCheck({ parsed: degraded, position: null, url: null, isConfirmation: true, now: NOW }),
+    ).toMatchObject({ status: "ERREUR", statusReason: "degraded_serp", confirmStatus: "EXPIRED", confirmedAt: null });
+  });
+
+  it("plafond hebdomadaire par site maxConfirmPerSiteWeek", () => {
+    expect(maxConfirmPerSiteWeek(0)).toBe(0);
+    expect(maxConfirmPerSiteWeek(1)).toBe(1);
+    expect(maxConfirmPerSiteWeek(5)).toBe(1);
+    expect(maxConfirmPerSiteWeek(10)).toBe(2);
+    expect(maxConfirmPerSiteWeek(50)).toBe(10);
+    expect(maxConfirmPerSiteWeek(75)).toBe(15);
+    expect(maxConfirmPerSiteWeek(200)).toBe(15);
   });
 });

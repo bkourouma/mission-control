@@ -172,9 +172,18 @@ function normalizeHost(hostname) {
 }
 
 function normalizePathKey(pathname, search = "") {
-  let cleanPath = String(pathname ?? "/").replace(/\/index\.html?$/i, "/");
+  let rawPath = String(pathname ?? "/");
+  let rawSearch = String(search ?? "");
+  if (rawSearch === "") {
+    const q = rawPath.indexOf("?");
+    if (q >= 0) {
+      rawSearch = rawPath.slice(q);
+      rawPath = rawPath.slice(0, q);
+    }
+  }
+  let cleanPath = rawPath.replace(/\/index\.html?$/i, "/");
   cleanPath = cleanPath.replace(/\/+$/, "") || "/";
-  return `${cleanPath}${search ?? ""}`;
+  return `${cleanPath}${rawSearch}`;
 }
 
 function isAbsoluteHttpUrl(value) {
@@ -505,10 +514,15 @@ function parseSitemapXml(body) {
 /** Charge le sitemap local (et ses enfants si `<sitemapindex>`), toujours borné sur la boucle locale. */
 async function loadLocalSitemap(baseUrl, base, robotsInfo, fetchOptions) {
   const candidates = ["/sitemap.xml"];
+  const seenCandidates = new Set(candidates);
   for (const ref of robotsInfo.sitemapRefs) {
     try {
       const url = new URL(ref, base);
-      if (url.origin === base.origin && url.pathname !== "/sitemap.xml") candidates.push(url.pathname + url.search);
+      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+      const candidate = url.pathname + url.search;
+      if (!candidate || seenCandidates.has(candidate)) continue;
+      seenCandidates.add(candidate);
+      candidates.push(candidate);
     } catch {
       // référence illisible : ignorée
     }

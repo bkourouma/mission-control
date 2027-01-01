@@ -20,12 +20,14 @@
  *
  * Branchés en fin de collecte, chacun dans son propre try/catch (une panne ne retire pas les autres alertes) :
  *  - `collectTaskReminders()` : tâches du plan d'actions proches de l'échéance ou en retard ;
- *  - `collectReportNotifications()` : rapports prêts, envoyés ou en échec.
+ *  - `collectReportNotifications()` : rapports prêts, envoyés ou en échec ;
+ *  - `collectReleaseCheckupReminders()` : points J+7 et J+28 des mises en ligne.
  */
 import type { AlertSettings } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { collectTaskReminders } from "@/lib/seo/actions/reminders";
 import { collectReportNotifications } from "@/lib/seo/reports/notifications";
+import { collectReleaseCheckupReminders } from "@/lib/seo/releases/reminders";
 import type { PendingAlert } from "@/lib/alerts/rules";
 import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
 import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
@@ -67,10 +69,28 @@ export function detailLine(detail: AlertDetail): string | null {
   return truncate(`${formatValue(detail.before)} → ${formatValue(detail.after)}${unit}`, 200);
 }
 
+/** Résumé synthétique d'une chute groupée (3 premiers mots-clés + reste éventuel) pour WhatsApp. */
+export function batchSummaryLine(detail: AlertDetail): string | null {
+  const items = detail.items ?? [];
+  if (items.length === 0) return null;
+  const head = items
+    .slice(0, 3)
+    .map((item) => {
+      const name = truncate(item.query ?? item.label, 40);
+      const before = formatValue(item.before);
+      const after = item.after === null ? "hors top 100" : formatValue(item.after);
+      return `${name} (${before} → ${after})`;
+    })
+    .join(", ");
+  const more = items.length > 3 ? ` +${items.length - 3} autre${items.length - 3 > 1 ? "s" : ""}` : "";
+  return truncate(`${head}${more}`, 220);
+}
+
 interface CollectedRow {
   id: string;
   siteId: string;
   siteName: string;
+  kind?: string;
   dedupKey: string;
   title: string;
   severity: string;
@@ -78,12 +98,19 @@ interface CollectedRow {
   firstSeenAt: Date;
 }
 
-/** Texte d'une alerte individuelle : 2 ou 3 lignes, sans secret. */
-export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title" | "severity" | "detail">, appUrl: string): string {
+/** Texte d'une alerte individuelle : 2 ou 3 lignes (ou synthèse compacte pour une chute groupée), sans secret. */
+export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title" | "severity" | "detail"> & { kind?: string }, appUrl: string): string {
   const icon = SEVERITY_ICON[row.severity as AlertSeverity] ?? SEVERITY_ICON.warning;
   const lines = [`${icon} ${truncate(row.siteName, 60)} — ${truncate(row.title, MAX_TITLE)}`];
-  const detail = detailLine(parseAlertDetail(row.detail));
-  if (detail) lines.push(detail);
+  const parsed = parseAlertDetail(row.detail);
+  if (row.kind === "position_drop_batch") {
+    const summary = batchSummaryLine(parsed);
+    if (summary) lines.push(summary);
+    if (parsed.note) lines.push(truncate(parsed.note, 200));
+  } else {
+    const detail = detailLine(parsed);
+    if (detail) lines.push(detail);
+  }
   lines.push(alertsLink(appUrl, row.siteId));
   return lines.join("\n");
 }
@@ -181,7 +208,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
 
   const kept: CollectedRow[] = rows
     .filter((r) => kindAllowed(r.kind, r.rule ? r.rule.enabled : null, switchesBySite.get(r.siteId) ?? defaults))
-    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, dedupKey: r.dedupKey, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
+    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, kind: r.kind, dedupKey: r.dedupKey, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
 
   kept.sort(
     (a, b) =>
@@ -198,8 +225,8 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     out.push({ key: overflowKey(overflow.map((r) => r.id)), kind: "seo", text: `…et ${n} ${n > 1 ? "autres alertes" : "autre alerte"} SEO : ${link}` });
   }
 
-  // Sources annexes : chacune dans son try/catch, une panne n'empêche ni l'autre ni les alertes ci-dessus. Leurs clés
-  // (seo:task_…, seo:report_…) sont distinctes de celles des SeoAlert ; le moteur les dédoublonne via AlertLog.
+  // Sources annexes : chacune dans son try/catch, une panne n'empêche ni les autres ni les alertes ci-dessus. Leurs clés
+  // (seo:task_…, seo:report_…, seo:release:…) sont distinctes de celles des SeoAlert ; le moteur les dédoublonne via AlertLog.
   const sub = { now: ctx.now, appUrl: ctx.appUrl, since: ctx.since };
   try {
     out.push(...(await collectTaskReminders(sub)));
@@ -210,6 +237,11 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     out.push(...(await collectReportNotifications(sub)));
   } catch (err) {
     console.error("[alertes SEO] rapports :", (err as Error).message);
+  }
+  try {
+    out.push(...(await collectReleaseCheckupReminders(sub)));
+  } catch (err) {
+    console.error("[alertes SEO] mises en ligne :", (err as Error).message);
   }
 
   return out;

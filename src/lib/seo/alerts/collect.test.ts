@@ -274,6 +274,43 @@ describe("collectSeoAlerts", () => {
     expect(await collect({ alertSeo: false } as AlertSettings, { now: NOW, appUrl: APP })).toEqual([]);
   });
 
+  it("formate proprement en WhatsApp synthétique une alerte position_drop_batch et respecte positionDrop=false", async () => {
+    const site = await seedSite(t, { name: "Immotopia" });
+    const batch = await alert(site.id, {
+      kind: "position_drop_batch",
+      dedupKey: `seo:position_drop_batch:${site.id}:mobile:2026-10-19`,
+      subject: "5 mots-clés (mobile)",
+      title: "Chute groupée de 5 mots-clés sur mobile (semaine du 2026-10-19)",
+      severity: "warning",
+      detail: JSON.stringify({
+        device: "mobile",
+        weekStart: "2026-10-19",
+        unit: "place",
+        items: [
+          { label: "logiciel immobilier", keywordId: "k1", query: "logiciel immobilier", before: 3, after: null },
+          { label: "gestion locative", keywordId: "k2", query: "gestion locative", before: 5, after: 74 },
+          { label: "logiciel syndic", keywordId: "k3", query: "logiciel syndic", before: 4, after: null },
+          { label: "crm immobilier", keywordId: "k4", query: "crm immobilier", before: 6, after: null },
+          { label: "gestion immobiliere", keywordId: "k5", query: "gestion immobiliere", before: 2, after: 80 },
+        ],
+        note: "Chute groupée de 5 mots-clés sur le même relevé — anomalie probable de collecte, d'indexation ou de pénalité globale.",
+      }),
+    });
+
+    const out = await run();
+    expect(out).toHaveLength(1);
+    expect(out[0].key).toBe(batch.dedupKey);
+    const lines = out[0].text.split("\n");
+    expect(lines[0]).toBe("🟠 Immotopia — Chute groupée de 5 mots-clés sur mobile (semaine du 2026-10-19)");
+    expect(lines[1]).toBe("logiciel immobilier (3 → hors top 100), gestion locative (5 → 74), logiciel syndic (4 → hors top 100) +2 autres");
+    expect(lines[2]).toContain("Chute groupée de 5 mots-clés sur le même relevé");
+    expect(lines[3]).toBe(`http://app.local/seo/${site.id}/alertes`);
+
+    // Interrupteur positionDrop coupé : l'alerte groupée n'est pas envoyée.
+    await t.db.prisma.seoSiteAlertSettings.create({ data: { siteId: site.id, positionDrop: false } });
+    expect(await run()).toEqual([]);
+  });
+
   it("les alertes sortent dans la section SEO du message groupé", async () => {
     const site = await seedSite(t, { name: "Mon Site" });
     await alert(site.id);
@@ -291,6 +328,7 @@ describe("collectSeoAlerts : hausses du trafic jamais envoyées, rien d'autre ne
     ["page_error", "critical"],
     ["position_drop", "warning"],
     ["position_drop", "info"],
+    ["position_drop_batch", "warning"],
     ["leave_top10", "warning"],
     ["new_keywords", "info"],
     ["traffic_drop", "warning"],

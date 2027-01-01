@@ -7,9 +7,11 @@ import {
   absoluteDateLabel,
   alertActions,
   alertObjectLink,
+  batchKeywordsPreview,
   beforeAfterText,
   countByStatus,
   countsLabel,
+  currentDetailText,
   emptyMessage,
   formatDetailValue,
   hasDetail,
@@ -44,15 +46,17 @@ describe("filtres", () => {
       status: "RESOLVED", kind: "traffic_drop", severity: "critical", sinceDays: 7,
     });
   });
-  it("le type propose Tous + les 12 libellés et marque « (désactivée) » selon les réglages", () => {
-    expect(KIND_FILTER_OPTIONS).toHaveLength(13);
+  it("le type propose Tous + les 13 libellés et marque « (désactivée) » selon les réglages", () => {
+    expect(KIND_FILTER_OPTIONS).toHaveLength(14);
     expect(KIND_FILTER_OPTIONS[0]).toEqual({ value: "all", label: "Tous" });
+    expect(KIND_FILTER_OPTIONS.find((o) => o.value === "position_drop_batch")?.label).toBe("Chute groupée de positions");
     expect(kindFilterOptions(null)).toBe(KIND_FILTER_OPTIONS);
-    const opts = kindFilterOptions({ ...DEFAULT_SITE_ALERT_SETTINGS, leaveTop10: false, pageError: false });
+    const opts = kindFilterOptions({ ...DEFAULT_SITE_ALERT_SETTINGS, leaveTop10: false, pageError: false, positionDrop: false });
     expect(opts.find((o) => o.value === "leave_top10")?.label).toBe("Sortie du top 10 (désactivée)");
     expect(opts.find((o) => o.value === "page_error")?.label).toBe("Page importante en erreur (désactivée)");
     expect(opts.find((o) => o.value === "page_not_indexed")?.label).toBe("Page importante non indexée (désactivée)");
-    expect(opts.find((o) => o.value === "position_drop")?.label).toBe("Chute de position");
+    expect(opts.find((o) => o.value === "position_drop")?.label).toBe("Chute de position (désactivée)");
+    expect(opts.find((o) => o.value === "position_drop_batch")?.label).toBe("Chute groupée de positions (désactivée)");
   });
   it("includeDisabled est transmis seulement quand coché", () => {
     expect(toAlertsFilter({ ...DEFAULT_FILTER_STATE, includeDisabled: true })).toEqual({ status: "OPEN", sinceDays: 30, includeDisabled: true });
@@ -91,7 +95,7 @@ describe("actions par statut", () => {
 describe("alertObjectLink", () => {
   const link = (kind: SeoAlertDto["kind"], page?: string) => alertObjectLink({ kind, detail: page ? { page } : {} }, "s1");
   it("liens internes", () => {
-    for (const k of ["position_drop", "leave_top10", "competitor_ahead", "custom", "digest"] as const) {
+    for (const k of ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "custom", "digest"] as const) {
       expect(link(k)).toEqual({ href: "/seo/s1/positions/vue-ensemble", label: "Voir les positions", external: false });
     }
     expect(link("cannibalisation")).toEqual({ href: "/seo/s1/positions/cannibalisation", label: "Voir la cannibalisation", external: false });
@@ -168,15 +172,30 @@ describe("avant / après", () => {
     expect(formatDetailValue(true)).toBe("oui");
     expect(nbsp(formatDetailValue(2140))).toBe("2 140");
   });
-  it("beforeAfterText", () => {
+  it("beforeAfterText et currentDetailText", () => {
     expect(beforeAfterText({})).toBeNull();
     expect(beforeAfterText({ before: 4, after: 12 })).toEqual({ before: "4", after: "12" });
     expect(beforeAfterText({ after: 8 })).toEqual({ before: "—", after: "8" });
+    expect(currentDetailText({ after: 12 })).toBeNull();
+    expect(currentDetailText({ after: 12, current: 12 })).toBeNull();
+    expect(nbsp(currentDetailText({ after: 12, current: 18, unit: "place" }) ?? "")).toBe("18 places");
+    expect(currentDetailText({ after: 12, current: null, unit: "place" })).toBe("Hors top 100");
+  });
+  it("batchKeywordsPreview", () => {
+    expect(batchKeywordsPreview([])).toBeNull();
+    expect(
+      batchKeywordsPreview([
+        { label: "a", query: "a" },
+        { label: "b", query: "b" },
+        { label: "c", query: "c" },
+      ], 2),
+    ).toBe("a, b +1 autre");
   });
   it("hasDetail", () => {
     expect(hasDetail({ detail: {} })).toBe(false);
     expect(hasDetail({ detail: { note: "x" } })).toBe(true);
     expect(hasDetail({ detail: { beforeWeek: "2026-10-12" } })).toBe(true);
+    expect(hasDetail({ detail: { current: 15 } })).toBe(true);
     expect(hasDetail({ detail: { items: [{ label: "a" }] } })).toBe(true);
   });
 });

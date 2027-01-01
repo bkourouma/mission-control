@@ -29,6 +29,7 @@ import {
   rowCheckedCsv,
   rowCheckedLabel,
   rowStaleText,
+  rowSuspectText,
   tagsText,
 } from "./logic";
 
@@ -39,6 +40,24 @@ const dash = <span className="text-muted-foreground">—</span>;
 function StaleMark({ row }: { row: OverviewRow }) {
   const text = rowStaleText(row);
   return text ? <span className="ml-1 rounded border border-border px-1 text-[11px] font-medium text-foreground">{text}</span> : null;
+}
+
+/** Mention « À confirmer » en texte pour un relevé `SUSPECT` (jamais la couleur seule). */
+function SuspectMark({ row }: { row: OverviewRow }) {
+  const text = rowSuspectText(row);
+  if (!text) return null;
+  const title =
+    row.confirmStatus === "PENDING"
+      ? "Variation inhabituelle détectée : une vérification automatique est planifiée."
+      : "Variation inhabituelle détectée et non confirmée (plafond ou délai dépassé).";
+  return (
+    <span
+      className="ml-1 inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      title={title}
+    >
+      {text}
+    </span>
+  );
 }
 
 export function buildColumns(
@@ -91,6 +110,7 @@ export function buildColumns(
         return (
           <div className="min-w-0">
             <PositionValue position={r.position} checked={r.checked} />
+            <SuspectMark row={r} />
             {both ? <span className="block text-[11px] leading-tight whitespace-nowrap text-muted-foreground">{both}</span> : null}
             {/* Téléphone : la colonne « Dernier relevé » est masquée, sa date passe sous la position. */}
             {r.checked ? (

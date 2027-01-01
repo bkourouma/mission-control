@@ -17,17 +17,19 @@ export const DEFAULT_ALERT_KINDS = [
   // Page importante exclue de l'index de Google (d'après la dernière inspection Search Console enregistrée).
   "page_not_indexed",
   "position_drop",
+  // Salve de chutes brutales simultanées sur le même relevé (anomalie probable de collecte, d'indexation ou pénalité globale).
+  "position_drop_batch",
   "leave_top10",
   "new_keywords",
   "traffic_drop",
   "new_blocking_issue",
   "competitor_ahead",
-  // La page classée par Google n'est plus la page cible d'un mot-clé et la position se dégrade (hypothèse, jamais une certitude).
+  // Une autre page du site se classe à la place de la page cible ou co-classe dans la même SERP (hypothèse, jamais une certitude).
   "cannibalisation",
   "traffic_anomaly",
 ] as const;
 
-/** Tous les types d'alerte enregistrés : les 7 par défaut, les alertes personnalisées et le récapitulatif du lundi. */
+/** Tous les types d'alerte enregistrés : les types par défaut, les alertes personnalisées et le récapitulatif du lundi. */
 export const ALERT_KINDS = [...DEFAULT_ALERT_KINDS, "custom", "digest"] as const;
 export type SeoAlertKind = (typeof ALERT_KINDS)[number];
 export type DefaultAlertKind = (typeof DEFAULT_ALERT_KINDS)[number];
@@ -36,6 +38,7 @@ export const ALERT_KIND_LABELS: Record<SeoAlertKind, string> = {
   page_error: "Page importante en erreur",
   page_not_indexed: "Page importante non indexée",
   position_drop: "Chute de position",
+  position_drop_batch: "Chute groupée de positions",
   leave_top10: "Sortie du top 10",
   new_keywords: "Nouveaux mots-clés dans le top 10",
   traffic_drop: "Baisse du trafic",
@@ -100,6 +103,8 @@ export const ALERT_KIND_SWITCH: Record<Exclude<SeoAlertKind, "custom">, AlertSwi
   // Pas d'interrupteur dédié (schéma figé) : partage celui des pages importantes en erreur.
   page_not_indexed: "pageError",
   position_drop: "positionDrop",
+  // Pas d'interrupteur dédié (schéma figé) : partage celui de la chute de position.
+  position_drop_batch: "positionDrop",
   leave_top10: "leaveTop10",
   new_keywords: "newKeywords",
   traffic_drop: "trafficDrop",
@@ -320,26 +325,44 @@ const detailValue = z.union([z.string().max(500), z.number().finite(), z.boolean
 
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+export const CANNIBALISATION_REASONS = ["wrong_target_persistent", "page_changed", "intra_serp_co_ranking"] as const;
+export type CannibalisationReason = (typeof CANNIBALISATION_REASONS)[number];
+
 /**
  * Format de `SeoAlert.detail` (texte JSON). Tout est facultatif : chaque type d'alerte remplit ce qui le concerne.
  *  - `before` / `after` : la valeur principale avant et après (position 4 → 12, clics 320 → 180, code 200 → 503) ;
+ *  - `current` : dernière position observée lors des passages suivants (`keepKeys`), sans modifier `before`/`after`/`title` ;
  *  - `beforeWeek` / `weekStart` : semaines de référence (AAAA-MM-JJ) comparées pour les alertes de positions ;
  *  - `unit` : unité de la valeur (« place », « clic », « % ») ;
  *  - `device`, `page`, `keyword` : l'objet concerné ;
- *  - `items` : lignes détaillées d'une alerte groupée (nouveaux mots-clés, pages d'un problème, récapitulatif) ;
+ *  - `targetPage`, `url`, `previousUrl`, `reason` : contexte structuré des alertes de cannibalisation ;
+ *  - `items` : lignes détaillées d'une alerte groupée (chute groupée, nouveaux mots-clés, pages d'un problème, récapitulatif) ;
  *  - `note` : phrase d'explication courte, sans secret ni donnée personnelle.
  */
 export const alertDetailSchema = z.strictObject({
   before: detailValue.optional(),
   after: detailValue.optional(),
+  current: detailValue.optional(),
   beforeWeek: isoDay.optional(),
   weekStart: isoDay.optional(),
   unit: z.string().max(20).optional(),
   device: z.enum(ALERT_RULE_DEVICES).optional(),
   page: z.string().max(2000).optional(),
   keyword: z.string().max(300).optional(),
+  targetPage: z.string().max(2000).optional(),
+  url: z.string().max(2000).optional(),
+  previousUrl: z.string().max(2000).nullable().optional(),
+  reason: z.enum(CANNIBALISATION_REASONS).optional(),
   items: z
-    .array(z.strictObject({ label: z.string().max(300), before: detailValue.optional(), after: detailValue.optional() }))
+    .array(
+      z.strictObject({
+        label: z.string().max(300),
+        keywordId: z.string().max(64).optional(),
+        query: z.string().max(300).optional(),
+        before: detailValue.optional(),
+        after: detailValue.optional(),
+      }),
+    )
     .max(50)
     .optional(),
   note: z.string().max(500).optional(),
@@ -440,6 +463,11 @@ export function pageNotIndexedKey(o: { siteId: string; url: string }): string {
 /** Chute de position. `weekStart` = lundi (AAAA-MM-JJ) du relevé qui constate la chute. */
 export function positionDropKey(o: { siteId: string; keywordId: string; device: AlertRuleDevice; weekStart: string }): string {
   return `seo:position_drop:${o.siteId}:${o.keywordId}:${o.device}:${o.weekStart}`;
+}
+
+/** Chute groupée de positions sur un même relevé (`device`, `weekStart`). */
+export function positionDropBatchKey(o: { siteId: string; device: AlertRuleDevice; weekStart: string }): string {
+  return `seo:position_drop_batch:${o.siteId}:${o.device}:${o.weekStart}`;
 }
 
 /** Sortie du top 10 d'un mot-clé prioritaire, au relevé de la semaine `weekStart`. */

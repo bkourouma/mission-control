@@ -1,4 +1,4 @@
-import { DATAFORSEO_BASE_URL, DATAFORSEO_TIMEOUT_MS, type DataForSeoCredentials } from "./config";
+import { DATAFORSEO_BASE_URL, DATAFORSEO_LIVE_SERP_TIMEOUT_MS, DATAFORSEO_TIMEOUT_MS, type DataForSeoCredentials } from "./config";
 import { DataForSeoApiError } from "./errors";
 
 /** Transport HTTP injectable : les tests en fournissent un simulé, aucun réseau. */
@@ -15,6 +15,11 @@ export type Transport = (req: TransportRequest) => Promise<TransportResponse>;
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** Délai d'attente selon l'appel : les SERP en direct, plus lentes (`resolve_goto_urls`), ont un délai plus long. */
+export function requestTimeoutMs(path: string): number {
+  return /^\/serp\/.+\/live\//.test(path) ? DATAFORSEO_LIVE_SERP_TIMEOUT_MS : DATAFORSEO_TIMEOUT_MS;
+}
+
 /** En-tête Authorization Basic (jamais journalisé). */
 export function basicAuthHeader(credentials: DataForSeoCredentials): string {
   return `Basic ${Buffer.from(`${credentials.login}:${credentials.password}`, "utf8").toString("base64")}`;
@@ -29,7 +34,7 @@ export function createFetchTransport(credentials: DataForSeoCredentials, fetchIm
         method,
         headers: { Authorization: authorization, "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(DATAFORSEO_TIMEOUT_MS),
+        signal: AbortSignal.timeout(requestTimeoutMs(path)),
       });
     } catch (err) {
       const name = (err as { name?: string } | null)?.name;

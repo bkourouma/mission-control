@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { ChartAnnotationDto } from "@/lib/seo/annotations/types";
+import { CORRELATION_NOTICE, type ChartAnnotationDto } from "@/lib/seo/annotations/types";
 import { annotationsToChartMarkers, AnnotationsPanel } from "./index";
 import { validateAnnotationForm } from "./annotation-form-dialog";
 
@@ -16,6 +16,18 @@ describe("AnnotationsPanel", () => {
     expect(html).toContain("Aucune annotation sur cette période");
     expect(html).toContain("se saisissent à la main");
     expect(html).toContain("Ajouter une annotation");
+  });
+  it("mention de corrélation présente, liste vide ou remplie", () => {
+    expect(renderToStaticMarkup(createElement(AnnotationsPanel, { siteId: "s1", annotations: [] }))).toContain(CORRELATION_NOTICE);
+    expect(renderToStaticMarkup(createElement(AnnotationsPanel, { siteId: "s1", annotations: [base, auto] }))).toContain(CORRELATION_NOTICE);
+  });
+  it("ne laisse plus entendre que les repères expliquent les variations", () => {
+    const empty = renderToStaticMarkup(createElement(AnnotationsPanel, { siteId: "s1", annotations: [] }));
+    const filled = renderToStaticMarkup(createElement(AnnotationsPanel, { siteId: "s1", annotations: [base, auto] }));
+    for (const html of [empty, filled]) {
+      expect(html).not.toContain("qui peuvent expliquer");
+      expect(html).not.toContain("faire bouger");
+    }
   });
   it("panneau rempli : annotation modifiable avec ses boutons, événement automatique sans bouton", () => {
     const html = renderToStaticMarkup(createElement(AnnotationsPanel, { siteId: "s1", annotations: [base, auto] }));

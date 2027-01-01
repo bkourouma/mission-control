@@ -57,6 +57,12 @@ describe("base neuve : migrate deploy + Prisma", () => {
     expect(rank.source).toBe("dataforseo");
     expect(rank.features).toBe("[]");
     expect(rank.ownFeatures).toBe("[]");
+    expect(rank.status).toBe("OK");
+    expect(rank.statusReason).toBeNull();
+    expect(rank.organicCount).toBeNull();
+    expect(rank.ownUrls).toBe("[]");
+    expect(rank.confirmStatus).toBe("NONE");
+    expect(rank.confirmedAt).toBeNull();
 
     await p.seoKeywordMetric.create({ data: { query: "agence seo", locationCode: 2384, languageCode: "fr", volume: 100, difficulty: 30, intent: "commercial", cpc: 0.5, competition: 0.2 } });
     await p.dataForSeoSpend.create({ data: { month: "2026-10", service: "serp", costUsd: 0.0006, taskId: "t1" } });
@@ -290,6 +296,45 @@ describe("migration « seo_positions_conserver_mots_cles » sur une base remplie
     bdd.prepare('DELETE FROM "SeoKeyword" WHERE "id" = ?').run("k1");
     expect(compte("SeoRankCheck")).toBe(1);
     expect(compte("SerpCheck")).toBe(0);
+    bdd.close();
+  });
+});
+
+describe("migration « seo_rank_check_status » (100 % additive sur une base remplie)", () => {
+  const dossiers = readdirSync(MIGRATIONS, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  const cible = dossiers.find((d) => d.endsWith("_seo_rank_check_status"))!;
+
+  it("ajoute les colonnes et index avec valeurs par défaut rétrocompatibles sans toucher aux lignes existantes", () => {
+    const bdd = new Database(join(dir, "status-additive.db"));
+    bdd.pragma("foreign_keys = ON");
+    for (const d of dossiers.filter((x) => x < cible)) bdd.exec(readFileSync(join(MIGRATIONS, d, "migration.sql"), "utf8"));
+
+    const maintenant = "2026-12-20T00:00:00.000+00:00";
+    bdd.prepare('INSERT INTO "Site" ("id","name","domain","scopeValue","updatedAt") VALUES (?,?,?,?,?)').run("siteS", "Site S", "s.com", "s.com", maintenant);
+    bdd
+      .prepare('INSERT INTO "SeoKeyword" ("id","siteId","siteDomain","query","status","seoSiteId","tags","source","updatedAt") VALUES (?,?,?,?,?,?,?,?,?)')
+      .run("ks1", "umami-S", "s.com", "logiciel syndic", "TRACKED", "siteS", "[]", "manual", maintenant);
+    bdd
+      .prepare('INSERT INTO "SeoRankCheck" ("siteId","keywordId","device","locationCode","languageCode","weekStart","position","url","results") VALUES (?,?,?,?,?,?,?,?,?)')
+      .run("siteS", "ks1", "mobile", 2384, "fr", "2026-12-14", 4, "https://s.com/syndic", '[[4,"s.com","https://s.com/syndic"]]');
+    bdd
+      .prepare('INSERT INTO "SeoRankCheck" ("siteId","keywordId","device","locationCode","languageCode","weekStart","position","url","results") VALUES (?,?,?,?,?,?,?,?,?)')
+      .run("siteS", "ks1", "desktop", 2384, "fr", "2026-12-14", null, null, '[[1,"autre.com"]]');
+
+    bdd.exec(readFileSync(join(MIGRATIONS, cible, "migration.sql"), "utf8"));
+
+    expect(bdd.pragma("foreign_key_check")).toEqual([]);
+    const rows = bdd.prepare('SELECT "device","position","status","statusReason","organicCount","ownUrls","confirmStatus","confirmedAt" FROM "SeoRankCheck" ORDER BY "device"').all();
+    expect(rows).toEqual([
+      { device: "desktop", position: null, status: "OK", statusReason: null, organicCount: null, ownUrls: "[]", confirmStatus: "NONE", confirmedAt: null },
+      { device: "mobile", position: 4, status: "OK", statusReason: null, organicCount: null, ownUrls: "[]", confirmStatus: "NONE", confirmedAt: null },
+    ]);
+    const indexes = (bdd.prepare(`SELECT "name" FROM sqlite_master WHERE type = 'index' AND tbl_name = 'SeoRankCheck'`).all() as Array<{ name: string }>).map((r) => r.name);
+    expect(indexes).toContain("SeoRankCheck_siteId_status_weekStart_device_idx");
+    expect(indexes).toContain("SeoRankCheck_siteId_confirmStatus_weekStart_idx");
     bdd.close();
   });
 });

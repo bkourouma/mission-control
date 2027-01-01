@@ -35,6 +35,7 @@ import {
   hasTarget,
   impressionDemandOf,
   isRelativeTarget,
+  isUsableRankPoint,
   moveOf,
   normalizeUrl,
   pathKey,
@@ -129,7 +130,7 @@ function demandField(volume: number | null, demand: number | null | undefined): 
 export function weeklyIndicators(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): WeeklyIndicators[] {
   const idx = buildIndex(ds);
   const ctr = ctrOfDataset(ds);
-  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   return withShareOfVoice(weeklySeries(points, idx.volumeOf, { ctr, demandOf: idx.demandOf }), points, idx, ds, competitorRanks, ctr);
 }
 
@@ -422,7 +423,7 @@ function bestKeywordsOf(
  */
 export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): LandscapeView {
   const { idx, win, sel, ctr } = frame(ds);
-  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const series = all.filter((w) => win.weeks.includes(w.week));
   const previousSeries = all.filter((w) => win.previousWeeks.includes(w.week));
@@ -562,7 +563,7 @@ export function buildOverviewView(
   competitorRanks: readonly CompetitorRanks[] = [],
 ): OverviewView {
   const { idx, win, sel, ctr } = frame(ds);
-  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const selById = new Map(sel.map((s) => [s.keyword.id, s]));
   const asOf = asOfOf(ds);
@@ -629,6 +630,8 @@ export function buildOverviewView(
       carried: s.point.weekStart !== win.endWeek,
       previousWeek: s.previous?.weekStart ?? null,
       otherDevice: otherDevice(keyword.id),
+      ...(s.point.status ? { status: s.point.status } : {}),
+      ...(s.point.confirmStatus ? { confirmStatus: s.point.confirmStatus } : {}),
     };
   });
 
@@ -707,35 +710,56 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
   const win = resolveWindow(ds, idx);
   const weeks = new Set(win.weeks);
   const ctr = ctrOfDataset(ds);
+  const siteHost = ds.site.domain.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^www\./, "").replace(/[/?#].*$/, "");
+  const urlKeyOf = (raw: string | null | undefined): string | null => {
+    const s = raw?.trim();
+    if (!s) return null;
+    if (s.startsWith("/")) return siteHost ? normalizeUrl(`https://${siteHost}${s}`) : pathKey(s);
+    return normalizeUrl(s);
+  };
 
   let rankedKeywords = 0;
   const cannibalized: CannibalizedKeyword[] = [];
   for (const keyword of idx.keywords.values()) {
     const points = (idx.byKeyword.get(keyword.id) ?? []).filter((p) => weeks.has(p.weekStart));
-    const rankedPoints = points.filter((p) => p.position !== null);
+    const rankedPoints = points.filter((p) => p.position !== null || (p.ownUrls?.length ?? 0) > 0);
     if (rankedPoints.length === 0) continue;
     rankedKeywords++;
 
     const latest = points[points.length - 1];
-    const latestKey = latest.position !== null ? normalizeUrl(latest.url) : null;
+    const latestKey = latest.position !== null ? (urlKeyOf(latest.url) ?? urlKeyOf(latest.ownUrls?.[0]?.[1])) : null;
     const urls = new Map<string, CannibalizingUrl>();
     for (const p of rankedPoints) {
-      const key = normalizeUrl(p.url);
-      if (key === null || p.position === null) continue;
-      const u = urls.get(key);
-      if (u) {
-        u.bestPosition = Math.min(u.bestPosition, p.position);
-        u.weeks++;
-        if (p.weekStart > u.lastWeek) {
-          u.lastWeek = p.weekStart;
-          u.url = p.url ?? u.url; // adresse d'affichage : celle du relevé le plus récent
+      // Agrège par semaine l'URL principale et les URLs propres co-classées dans la même SERP (`ownUrls`) sans double-compter la semaine.
+      const weekUrls = new Map<string, { url: string; rank: number }>();
+      const mainKey = urlKeyOf(p.url);
+      if (mainKey !== null && p.position !== null) {
+        weekUrls.set(mainKey, { url: p.url ?? mainKey, rank: p.position });
+      }
+      for (const [rank, rawUrl] of p.ownUrls ?? []) {
+        const key = urlKeyOf(rawUrl);
+        if (key === null || !Number.isFinite(rank)) continue;
+        const existing = weekUrls.get(key);
+        if (!existing || rank < existing.rank) {
+          weekUrls.set(key, { url: rawUrl, rank });
         }
-      } else {
-        urls.set(key, { url: p.url ?? key, bestPosition: p.position, lastWeek: p.weekStart, weeks: 1, current: key === latestKey });
+      }
+      for (const [key, entry] of weekUrls) {
+        const u = urls.get(key);
+        if (u) {
+          u.bestPosition = Math.min(u.bestPosition, entry.rank);
+          u.weeks++;
+          if (p.weekStart > u.lastWeek) {
+            u.lastWeek = p.weekStart;
+            u.url = entry.url; // adresse d'affichage : celle du relevé le plus récent
+          }
+        } else {
+          urls.set(key, { url: entry.url, bestPosition: entry.rank, lastWeek: p.weekStart, weeks: 1, current: key === latestKey });
+        }
       }
     }
     if (urls.size < 2) continue;
-    const bestPosition = Math.min(...rankedPoints.map((p) => p.position ?? 100));
+    const bestPosition = Math.min(...[...urls.values()].map((u) => u.bestPosition));
     const volume = idx.volumeOf(keyword.id);
     const demand = idx.demandOf(keyword.id);
     cannibalized.push({

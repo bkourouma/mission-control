@@ -45,6 +45,7 @@ import { runEvidenceRefresh } from "@/lib/seo/operations/preuves";
 import { runOutcomeMeasurements } from "@/lib/seo/operations/effets";
 import { watchSiteDeployments } from "@/lib/seo/operations/deploiements";
 import { tickWordPressPublications } from "@/lib/seo/operations/publication";
+import { runReleaseCheckupsTick } from "@/lib/seo/releases/checkups";
 import { refreshSiteReadinessTick } from "@/lib/seo/operations/qualification";
 import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
 import { syncAllSitesNews } from "@/lib/seo/superviseur/blog/sync";
@@ -276,6 +277,7 @@ async function rankTick() {
     const r = await collectRanks({ client });
     if (r.ingested) log(`🔎 ${r.ingested} relevé(s) de position enregistré(s)`);
     if (r.posted) log(`📤 ${r.posted} relevé(s) de position demandé(s) à DataForSEO (semaine du ${r.weekStart})`);
+    if (r.confirmationsPosted) log(`🔁 ${r.confirmationsPosted} confirmation(s) de position (:cf) demandée(s) à DataForSEO`);
     if (r.uncertain) log(`⚠ ${r.uncertain} relevé(s) de position à la création incertaine : retrouvés au prochain passage`);
     if (r.failed) log(`✗ ${r.failed} relevé(s) de position refusé(s) par DataForSEO`);
     if (r.state === "paused") log("⏸ Relevés de position en pause : plafond mensuel DataForSEO atteint");
@@ -850,6 +852,7 @@ async function operationsTick() {
     await tickWordPressPublications().catch(() => log("✗ opérations SEO : suivi WordPress différé"));
     if (Date.now() - lastOperationsReview >= 15 * 60_000) {
       lastOperationsReview = Date.now();
+      await runReleaseCheckupsTick().catch(() => log("✗ opérations SEO : suivi des mises en ligne différé"));
       await runEvidenceRefresh().catch(() => log("✗ opérations SEO : actualisation des preuves différée"));
       await runOutcomeMeasurements().catch(() => log("✗ opérations SEO : mesure des effets différée"));
       const deployments = await watchSiteDeployments().catch(() => null);

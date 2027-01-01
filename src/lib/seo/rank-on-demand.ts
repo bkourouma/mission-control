@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { formatUsdNumber } from "@/lib/format-usd";
 import { estimateSerpTasksCost, roundUsd } from "@/lib/dataforseo/config";
 import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { DataForSeoApiError, DataForSeoCapReachedError } from "@/lib/dataforseo/errors";
@@ -91,7 +92,7 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 // ─────────────────────────────────────────────────────────────
 
 function formatUsd(value: number): string {
-  return value.toFixed(3).replace(".", ",");
+  return formatUsdNumber(value);
 }
 
 function keyString(key: RankKey): string {

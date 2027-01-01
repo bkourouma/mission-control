@@ -1,3 +1,4 @@
+import { sameMethod } from "@/lib/seo/ai-visibility/method";
 import { prisma } from "@/lib/db";
 import { contentKind, unchangedResult, type Collector } from "./types";
 
@@ -25,7 +26,7 @@ export const collecteVisibiliteIa: Collector = async ctx => {
   const latest = runs[0];
   const previous = runs[1];
   if (ctx.since && latest?.finishedAt && latest.finishedAt <= ctx.since) return unchangedResult("AI_VISIBILITY");
-  if (!latest || !previous || ctx.now.getTime() - latest.startedAt.getTime() > MAX_AGE_MS) return { source: "AI_VISIBILITY", unchanged: false, candidates: [] };
+  if (!latest || !previous || !sameMethod(latest, previous) || ctx.now.getTime() - latest.startedAt.getTime() > MAX_AGE_MS) return { source: "AI_VISIBILITY", unchanged: false, candidates: [] };
   const before = new Map(previous.results.map(r => [`${r.promptText}\0${r.model}`, r]));
   const losses = latest.results.filter(r => { const p = before.get(`${r.promptText}\0${r.model}`); return p && (p.cited || p.mentioned) && !r.cited && !r.mentioned; });
   return { source: "AI_VISIBILITY", unchanged: false, candidates: losses.slice(0, 5).map(r => ({

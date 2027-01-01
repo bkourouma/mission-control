@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
+import { SERP_TOP10_LIVE_COST_USD } from "@/lib/seo/keywords-research/cost";
 import type { ReadPage } from "@/lib/seo/writing/page-reader";
 import type { EngineInput } from "@/lib/seo/originality/ports";
 import type { OriginalityReport } from "@/lib/seo/originality/types";
@@ -141,7 +141,7 @@ vi.mock("@/lib/dataforseo/transport", async (importOriginal) => {
           version: "0.1",
           status_code: 20000,
           status_message: "Ok.",
-          tasks: [{ id: "task-originalite-1", status_code: 20000, status_message: "Ok.", cost: 0.002, result: [{ keyword: "logiciel immo", items: [organic(1), organic(2), organic(3)] }] }],
+          tasks: [{ id: "task-originalite-1", status_code: 20000, status_message: "Ok.", cost: 0.004, result: [{ keyword: "logiciel immo", items: [organic(1), organic(2), organic(3)] }] }],
         },
       };
     },
@@ -290,7 +290,7 @@ describe("GET devis", () => {
     const res = await getQuote(site.id, doc.id);
     expect(res.status).toBe(200);
     expect(await read(res)).toEqual({
-      quote: { pagesToRead: 10, serpCached: false, estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD, siteDocuments: 0, mode: "full", message: null, block: null },
+      quote: { pagesToRead: 10, serpCached: false, estimatedCostUsd: SERP_TOP10_LIVE_COST_USD, siteDocuments: 0, mode: "full", message: null, block: null },
     });
     expect(await db.prisma.seoLabsCache.count()).toBe(0);
     expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
@@ -465,7 +465,7 @@ describe("POST : ordre des contrôles", () => {
     expect(res.status).toBe(409);
     const body = await read(res);
     expect(body.code).toBe("cost_changed");
-    expect(body.quote).toMatchObject({ estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD, serpCached: false, pagesToRead: 10 });
+    expect(body.quote).toMatchObject({ estimatedCostUsd: SERP_TOP10_LIVE_COST_USD, serpCached: false, pagesToRead: 10 });
     expect(h.transportCalls).toHaveLength(0);
     expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
   });
@@ -477,10 +477,10 @@ describe("POST : relevé réussi", () => {
     const site = await mkSite();
     const doc = await mkDoc(site.id);
 
-    const res = await postRun(site.id, doc.id, { maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD });
+    const res = await postRun(site.id, doc.id, { maxCostUsd: SERP_TOP10_LIVE_COST_USD });
     expect(res.status).toBe(200);
     const { run } = await read(res);
-    expect(run).toMatchObject({ documentId: doc.id, stale: false, fromCache: false, costUsd: SERP_LIVE_COST_PER_PAGE_USD, report: { score: 80, level: "watch", wordCount: 150 } });
+    expect(run).toMatchObject({ documentId: doc.id, stale: false, fromCache: false, costUsd: SERP_TOP10_LIVE_COST_USD, report: { score: 80, level: "watch", wordCount: 150 } });
     expect(run.report.sources).toHaveLength(1);
     expect(run.report.sourcesCompared).toBe(3);
     expect(h.transportCalls).toHaveLength(1);
@@ -488,13 +488,13 @@ describe("POST : relevé réussi", () => {
 
     const rows = await db.prisma.seoOriginalityRun.findMany({ where: { documentId: doc.id } });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id: run.id, score: 80, level: "watch", fromCache: false, costUsd: SERP_LIVE_COST_PER_PAGE_USD });
+    expect(rows[0]).toMatchObject({ id: run.id, score: 80, level: "watch", fromCache: false, costUsd: SERP_TOP10_LIVE_COST_USD });
     expect(rows[0]!.contentHash).toBe(run.contentHash);
     expect(rows[0]!.contentHash).toMatch(/^[0-9a-f]{64}$/);
 
     const spends = await db.prisma.dataForSeoSpend.findMany();
     expect(spends).toHaveLength(1);
-    expect(spends[0]).toMatchObject({ service: "originality_serp", costUsd: 0.002, month: spendMonth(new Date()) });
+    expect(spends[0]).toMatchObject({ service: "originality_serp", costUsd: 0.004, month: spendMonth(new Date()) });
     expect(await db.prisma.seoLabsCache.count()).toBe(1);
 
     const again = await postRun(site.id, doc.id, { maxCostUsd: 0 });

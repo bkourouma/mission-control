@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { DataForSeoClient } from "@/lib/dataforseo/client";
+import { formatUsdNumber } from "@/lib/format-usd";
 import { requestOnDemandRanks } from "@/lib/seo/rank-on-demand";
 import { estimerDevisReleve, type DevisReleve } from "@/lib/seo/rank-cost-core";
 import { formatDevicesFr, normalizeDevices } from "@/lib/seo/rank-releve-selection";
@@ -48,7 +49,7 @@ export interface ReleverTop10Options {
   monthlyCapUsd?: number;
 }
 
-const usd = (v: number) => v.toFixed(3).replace(".", ",");
+const usd = (v: number) => formatUsdNumber(v);
 const tachesLabel = (n: number) => `${n} tâche${n > 1 ? "s" : ""}`;
 
 function construireDevis(opts: { motCleId: string; demandes: RankDevice[]; reponse: OnDemandResponse }): DevisReleveTop10 {

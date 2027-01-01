@@ -271,7 +271,7 @@ describe("POST /api/seo/[siteId]/redaction/documents/[docId]/brief", () => {
     expect(res.status).toBe(409);
     const refreshed = (await res.json()) as Refused;
     expect(refreshed.code).toBe("cost_changed");
-    expect(refreshed.quote.serp).toEqual({ cached: false, collectedAt: null, usd: 0.002 });
+    expect(refreshed.quote.serp).toEqual({ cached: false, collectedAt: null, usd: 0.004 });
     expect(refreshed.quote.totalUsd).toBeGreaterThanOrEqual(cached.quote.totalUsd);
     // Le cache n'est même pas consulté : un nouveau relevé est demandé.
     expect(serp.peekSerpTop10).not.toHaveBeenCalled();
@@ -345,7 +345,7 @@ describe("GET /api/seo/[siteId]/redaction/documents/[docId]/brief/devis", () => 
     expect(plain.serp).toMatchObject({ cached: true, usd: 0 });
     for (const query of ["?refresh=1", "?refresh=true"]) {
       const fresh = await at(query);
-      expect(fresh.serp).toMatchObject({ cached: false, usd: 0.002 });
+      expect(fresh.serp).toMatchObject({ cached: false, usd: 0.004 });
       expect(fresh.totalUsd).toBeGreaterThanOrEqual(plain.totalUsd);
     }
     expect((await at("?refresh=0")).serp).toMatchObject({ cached: true, usd: 0 });

@@ -42,6 +42,7 @@ import type {
 } from "./api-types";
 import { buildVisibilityCsv, visibilityCsvFilename, type VisibilityCsvRow } from "./csv";
 import { estimateCallCostUsd, getAvailableVisibilityModels, modelLabel } from "./models";
+import { PROMPT_VERSION, sameMethod } from "./method";
 import { brandInsightsByModel, parseBrandRank, parseSentiment } from "./brand-insights";
 import { aggregateCitedDomains, hostsOfSources } from "./cited-domains";
 import { generatePromptSuggestions } from "./prompt-generator";
@@ -652,7 +653,9 @@ export async function getOverview(siteId: string, deps: VisibilityDeps = {}): Pr
 
   const overall = summarize(scoreRows);
   const byModel = scoreByModel(scoreRows, modelIds);
-  const trend = computeTrend(overall.percent, previous ? summarize(okByRun.get(previous.id) ?? []).percent : null);
+  // Aucune tendance à cheval sur un changement de méthode d'interrogation.
+  const comparable = shown && previous && sameMethod(shown, previous) ? previous : null;
+  const trend = computeTrend(overall.percent, comparable ? summarize(okByRun.get(comparable.id) ?? []).percent : null);
 
   // Matrice : invites actuelles du site, puis invites supprimées depuis (texte conservé dans le résultat).
   const orphanTexts = new Map<string, string>();
@@ -849,7 +852,7 @@ export async function startRun(siteId: string, opts: { maxCostUsd?: number } = {
     // Concurrents lus AVANT de créer la ligne : une erreur ici ne laisse pas de relevé « RUNNING » sans exécution.
     const competitors = await loadCompetitors(siteId);
     const inline = deps.inline || Boolean(deps.search);
-    const create = { siteId, models: JSON.stringify(models), promptCount: prompts.length, promptsSnapshot: JSON.stringify(prompts), estimatedCostUsd: quote.totalUsd, state: "RUNNING" };
+    const create = { siteId, models: JSON.stringify(models), promptCount: prompts.length, promptsSnapshot: JSON.stringify(prompts.map((p) => ({ ...p, v: PROMPT_VERSION }))), estimatedCostUsd: quote.totalUsd, state: "RUNNING" };
     const run = inline ? await prisma.seoAiVisibilityRun.create({ data: create }) : await prisma.$transaction(async tx => {
       const { enqueueInTransaction } = await import("../operations/queue");
       const activeKey = `${siteId}:AI_VISIBILITY`;

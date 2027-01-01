@@ -55,7 +55,7 @@ describe("createCoreLabsClient (runner simulé)", () => {
       id: "serp_top10",
       service: "kw_serp_top10",
       path: "/serp/google/organic/live/advanced",
-      body: { keyword: "logiciel facturation", location_code: 2250, language_code: "fr", se_domain: "google.fr", device: "desktop", os: "windows", depth: 10, resolve_poisoned_results: true },
+      body: { keyword: "logiciel facturation", location_code: 2250, language_code: "fr", se_domain: "google.fr", device: "desktop", os: "windows", depth: 10, resolve_poisoned_results: true, resolve_goto_urls: true },
       estimatedUsd: estimateSerpTop10Cost().usd,
     });
     expect(res.data).toHaveLength(10);

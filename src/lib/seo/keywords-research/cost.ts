@@ -2,8 +2,10 @@ import {
   KEYWORD_OVERVIEW_MAX_KEYWORDS,
   LABS_COST_PER_REQUEST_USD,
   LABS_COST_PER_RESULT_USD,
-  SERP_PAGE_SIZE,
+  SERP_LIVE_COST_PER_PAGE_USD,
+  SERP_POISONED_EXTRA_PAGES,
   estimateLabsCost,
+  estimateSerpTasksCost,
   roundUsd,
 } from "@/lib/dataforseo/config";
 import { MAX_SEEDS, normalizeKeyword, SERP_OVERVIEW_SIZE, type IdeaMode } from "./types";
@@ -23,13 +25,6 @@ import { MAX_SEEDS, normalizeKeyword, SERP_OVERVIEW_SIZE, type IdeaMode } from "
 // Tarifs et limites
 // ---------------------------------------------------------------------------------------------------------------------
 
-/**
- * SERP en direct (file « live »), page de 10 résultats : 0,002 $. Tarif d'estimation, à confirmer.
- * La file standard (task_post) coûte 0,0006 $ la page mais n'est pas immédiate : un écran qui attend le résultat
- * passe par le direct. Aucun appel n'utilise la file prioritaire.
- */
-export const SERP_LIVE_COST_PER_PAGE_USD = 0.002;
-
 /** Résultats demandés par défaut pour une recherche d'idées. */
 export const IDEAS_DEFAULT_LIMIT = 700;
 /** Résultats maximaux d'une recherche d'idées (limite DataForSEO Labs). */
@@ -38,6 +33,9 @@ export const IDEAS_MAX_LIMIT = 1000;
 export const STRATEGY_MAX_SEEDS = MAX_SEEDS;
 /** Pages du haut du classement lues pour un mot-clé. */
 export const SERP_TOP_RESULTS = SERP_OVERVIEW_SIZE;
+export { SERP_LIVE_COST_PER_PAGE_USD };
+/** Un relevé des 10 premiers résultats en direct : la page demandée et la page de vérification, soit 0,004 $. */
+export const SERP_TOP10_LIVE_COST_USD = estimateSerpTasksCost(1, SERP_TOP_RESULTS, { live: true });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Catalogue des appels
@@ -92,9 +90,9 @@ const LABS_PRICING: LabsCallPricing = {
 };
 
 const SERP_LIVE_PRICING: LabsCallPricing = {
-  perRequestUsd: 0,
+  perRequestUsd: SERP_LIVE_COST_PER_PAGE_USD * SERP_POISONED_EXTRA_PAGES,
   perItemUsd: SERP_LIVE_COST_PER_PAGE_USD,
-  formula: "0,002 $ par page de 10 résultats (file live, à confirmer)",
+  formula: "0,002 $ par page de 10 résultats + 1 page de vérification par requête (file live)",
 };
 
 /** Mots interrogatifs du mode « questions » (français), utilisés dans le filtre envoyé à Labs. */
@@ -255,7 +253,7 @@ function labsBatched(id: LabsCallId, items: number): CostLine {
 
 function serpTop10Line(requests: number): CostLine {
   const count = nonNegativeInt(requests);
-  return { id: "serp_top10", count, usd: roundUsd(count * (SERP_TOP_RESULTS / SERP_PAGE_SIZE) * SERP_LIVE_COST_PER_PAGE_USD) };
+  return { id: "serp_top10", count, usd: estimateSerpTasksCost(count, SERP_TOP_RESULTS, { live: true }) };
 }
 
 /** Ramène une limite de résultats dans [1, IDEAS_MAX_LIMIT] ; valeur absente ou invalide : limite par défaut. */

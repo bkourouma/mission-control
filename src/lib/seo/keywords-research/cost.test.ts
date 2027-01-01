@@ -94,8 +94,8 @@ describe("estimateurs", () => {
     expect(clampIdeasLimit(99_999)).toBe(1000);
   });
 
-  it("10 premiers résultats : 0,002 $", () => {
-    expect(estimateSerpTop10Cost()).toEqual({ usd: 0.002, calls: [{ id: "serp_top10", count: 1, usd: 0.002 }] });
+  it("10 premiers résultats en direct : 0,004 $ (page + page de vérification)", () => {
+    expect(estimateSerpTop10Cost()).toEqual({ usd: 0.004, calls: [{ id: "serp_top10", count: 1, usd: 0.004 }] });
   });
 
   it("trafic des pages : 0,012 + 0,00012 par page", () => {
@@ -112,29 +112,29 @@ describe("estimateurs", () => {
     expect(estimateSearchIntentCost(0).calls).toEqual([]);
   });
 
-  it("fiche complète : fiche 0,01212 + top 10 0,002 + trafic 0,0132 = 0,02732", () => {
+  it("fiche complète : fiche 0,01212 + top 10 0,004 + trafic 0,0132 = 0,02932", () => {
     const e = estimateKeywordCardCost();
-    expect(e.usd).toBe(0.02732);
+    expect(e.usd).toBe(0.02932);
     expect(e.calls.map((c) => c.id)).toEqual(["keyword_overview", "serp_top10", "bulk_traffic_estimation"]);
     expect(e.calls.reduce((s, c) => s + c.usd, 0)).toBeCloseTo(e.usd, 9);
   });
 
-  it("stratégie : par mot de départ 0,0152, plus la fiche de l'ensemble", () => {
+  it("stratégie : par mot de départ 0,0172, plus la fiche de l'ensemble", () => {
     expect(STRATEGY_MAX_SEEDS).toBe(5);
     expect(STRATEGY_MAX_SEEDS).toBe(MAX_SEEDS);
     expect(SERP_TOP_RESULTS).toBe(SERP_OVERVIEW_SIZE);
-    // 1 mot : 0,0152 + 0,01212
-    expect(estimateStrategyCost(1).usd).toBe(0.02732);
-    // 5 mots : 5 x 0,0152 = 0,076 ; fiche de 5 mots-clés = 0,0126 ; total 0,0886
+    // 1 mot : 0,0172 + 0,01212
+    expect(estimateStrategyCost(1).usd).toBe(0.02932);
+    // 5 mots : 5 x 0,0172 = 0,086 ; fiche de 5 mots-clés = 0,0126 ; total 0,0886
     const five = estimateStrategyCost(5);
-    expect(five.usd).toBe(0.0886);
+    expect(five.usd).toBe(0.0986);
     expect(five.calls).toEqual([
-      { id: "serp_top10", count: 5, usd: 0.01 },
+      { id: "serp_top10", count: 5, usd: 0.02 },
       { id: "bulk_traffic_estimation", count: 5, usd: 0.066 },
       { id: "keyword_overview", count: 1, usd: 0.0126 },
     ]);
     // au-delà de 5 : borné
-    expect(estimateStrategyCost(12).usd).toBe(0.0886);
+    expect(estimateStrategyCost(12).usd).toBe(0.0986);
     expect(estimateStrategyCost(0)).toEqual({ usd: 0, calls: [] });
   });
 });

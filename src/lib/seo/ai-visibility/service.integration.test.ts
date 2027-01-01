@@ -585,7 +585,7 @@ describe("getOverview", () => {
     const at = (daysAgo: number) => new Date(Date.now() - daysAgo * day);
     const seedRun = async (state: string, daysAgo: number, rows: { prompt: number; model: number; cited: boolean; ok?: boolean }[]) => {
       const run = await db.prisma.seoAiVisibilityRun.create({
-        data: { siteId: site.id, models: JSON.stringify(MODELS), promptCount: 2, state, startedAt: at(daysAgo), error: state === "DONE" ? null : "Interrompu." },
+        data: { siteId: site.id, models: JSON.stringify(MODELS), promptCount: 2, state, startedAt: at(daysAgo), promptsSnapshot: '[{"v":2}]', error: state === "DONE" ? null : "Interrompu." },
       });
       for (const r of rows) {
         await db.prisma.seoAiVisibilityResult.create({
@@ -630,6 +630,12 @@ describe("getOverview", () => {
     expect(ov.history.map((h) => h.runId)).toEqual([d1.id, d2.id, d3.id]);
     expect(new Set(ov.history.map((h) => h.runId)).size).toBe(ov.history.length);
     expect(ov.activeRun).toBeNull();
+
+    // le relevé précédent date d'avant le changement de méthode : aucune tendance à cheval
+    await db.prisma.seoAiVisibilityRun.update({ where: { id: d2.id }, data: { promptsSnapshot: '[{"v":1}]' } });
+    ov = await svc.getOverview(site.id, deps());
+    expect(ov.previousRun?.id).toBe(d2.id);
+    expect(ov.trend).toEqual({ delta: null, direction: null });
   });
 });
 

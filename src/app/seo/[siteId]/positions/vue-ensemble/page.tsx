@@ -10,6 +10,7 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { annotationsWindow, loadChartAnnotations } from "@/lib/seo/annotations";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
+import { RANK_METHOD_MARKERS } from "@/lib/seo/rank-method";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
 import { loadReleaseCheckups } from "@/lib/seo/releases/view";
 
@@ -36,7 +37,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
     // Suivi des mises en ligne (ne lève jamais).
     loadReleaseCheckups(ctx.site.id),
   ]);
-  const markers = mergeChartMarkers(taskMarkers, annotationsToChartMarkers(annotations));
+  const markers = mergeChartMarkers(taskMarkers, annotationsToChartMarkers(annotations), RANK_METHOD_MARKERS);
 
   return (
     <div className="min-w-0 space-y-6">

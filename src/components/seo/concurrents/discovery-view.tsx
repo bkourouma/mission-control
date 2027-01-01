@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { formatShortDate } from "@/components/seo/ui/format";
+import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import type { DiscoveryReport } from "@/lib/seo/competitors-types";
+import { straddlesRankBreak } from "@/lib/seo/rank-method";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { DiscoveryTable } from "./discovery-tables";
 import { InlineNote } from "./empty-states";
@@ -29,6 +31,7 @@ export function DiscoveryView({ siteId, state, report }: { siteId: string; state
         </p>
         {noReference && <InlineNote>Aucune semaine de référence n&apos;est disponible : les variations et les nouveaux venus apparaîtront quand des relevés plus anciens existeront.</InlineNote>}
         {report.depth === 20 && <InlineNote>{DEPTH_NOTE}</InlineNote>}
+        <RankMethodBreakNotice show={straddlesRankBreak(report.referenceWeek, report.latestWeek)} />
       </div>
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">

@@ -1,9 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import { formatCount } from "@/components/seo/ui";
 import { formatShortDate } from "@/components/seo/ui/format";
 import { VARIATION_KIND_LABELS, type VariationKind, type VariationsReport } from "@/lib/seo/competitors-types";
+import { straddlesRankBreak } from "@/lib/seo/rank-method";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { InlineNote } from "./empty-states";
@@ -38,6 +40,7 @@ export function VariationsView({ report }: { report: VariationsReport }) {
           <InlineNote>Aucune semaine de référence n&apos;est disponible pour cette fenêtre : les variations apparaîtront quand des relevés plus anciens existeront.</InlineNote>
         )}
         {report.depth === 20 && <InlineNote>{DEPTH_NOTE}</InlineNote>}
+        <RankMethodBreakNotice show={straddlesRankBreak(report.referenceWeek, report.latestWeek)} />
       </div>
 
       <div role="group" aria-label="Filtrer les mots-clés par type de variation" className="flex flex-wrap gap-1.5">

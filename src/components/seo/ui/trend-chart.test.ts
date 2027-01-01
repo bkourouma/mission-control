@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CORRELATION_NOTICE } from "@/lib/seo/annotations/types";
 import { TrendChart } from "./trend-chart";
 
 const series = [{ id: "a", label: "Position", points: [{ date: "2026-09-07", value: 10 }, { date: "2026-09-14", value: 8 }] }];
@@ -12,6 +13,21 @@ describe("TrendChart : rattachement des repères", () => {
   });
   it("avec markerSnapDays=6, il est rattaché au dernier point", () => {
     expect(renderToStaticMarkup(createElement(TrendChart, { series, markers, markerSnapDays: 6 }))).toContain("Page réécrite");
+  });
+});
+
+describe("TrendChart : mention de corrélation", () => {
+  it("affichée dès qu'un repère est placé", () => {
+    expect(renderToStaticMarkup(createElement(TrendChart, { series, markers, markerSnapDays: 6 }))).toContain(CORRELATION_NOTICE);
+  });
+  it("absente sans repère", () => {
+    expect(renderToStaticMarkup(createElement(TrendChart, { series }))).not.toContain(CORRELATION_NOTICE);
+  });
+  it("absente quand le repère tombe hors de la fenêtre affichée", () => {
+    expect(renderToStaticMarkup(createElement(TrendChart, { series, markers }))).not.toContain(CORRELATION_NOTICE);
+  });
+  it("absente sans donnée", () => {
+    expect(renderToStaticMarkup(createElement(TrendChart, { series: [{ id: "a", label: "Position", points: [] }], markers: [{ date: "2026-09-07", label: "Page" }] }))).not.toContain(CORRELATION_NOTICE);
   });
 });
 

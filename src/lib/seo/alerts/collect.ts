@@ -20,12 +20,14 @@
  *
  * Branchés en fin de collecte, chacun dans son propre try/catch (une panne ne retire pas les autres alertes) :
  *  - `collectTaskReminders()` : tâches du plan d'actions proches de l'échéance ou en retard ;
- *  - `collectReportNotifications()` : rapports prêts, envoyés ou en échec.
+ *  - `collectReportNotifications()` : rapports prêts, envoyés ou en échec ;
+ *  - `collectReleaseCheckupReminders()` : points J+7 et J+28 des mises en ligne.
  */
 import type { AlertSettings } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { collectTaskReminders } from "@/lib/seo/actions/reminders";
 import { collectReportNotifications } from "@/lib/seo/reports/notifications";
+import { collectReleaseCheckupReminders } from "@/lib/seo/releases/reminders";
 import type { PendingAlert } from "@/lib/alerts/rules";
 import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
 import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
@@ -223,8 +225,8 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     out.push({ key: overflowKey(overflow.map((r) => r.id)), kind: "seo", text: `…et ${n} ${n > 1 ? "autres alertes" : "autre alerte"} SEO : ${link}` });
   }
 
-  // Sources annexes : chacune dans son try/catch, une panne n'empêche ni l'autre ni les alertes ci-dessus. Leurs clés
-  // (seo:task_…, seo:report_…) sont distinctes de celles des SeoAlert ; le moteur les dédoublonne via AlertLog.
+  // Sources annexes : chacune dans son try/catch, une panne n'empêche ni les autres ni les alertes ci-dessus. Leurs clés
+  // (seo:task_…, seo:report_…, seo:release:…) sont distinctes de celles des SeoAlert ; le moteur les dédoublonne via AlertLog.
   const sub = { now: ctx.now, appUrl: ctx.appUrl, since: ctx.since };
   try {
     out.push(...(await collectTaskReminders(sub)));
@@ -235,6 +237,11 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     out.push(...(await collectReportNotifications(sub)));
   } catch (err) {
     console.error("[alertes SEO] rapports :", (err as Error).message);
+  }
+  try {
+    out.push(...(await collectReleaseCheckupReminders(sub)));
+  } catch (err) {
+    console.error("[alertes SEO] mises en ligne :", (err as Error).message);
   }
 
   return out;

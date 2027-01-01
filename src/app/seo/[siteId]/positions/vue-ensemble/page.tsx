@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { AnnotationsPanel, annotationsToChartMarkers, mergeChartMarkers } from "@/components/seo/annotations";
 import { weeksMarkerRange } from "@/components/seo/positions/overview/markers-range";
 import { OverviewScreen } from "@/components/seo/positions/overview/overview-screen";
+import { ReleasesPanel } from "@/components/seo/positions/releases";
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
 import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
 import { SectionHeader } from "@/components/seo/ui/section-header";
@@ -10,6 +11,7 @@ import { annotationsWindow, loadChartAnnotations } from "@/lib/seo/annotations";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
+import { loadReleaseCheckups } from "@/lib/seo/releases/view";
 
 export const metadata: Metadata = { title: "Positions — Vue d'ensemble" };
 // Les relevés changent chaque semaine et les décisions à chaque clic : jamais de mise en cache de la page.
@@ -26,11 +28,13 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
 
   // Repères des tâches faites, sur l'étendue des semaines de la courbe (lecture jamais bloquante).
   const range = weeksMarkerRange(view.series);
-  const [taskMarkers, annotations] = await Promise.all([
+  const [taskMarkers, annotations, releases] = await Promise.all([
     range ? safeTaskMarkers(ctx.site.id, range) : Promise.resolve([]),
     // Annotations (manuelles, « tous les sites », automatiques) : lecture jamais bloquante, fenêtre plus large que la courbe
     // pour que ce qui vient d'être ajouté reste visible dans la liste.
     loadChartAnnotations(ctx.site.id, annotationsWindow(range)),
+    // Suivi des mises en ligne (ne lève jamais).
+    loadReleaseCheckups(ctx.site.id),
   ]);
   const markers = mergeChartMarkers(taskMarkers, annotationsToChartMarkers(annotations));
 
@@ -41,6 +45,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
       <RankSettingsBar context={ctx} />
       <RankEmptyState context={ctx} onOverview />
       <OverviewScreen context={ctx} view={view} admin={admin} markers={markers} />
+      <ReleasesPanel siteId={ctx.site.id} releases={releases} readOnly={ctx.site.archived} />
       <AnnotationsPanel siteId={ctx.site.id} annotations={annotations} readOnly={ctx.site.archived} />
     </div>
   );

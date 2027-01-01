@@ -9,7 +9,7 @@ import { formatLongDate } from "@/components/seo/ui/format";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ANNOTATION_SCOPE_LABELS, ANNOTATION_TYPE_LABELS, type ChartAnnotationDto } from "@/lib/seo/annotations/types";
+import { ANNOTATION_SCOPE_LABELS, ANNOTATION_TYPE_LABELS, CORRELATION_NOTICE, type ChartAnnotationDto } from "@/lib/seo/annotations/types";
 import { annotationErrorMessage, createAnnotationRequest, deleteAnnotationRequest, updateAnnotationRequest, type AnnotationBody } from "./annotations-api";
 import { AnnotationFormDialog } from "./annotation-form-dialog";
 
@@ -54,7 +54,7 @@ export function AnnotationsPanel({ siteId, annotations, readOnly = false, classN
       <SectionHeader
         as="h2"
         title="Annotations"
-        description="Les événements qui peuvent expliquer une variation : mise en ligne, mise à jour de Google, nouveau contenu. Ils sont marqués sur les courbes."
+        description="Des repères datés : mise en ligne, mise à jour de Google, nouveau contenu. Ils sont marqués sur les courbes."
         actions={
           readOnly ? null : (
             <Button type="button" size="sm" onClick={() => setForm({ annotation: null })}>
@@ -63,10 +63,11 @@ export function AnnotationsPanel({ siteId, annotations, readOnly = false, classN
           )
         }
       />
+      <p className="text-xs font-medium text-muted-foreground">{CORRELATION_NOTICE}</p>
       <p className="text-xs text-muted-foreground">{GOOGLE_UPDATE_NOTE}</p>
 
       {annotations.length === 0 ? (
-        <EmptyState title="Aucune annotation sur cette période" description="Ajoutez un repère pour retrouver plus tard ce qui a pu faire bouger vos positions." />
+        <EmptyState title="Aucune annotation sur cette période" description="Ajoutez un repère pour retrouver plus tard ce qui s'est passé à une date donnée." />
       ) : (
         <ul className="divide-y divide-border rounded-lg border border-border">
           {annotations.map((a) => (

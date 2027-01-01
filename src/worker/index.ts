@@ -45,6 +45,7 @@ import { runEvidenceRefresh } from "@/lib/seo/operations/preuves";
 import { runOutcomeMeasurements } from "@/lib/seo/operations/effets";
 import { watchSiteDeployments } from "@/lib/seo/operations/deploiements";
 import { tickWordPressPublications } from "@/lib/seo/operations/publication";
+import { runReleaseCheckupsTick } from "@/lib/seo/releases/checkups";
 import { refreshSiteReadinessTick } from "@/lib/seo/operations/qualification";
 import { AUTOPILOT_CYCLE_INTERVAL_MS } from "@/lib/seo/autopilote/types";
 import { syncAllSitesNews } from "@/lib/seo/superviseur/blog/sync";
@@ -851,6 +852,7 @@ async function operationsTick() {
     await tickWordPressPublications().catch(() => log("✗ opérations SEO : suivi WordPress différé"));
     if (Date.now() - lastOperationsReview >= 15 * 60_000) {
       lastOperationsReview = Date.now();
+      await runReleaseCheckupsTick().catch(() => log("✗ opérations SEO : suivi des mises en ligne différé"));
       await runEvidenceRefresh().catch(() => log("✗ opérations SEO : actualisation des preuves différée"));
       await runOutcomeMeasurements().catch(() => log("✗ opérations SEO : mesure des effets différée"));
       const deployments = await watchSiteDeployments().catch(() => null);

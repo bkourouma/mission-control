@@ -13,7 +13,7 @@ import { getOriginalityOverview, getOriginalityQuote, runOriginality, type Origi
 import { serpCacheTarget } from "./serp-source";
 import { createMemoryOriginalityStore } from "./store";
 import type { AiPort } from "@/lib/seo/writing/ai-port";
-import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
+import { SERP_TOP10_LIVE_COST_USD } from "@/lib/seo/keywords-research/cost";
 import { estimateParaphraseMaxCostUsd } from "./paraphrase/quote";
 import type { AnalyzeParaphrasesInput, ParaphraseOutcome } from "./paraphrase/types";
 import type { OriginalityReport } from "./types";
@@ -589,7 +589,7 @@ describe("getOriginalityQuote : reformulations", () => {
     const w = withAi(s);
     const quote = await getOriginalityQuote("site1", "doc1", w.deps);
     expect("aiCostUsd" in quote).toBe(false);
-    expect(quote.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(quote.estimatedCostUsd).toBe(SERP_TOP10_LIVE_COST_USD);
     expect(w.analyze).not.toHaveBeenCalled();
   });
 
@@ -598,7 +598,7 @@ describe("getOriginalityQuote : reformulations", () => {
     const w = withAi(s);
     const quote = await getOriginalityQuote("site1", "doc1", w.deps, { withParaphrase: true });
     expect(quote.aiCostUsd).toBe(AI_MAX);
-    expect(quote.estimatedCostUsd).toBeCloseTo(SERP_LIVE_COST_PER_PAGE_USD + AI_MAX, 6);
+    expect(quote.estimatedCostUsd).toBeCloseTo(SERP_TOP10_LIVE_COST_USD + AI_MAX, 6);
     expect(quote.block).toBeNull();
     expect(w.analyze).not.toHaveBeenCalled();
     expect(w.aiComplete).not.toHaveBeenCalled();
@@ -628,7 +628,7 @@ describe("getOriginalityQuote : reformulations", () => {
     const s = setup({ siteTexts: [siteText("a")] });
     const quote = await getOriginalityQuote("site1", "doc1", withAi(s, { configured: false, message: "Clé IA absente." }).deps, { withParaphrase: true });
     expect("aiCostUsd" in quote).toBe(false);
-    expect(quote.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(quote.estimatedCostUsd).toBe(SERP_TOP10_LIVE_COST_USD);
     expect(quote.message).toBe("Clé IA absente.");
     expect(quote.block).toBeNull();
     const generic = await getOriginalityQuote("site1", "doc1", withAi(s, { configured: false }).deps, { withParaphrase: true });
@@ -647,7 +647,7 @@ describe("getOriginalityQuote : reformulations", () => {
     const s = setup({ siteTexts: [siteText("a")] });
     const quote = await getOriginalityQuote("site1", "doc1", withAi(s, { remaining: 0 }).deps, { withParaphrase: true });
     expect("aiCostUsd" in quote).toBe(false);
-    expect(quote.estimatedCostUsd).toBe(SERP_LIVE_COST_PER_PAGE_USD);
+    expect(quote.estimatedCostUsd).toBe(SERP_TOP10_LIVE_COST_USD);
     expect(quote.message).toContain("Le plafond mensuel d'IA ne permet pas de chercher les reformulations");
     expect(quote.message).toContain("0,00 $ restants");
     expect(quote.message).toContain("l'analyse exacte reste possible.");
@@ -661,7 +661,7 @@ describe("getOriginalityQuote : reformulations", () => {
   });
 
   it("le plafond DataForSEO ne juge que la part SERP", async () => {
-    const s = setup({ capUsd: SERP_LIVE_COST_PER_PAGE_USD });
+    const s = setup({ capUsd: SERP_TOP10_LIVE_COST_USD });
     const ok = await getOriginalityQuote("site1", "doc1", withAi(s).deps, { withParaphrase: true });
     expect(ok.block).toBeNull();
     const t = setup({ capUsd: 1 });
@@ -684,7 +684,7 @@ describe("runOriginality : reformulations", () => {
   it("fusionne paraphrases et analyse ; note, niveau et passages inchangés ; coût cumulé SERP + IA", async () => {
     const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
     const w = withAi(s);
-    const total = SERP_LIVE_COST_PER_PAGE_USD + AI_MAX;
+    const total = SERP_TOP10_LIVE_COST_USD + AI_MAX;
     const run = await runOriginality("site1", "doc1", { maxCostUsd: total, withParaphrase: true }, w.deps);
     expect(run.report.paraphrases).toEqual([PARA]);
     expect(run.report.paraphraseAnalysis).toEqual({ checked: true, pairsJudged: 4, costUsd: 0.004, message: null });
@@ -705,12 +705,12 @@ describe("runOriginality : reformulations", () => {
   it("cost_changed : maxCostUsd inférieur au total (409), devis à jour avec aiCostUsd, aucun appel IA ni SERP", async () => {
     const s = setup();
     const w = withAi(s);
-    const err = await errorOf(runOriginality("site1", "doc1", { maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD, withParaphrase: true }, w.deps));
+    const err = await errorOf(runOriginality("site1", "doc1", { maxCostUsd: SERP_TOP10_LIVE_COST_USD, withParaphrase: true }, w.deps));
     expect(err.status).toBe(409);
     expect(codeOf(err)).toBe("cost_changed");
     const extra = (err as OriginalityHttpError).extra as { quote: { aiCostUsd?: number; estimatedCostUsd: number } };
     expect(extra.quote.aiCostUsd).toBe(AI_MAX);
-    expect(extra.quote.estimatedCostUsd).toBeCloseTo(SERP_LIVE_COST_PER_PAGE_USD + AI_MAX, 6);
+    expect(extra.quote.estimatedCostUsd).toBeCloseTo(SERP_TOP10_LIVE_COST_USD + AI_MAX, 6);
     expect(w.analyze).not.toHaveBeenCalled();
     expect(s.transport.calls).toHaveLength(0);
     expect(s.store.rows).toHaveLength(0);
@@ -773,7 +773,7 @@ describe("runOriginality : reformulations", () => {
   it("sans withParaphrase : JSON du relevé identique à celui d'avant, aucun appel à l'IA", async () => {
     const s = setup({ compute: richReport, siteTexts: [siteText("a")] });
     const w = withAi(s);
-    const run = await runOriginality("site1", "doc1", { maxCostUsd: SERP_LIVE_COST_PER_PAGE_USD }, w.deps);
+    const run = await runOriginality("site1", "doc1", { maxCostUsd: SERP_TOP10_LIVE_COST_USD }, w.deps);
     const stored = JSON.parse(s.store.rows[0]!.report) as Record<string, unknown>;
     expect(Object.keys(stored).sort()).toEqual(["copiedWordCount", "failures", "level", "passages", "repeats", "score", "sources", "sourcesCompared", "wordCount"]);
     expect(run.costUsd).toBeCloseTo(0.0021, 6);
@@ -794,7 +794,7 @@ describe("runOriginality : reformulations", () => {
   });
 
   it("402 DataForSEO : la part IA ne compte pas dans la comparaison au plafond SERP", async () => {
-    const s = setup({ capUsd: SERP_LIVE_COST_PER_PAGE_USD });
+    const s = setup({ capUsd: SERP_TOP10_LIVE_COST_USD });
     const w = withAi(s);
     const run = await runOriginality("site1", "doc1", { maxCostUsd: 1, withParaphrase: true }, w.deps);
     expect(run.report.paraphraseAnalysis?.checked).toBe(true);

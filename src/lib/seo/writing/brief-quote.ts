@@ -3,7 +3,7 @@
  *
  * Il réutilise les estimations existantes, sans inventer de tarif :
  * - relevé Google : 0 $ si un relevé de moins de 30 jours est en cache ET qu'aucun nouveau relevé n'est demandé (`refresh`),
- *   sinon le coût d'une page de résultats en direct (`SERP_LIVE_COST_PER_PAGE_USD`, la même estimation que celle du plafond
+ *   sinon le coût d'une page de résultats en direct (`SERP_TOP10_LIVE_COST_USD`, la même estimation que celle du plafond
  *   DataForSEO dans `getSerpTop10`, qui ignore le cache quand `refresh` est demandé) ;
  * - IA : le coût maximal que le client IA estime avant envoi pour son plafond (`estimateMaxCostUsd` : entrée au prix plein,
  *   sortie au plafond de jetons, marge de raisonnement comprise), sur la plus longue demande possible, multiplié par 2 (une réponse
@@ -16,7 +16,7 @@ import { estimateMaxCostUsd } from "@/lib/seo/ai/pricing";
 import { AI_COMPLETE_MAX_ATTEMPTS } from "@/lib/seo/ai/types";
 import { getAiSpend } from "@/lib/seo/ai/spend";
 import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
-import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
+import { SERP_TOP10_LIVE_COST_USD } from "@/lib/seo/keywords-research/cost";
 import { defaultAiPort, type AiPort } from "./ai-port";
 import { BRIEF_MAX_OUTPUT_TOKENS, BRIEF_VARIABLE_USER_MAX_CHARS, buildBriefRequest } from "./brief";
 import { peekSerpTop10, type SerpTopCache } from "./serp-top10";
@@ -81,7 +81,7 @@ export function buildBriefQuote(input: BriefQuoteInput): BriefQuoteView {
   const perCallUsd = estimateMaxCostUsd(input.ai.model, { inputChars: fixedChars + BRIEF_VARIABLE_USER_MAX_CHARS, maxOutputTokens: BRIEF_MAX_OUTPUT_TOKENS });
   const aiUsd = perCallUsd * BRIEF_MAX_AI_CALLS;
   const cached = input.serpCachedAt !== null;
-  const serpUsd = cached ? 0 : SERP_LIVE_COST_PER_PAGE_USD;
+  const serpUsd = cached ? 0 : SERP_TOP10_LIVE_COST_USD;
   // Chaque part est arrondie par excès au centime, comme l'écran l'affiche, et le total est leur somme : les lignes du devis
   // et le montant du bouton suivent la même règle et s'additionnent exactement.
   const totalUsd = Math.max(0.01, Math.round((ceilToCent(aiUsd) + ceilToCent(serpUsd)) * 100) / 100);

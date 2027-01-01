@@ -213,7 +213,17 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
 
 /** URL classée exploitable : écarte toute redirection Google non déballée (ex. `google.com/goto?...`). */
 function sanitizeRankedUrl(url: string | null): string | null {
-  return url && !isGoogleHost(url) ? url : null;
+  return url && !isGoogleRedirectUrl(url) ? url : null;
+}
+
+/** Redirection Google `/goto` ou `/url` seulement : les vraies pages google.* (sites.google.com…) sont conservées. */
+function isGoogleRedirectUrl(url: string): boolean {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return isGoogleHost(hostname) && /^\/(?:goto|url)(?:\/|$)/i.test(pathname);
+  } catch {
+    return isGoogleHost(url); // URL illisible : écartée si elle désigne Google, comme auparavant
+  }
 }
 
 /** Premier résultat naturel du site (domaine ou sous-domaine) : rang et URL ; null si absent du top 100. */

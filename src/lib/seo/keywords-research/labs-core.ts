@@ -66,6 +66,7 @@ export function createCoreLabsClient(runner: LabsRunner, options: { now?: () => 
           os: "windows",
           depth: SERP_OVERVIEW_SIZE,
           resolve_poisoned_results: true,
+          resolve_goto_urls: true,
         },
         estimatedUsd: estimateSerpTop10Cost().usd,
       });

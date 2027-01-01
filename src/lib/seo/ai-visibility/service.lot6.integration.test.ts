@@ -142,7 +142,7 @@ describe("profil de l'internaute (persona)", () => {
     const dto = await runToEnd(site.id);
     expect(calls.map((c) => c.persona)).toEqual(["un patient", "un patient"]);
     const snapshot = JSON.parse((await db.prisma.seoAiVisibilityRun.findUniqueOrThrow({ where: { id: dto.id } })).promptsSnapshot!) as { id: string; persona: string | null }[];
-    expect(snapshot).toEqual([{ id: p.id, text: "Quelle clinique choisir ?", persona: "un patient" }]);
+    expect(snapshot).toEqual([{ id: p.id, text: "Quelle clinique choisir ?", persona: "un patient" , v: 2 }]);
 
     // Reprise : un couple manque, le profil vient de l'instantané et non de l'invite modifiée entre-temps.
     await svc.updatePrompt(site.id, p.id, { persona: "un chirurgien" });

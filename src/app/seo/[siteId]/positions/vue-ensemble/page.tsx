@@ -9,6 +9,7 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { annotationsWindow, loadChartAnnotations } from "@/lib/seo/annotations";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
+import { RANK_METHOD_MARKERS } from "@/lib/seo/rank-method";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
 
 export const metadata: Metadata = { title: "Positions — Vue d'ensemble" };
@@ -32,7 +33,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
     // pour que ce qui vient d'être ajouté reste visible dans la liste.
     loadChartAnnotations(ctx.site.id, annotationsWindow(range)),
   ]);
-  const markers = mergeChartMarkers(taskMarkers, annotationsToChartMarkers(annotations));
+  const markers = mergeChartMarkers(taskMarkers, annotationsToChartMarkers(annotations), RANK_METHOD_MARKERS);
 
   return (
     <div className="min-w-0 space-y-6">

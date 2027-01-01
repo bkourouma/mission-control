@@ -908,13 +908,13 @@ export function createDemoWritingApi(options: { latencyMs?: number; /** Site san
     async quoteOriginality(documentId, opts) {
       await pause();
       find(documentId);
-      if (opts?.withParaphrase) return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.002 + DEMO_PARAPHRASE_COST_USD, siteDocuments: 0, aiCostUsd: DEMO_PARAPHRASE_COST_USD };
-      return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.002, siteDocuments: 0 };
+      if (opts?.withParaphrase) return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.004 + DEMO_PARAPHRASE_COST_USD, siteDocuments: 0, aiCostUsd: DEMO_PARAPHRASE_COST_USD };
+      return { pagesToRead: 10, serpCached: false, estimatedCostUsd: 0.004, siteDocuments: 0 };
     },
     async runOriginality(documentId, request) {
       await pause();
       const doc = find(documentId);
-      const needed = 0.002 + (request.withParaphrase ? DEMO_PARAPHRASE_COST_USD : 0);
+      const needed = 0.004 + (request.withParaphrase ? DEMO_PARAPHRASE_COST_USD : 0);
       if (request.maxCostUsd < needed) throw new ApiError(409, "Le coût de l'analyse a changé : relisez le devis avant de relancer.");
       const wordCount = countWordsInHtml(doc.content);
       const run: OriginalityRun = {

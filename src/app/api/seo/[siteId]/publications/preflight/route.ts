@@ -14,7 +14,6 @@ const preflightBodySchema = z
     url: z.string({ error: URL_REQUIRED }).trim().min(1, URL_REQUIRED).max(2048, "L'adresse de la page est trop longue."),
     includeBlockers: z.boolean().optional().default(true),
     fixesCheckIds: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
-    allowNewPageNotYetInSitemap: z.boolean().optional(),
     recommendationSource: z.string().trim().min(1).max(60).optional(),
   })
   .strict();
@@ -37,9 +36,7 @@ export const POST = apiHandler(async (req: Request, ctx: RouteContext<"/api/seo/
   const target = validatePreflightTargetUrl(site, body.url);
   if (!target.ok) throw new HttpError(400, target.reason);
 
-  const preflight = await runPagePreflight(site, target.url, {
-    allowNewPageNotYetInSitemap: body.allowNewPageNotYetInSitemap,
-  });
+  const preflight = await runPagePreflight(site, target.url);
 
   const blockers = body.includeBlockers
     ? await evaluatePublicationBlockers(site.id, target.url, {

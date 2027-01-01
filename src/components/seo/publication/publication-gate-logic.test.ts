@@ -98,6 +98,40 @@ describe("publication-gate-logic", () => {
     expect(rendered).toContain("Meta description absente");
   });
 
+  it("audit ancien : affiche sa date et son âge, et dit qu'il ne bloque plus ; récent : date seule", () => {
+    const warning = item({ severity: "warning", message: "Titres absents : relevé le 16/12/2026" });
+    const base: PublicationBlockersReport = { blocked: false, blockers: [], warnings: [warning], resolvedByPr: [] };
+    const date = "2026-12-16T12:00:00.000Z";
+    for (const compact of [false, true]) {
+      const stale = html({ ...base, audit: { date, ageDays: 15, stale: true } }, compact);
+      expect(stale).toContain("Dernier audit du site : 16/12/2026 (il y a 15 jours). Il est trop ancien pour bloquer la fusion");
+      expect(stale).toContain("relevé le 16/12/2026");
+    }
+    const fresh = html({ ...base, audit: { date, ageDays: 0, stale: false } });
+    expect(fresh).toContain("Dernier audit du site : 16/12/2026 (aujourd'hui).");
+    expect(fresh).not.toContain("trop ancien");
+    // Aucun constat tiré de l'audit, ou aucun audit : pas de mention.
+    const other = item({ source: "seo_alert", code: "page_error" });
+    expect(html({ ...base, warnings: [other], audit: { date, ageDays: 15, stale: true } })).not.toContain("Dernier audit");
+    expect(html(base)).not.toContain("Dernier audit");
+  });
+
+  it("contrôle non abouti : « à recontrôler » en ambre, jamais « bloquée » ni page cassée", () => {
+    const rendered = html({
+      blocked: true,
+      inconclusive: true,
+      blockers: [item({ source: "preflight", code: "http_status", message: "Le site n'a pas répondu", inconclusive: true })],
+      warnings: [item({ severity: "warning" })],
+      resolvedByPr: [],
+    });
+    expect(rendered).toContain('data-publication-gate="recheck"');
+    expect(rendered).toContain('role="status"');
+    expect(rendered).toContain("page à recontrôler");
+    expect(rendered).toContain("Le site n'a pas répondu");
+    expect(rendered).toContain("1 avertissement complémentaire");
+    expect(rendered).not.toContain("Fusion bloquée");
+  });
+
   it("affiche la mention rassurante quand la PR corrige un problème prod validé sur la prévisualisation", () => {
     const report: PublicationBlockersReport = {
       blocked: false,
@@ -121,7 +155,7 @@ describe("publication-gate-logic", () => {
     expect(rendered).toContain('role="status"');
     expect(rendered).toContain('data-publication-gate="resolved"');
     expect(rendered).toContain("border-ok");
-    expect(rendered).toContain("Corrigé par cette PR — validé sur la prévisualisation");
+    expect(rendered).toContain("Correction prévue par cette PR — site d'essai sans nouvelle erreur");
     expect(rendered).toContain("Canoniques vers une page en noindex");
   });
 
@@ -154,5 +188,29 @@ describe("publication-gate-logic", () => {
       }),
     ).toEqual({ blocked: true, blockers: [item()], warnings: [], resolvedByPr: [] });
     expect(extractPublicationGateReport({ kind: "CODE" })).toBeNull();
+  });
+
+  it("bandeau : annoncé une seule fois (détail, pas les lignes de liste), dit quoi faire, n'affirme pas que la correction est validée", () => {
+    const blocked: PublicationBlockersReport = { blocked: true, blockers: [item()], warnings: [], resolvedByPr: [] };
+    expect(html(blocked)).toContain('role="alert"');
+    expect(html(blocked, true)).not.toContain("role=");
+    for (const compact of [false, true]) expect(html(blocked, compact)).toMatch(/Pour débloquer : .*relancez un audit/);
+
+    const advice = (over: Partial<PublicationBlockersReport>) => buildPublicationGateView({ ...blocked, ...over }).advice;
+    expect(advice({ awaitingPreview: "missing" })).toMatch(/site d'essai.*chat/);
+    expect(advice({ blockers: [item({ source: "preflight", code: "build_failed" })] })).toMatch(/Corrigez la PR/);
+    expect(advice({ inconclusive: true })).toMatch(/Réessayez quand le site répond/);
+    expect(advice({ blocked: false, blockers: [], warnings: [item()] })).toBeNull();
+
+    const resolved = html({ blocked: false, blockers: [], warnings: [], resolvedByPr: [item()] });
+    expect(resolved).not.toMatch(/validé|sont corrigés|est corrigé/);
+    expect(resolved).toContain("le prochain audit le confirmera");
+  });
+
+  it("contrôle impossible : affiché en ambre, sans accuser la page", () => {
+    const rendered = html({ blocked: true, unavailable: true, blockers: [], warnings: [], resolvedByPr: [] }, true);
+    expect(rendered).toContain('data-publication-gate="recheck"');
+    expect(rendered).toContain("Contrôle impossible pour l'instant");
+    expect(rendered).toContain("Réessayez dans une minute");
   });
 });

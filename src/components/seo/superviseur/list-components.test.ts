@@ -281,7 +281,7 @@ describe("ReadyToMergeSection : branche d'intégration", () => {
         },
       }),
     ]);
-    expect(blocked).toContain('role="alert"');
+    expect(blocked).not.toContain('role="alert"'); // seul le bandeau du détail est annoncé
     expect(blocked).toContain('data-publication-gate="blocked"');
     expect(blocked).toContain("Titres absents");
 
@@ -314,7 +314,7 @@ describe("ReadyToMergeSection : branche d'intégration", () => {
       }),
     ]);
     expect(resolved).toContain('data-publication-gate="resolved"');
-    expect(resolved).toContain("Corrigé par cette PR — validé sur la prévisualisation");
+    expect(resolved).toContain("Correction prévue par cette PR");
 
     const wp = render([
       rec({

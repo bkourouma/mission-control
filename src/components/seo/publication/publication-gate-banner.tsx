@@ -16,12 +16,14 @@ export interface PublicationGateBannerProps {
 
 const CONTAINER_TONE: Record<Exclude<PublicationGateTone, "none">, string> = {
   blocked: "border-urgent/50 bg-urgent/10 text-foreground",
+  recheck: "border-high/50 bg-high/10 text-foreground",
   warning: "border-high/50 bg-high/10 text-foreground",
   resolved: "border-ok/50 bg-ok/10 text-foreground",
 };
 
 const TITLE_TONE: Record<Exclude<PublicationGateTone, "none">, string> = {
   blocked: "text-urgent",
+  recheck: "text-high",
   warning: "text-high",
   resolved: "text-ok",
 };
@@ -61,8 +63,9 @@ function ItemList({
 /**
  * Bandeau réutilisable de garde-fou technique avant fusion d'une PR GitHub :
  * - rouge bloquant (`role="alert"`) si `blocked === true` ;
+ * - ambre si la fusion attend un contrôle qui n'a pas pu aboutir (page à recontrôler) ;
  * - ambre informatif si `warnings.length > 0` sans blocage ;
- * - vert rassurant si `resolvedByPr.length > 0` (« Corrigé par cette PR — validé sur la prévisualisation »).
+ * - vert rassurant si `resolvedByPr.length > 0` (correction prévue par la PR).
  */
 export function PublicationGateBanner({ report, compact = false, className }: PublicationGateBannerProps) {
   const view = buildPublicationGateView(report);
@@ -70,11 +73,12 @@ export function PublicationGateBanner({ report, compact = false, className }: Pu
 
   const maxItems = compact ? 3 : undefined;
   const Icon =
-    view.tone === "blocked" ? ShieldAlert : view.tone === "warning" ? AlertTriangle : CheckCircle2;
+    view.tone === "blocked" ? ShieldAlert : view.tone === "resolved" ? CheckCircle2 : AlertTriangle;
 
   return (
     <div
-      role={view.role ?? undefined}
+      // Une liste affiche plusieurs bandeaux et se recharge toute seule : seul celui du détail est annoncé aux lecteurs d'écran.
+      role={compact ? undefined : (view.role ?? undefined)}
       data-publication-gate={view.tone}
       className={cn(
         "min-w-0 space-y-2 rounded-lg border",
@@ -95,7 +99,7 @@ export function PublicationGateBanner({ report, compact = false, className }: Pu
 
       {view.blockers.length > 0 && <ItemList items={view.blockers} maxItems={maxItems} compact={compact} />}
 
-      {view.tone === "blocked" && view.warnings.length > 0 && (
+      {(view.tone === "blocked" || view.tone === "recheck") && view.warnings.length > 0 && (
         <div className="space-y-1 border-t border-border/60 pt-2">
           <p className="text-xs font-medium text-high">
             {view.warnings.length} avertissement{view.warnings.length > 1 ? "s" : ""} complémentaire
@@ -112,6 +116,15 @@ export function PublicationGateBanner({ report, compact = false, className }: Pu
       {view.tone === "resolved" && view.resolvedByPr.length > 0 && (
         <ItemList items={view.resolvedByPr} maxItems={maxItems} compact={compact} />
       )}
+
+      {view.advice && (
+        <p className={cn("break-words", compact ? "text-xs" : "text-sm")}>
+          <span className="font-medium">Pour débloquer : </span>
+          {view.advice}
+        </p>
+      )}
+
+      {view.auditNote && <p className="text-xs break-words text-muted-foreground">{view.auditNote}</p>}
 
       {view.tone !== "resolved" && view.resolvedNote && (
         <div className="flex min-w-0 items-start gap-1.5 border-t border-border/60 pt-2 text-xs text-ok">

@@ -32,7 +32,7 @@ export const CONFIRMER_FUSION_SANS_GARDE_FOU: boolean = false;
 const RESUME_MAX = 400;
 
 /** Motifs distincts (un accord donné pour « absent » ne vaut pas pour « refusé ») : recopie de `MERGE_GUARDRAIL_CODES` (fusion.ts), un test les compare. */
-const CODES_GARDE_FOUS = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE"] as const;
+const CODES_GARDE_FOUS = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE"] as const;
 
 /** Début de commit exigé pour l'épinglage (12 caractères hexadécimaux au moins, ou le commit complet). */
 const COMMIT_EPINGLE_MIN = 12;
@@ -75,6 +75,16 @@ const CODE_REFUS: Record<HumanMergeRefusalCode, ResultatEchec["code"]> = {
   BLOQUE: "INDISPONIBLE",
 };
 
+/** Formes courtes, quand plusieurs garde-fous ne tiennent pas en entier sur la carte : la personne doit voir TOUT ce qu'elle accepte. */
+const GARDE_FOUS_COURTS: Record<MergeGuardrail["code"], string> = {
+  VERIFIER_ABSENT: "aucun verdict du vérificateur",
+  VERIFIER_PERIME: "verdict sur un commit plus ancien",
+  VERIFIER_REFUSE: "REFUS du vérificateur",
+  VERIFIER_KNOWLEDGE: "verdict devenu invalide",
+  SOURCE_EVIDENCE: "preuves du constat absentes ou périmées",
+  PREVIEW_MANQUANTE: "correction non contrôlée sur un site d'essai",
+};
+
 function resumeGardeFous(titre: string, nomSite: string, numero: number, commit7: string, gardeFous: readonly MergeGuardrail[]): string {
   const base = `Fusionner la PR n°${numero} « ${titre} » de ${nomSite} (commit ${commit7}) : ce site partira en ligne.`;
   const passes = gardeFous
@@ -85,12 +95,18 @@ function resumeGardeFous(titre: string, nomSite: string, numero: number, commit7
         case "VERIFIER_REFUSE":
         case "VERIFIER_KNOWLEDGE":
           return `Garde-fou passé : vérificateur (relecture indépendante qui protège d'une erreur de code). ${g.message}`;
+        case "PREVIEW_MANQUANTE":
+          return `Garde-fou passé : site d'essai (il montre que la PR ne casse rien). ${g.message}`;
         case "SOURCE_EVIDENCE":
           return `Garde-fou passé : preuves source (elles garantissent que le constat est réel). ${g.message}`;
       }
     })
     .join(" ");
-  return texteCourt(`${base} ${passes}`, RESUME_MAX);
+  const complet = `${base} ${passes}`;
+  if (gardeFous.length > 1 && complet.length > RESUME_MAX) {
+    return texteCourt(`${base} Garde-fous passés : ${gardeFous.map((g) => GARDE_FOUS_COURTS[g.code]).join(" ; ")}.`, RESUME_MAX);
+  }
+  return texteCourt(complet, RESUME_MAX);
 }
 
 async function nomDuSite(ctx: Pick<ContexteEvaluation, "prisma">, siteId: string): Promise<string> {

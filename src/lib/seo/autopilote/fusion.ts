@@ -28,6 +28,7 @@ import {
   evaluateRecommendationPublicationGate,
   formatPublicationBlockersMessage,
 } from "../publication/recommendation-gate";
+import type { PublicationBlockersReport } from "../publication/types";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub, type AutopilotStepDeps } from "./ports";
 import {
@@ -390,6 +391,59 @@ async function journalBlock(run: Run, cand: Candidate, decision: Blocked, messag
   if (decision.attention) await raiseAttention(run, cand, decision.attention, decision.rule, message);
 }
 
+/** Blocage continu par un problème de la page au-delà duquel une personne est appelée. */
+export const PUBLICATION_BLOCK_ATTENTION_MS = 3 * 86_400_000;
+/** Écart maximal entre deux lignes du journal (une par jour UTC) pour que le blocage soit considéré comme continu. */
+const PUBLICATION_BLOCK_GAP_MS = 2 * 86_400_000;
+
+/** Début du blocage continu en cours d'après le journal (`now` s'il commence). Une attente levée remet le compteur à zéro. */
+async function publicationBlockedSince(recommendationId: string, now: Date): Promise<Date> {
+  const rule: AutopilotRule = "PUBLICATION_BLOCKED";
+  const cleared = await prisma.autopilotEvent.findFirst({ where: { recommendationId, rule, type: "ATTENTION_CLEARED" }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+  const rows = await prisma.autopilotEvent.findMany({
+    where: { recommendationId, rule, type: "MERGE_BLOCKED", createdAt: { lte: now, ...(cleared ? { gt: cleared.createdAt } : {}) } },
+    orderBy: { createdAt: "desc" },
+    take: 10,
+    select: { createdAt: true },
+  });
+  let since = now;
+  for (const { createdAt } of rows) {
+    if (since.getTime() - createdAt.getTime() > PUBLICATION_BLOCK_GAP_MS) break;
+    since = createdAt;
+  }
+  return since;
+}
+
+/**
+ * Journalise un blocage par un problème de la page : une ligne par jour UTC et par RECOMMANDATION (celui d'une PR n'en cache pas un
+ * autre). Après trois jours sans interruption, une personne est appelée, une seule fois.
+ */
+async function journalPublicationBlock(run: Run, cand: Candidate, message: string): Promise<void> {
+  const { now } = run.ctx;
+  const rule: AutopilotRule = "PUBLICATION_BLOCKED";
+  const base = { siteId: cand.info.siteId, recommendationId: cand.rec.id, rule, prUrl: cand.rec.prUrl };
+  const since = await publicationBlockedSince(cand.rec.id, now);
+  if (!(await hasEventSince({ recommendationId: cand.rec.id, type: "MERGE_BLOCKED", rule, since: startOfUtcDay(now) }))) {
+    await recordEvent({ ...base, type: "MERGE_BLOCKED", severity: "INFO", message }, now);
+  }
+  if (now.getTime() - since.getTime() < PUBLICATION_BLOCK_ATTENTION_MS) return;
+  await raiseAttention(run, cand, rule, rule, `Bloquée depuis le ${since.toLocaleDateString("fr-FR", { timeZone: "UTC" })}. ${message}`);
+}
+
+/**
+ * Garde-fou de publication au moment de fusionner. Une PR correctrice n'est admise que grâce à son site d'essai, dont l'état enregistré
+ * n'est pas remis à zéro quand la PR reçoit un commit : on vérifie donc que le commit de tête fait partie de la branche d'intégration
+ * testée. Sinon, le site d'essai est tenu pour périmé.
+ */
+async function publicationGateFor(run: Run, rec: Recommendation, info: SiteRepoInfo, headSha: string): Promise<PublicationBlockersReport | null> {
+  const { now } = run.ctx;
+  const gate = await evaluateRecommendationPublicationGate(rec, { now });
+  if (!gate?.reliesOnPreview) return gate;
+  const branch = rec.integrationBranch?.trim();
+  if (branch && (await run.github.isCommitInBranch(info.repo, { sha: headSha, branch }))) return gate;
+  return evaluateRecommendationPublicationGate(rec, { now, previewOutdated: true });
+}
+
 // ── Candidats ────────────────────────────────────────────────
 
 /** Recommandations CODE prêtes à fusionner, groupées par dépôt, la plus ancienne d'abord. Un site sans dépôt relié est ignoré. */
@@ -544,6 +598,16 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
       state = { ...state, attentionReason: null };
       await recordEvent({ type: "ATTENTION_CLEARED", siteId: info.siteId, recommendationId: rec.id, message: "Le motif d'attente de la fusion a disparu.", prUrl: rec.prUrl }, now);
     }
+  } else if (state?.attentionReason === "PUBLICATION_BLOCKED" && token) {
+    live = await run.github.getPullRequest(info.repo, prNumber);
+    if (live?.state === "OPEN" && !(await publicationGateFor(run, rec, info, live.headSha))?.blocked) {
+      await clearAttention(rec.id);
+      state = { ...state, attentionReason: null };
+      await recordEvent(
+        { type: "ATTENTION_CLEARED", siteId: info.siteId, recommendationId: rec.id, rule: "PUBLICATION_BLOCKED", message: "Plus aucun problème de la page ne bloque la fusion : l'attente est levée.", prUrl: rec.prUrl },
+        now,
+      );
+    }
   }
 
   const counters: Counters = {
@@ -614,14 +678,6 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     await journalBlock(run, cand, { merge: false, rule: "VERIFIER_REQUIRED", message: editorialProblem, attention: null }, `${editorialProblem} (PR n°${prNumber})`);
     return false;
   }
-  if (rec.pageUrl) {
-    const publicationGate = await evaluateRecommendationPublicationGate(rec);
-    if (publicationGate?.blocked) {
-      const message = formatPublicationBlockersMessage(publicationGate, prNumber);
-      await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message, attention: null }, message);
-      return false;
-    }
-  }
   let protectedViolations: string[];
   try {
     protectedViolations = findProtectedPathViolations(flattenPaths(live.files), policy.protectedPaths);
@@ -636,6 +692,12 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     let message = `${decision.message} (PR n°${prNumber})`;
     if (decision.rule === "DEPLOY_UNHEALTHY" && !health.healthy) message += ` ${health.detail}`;
     await journalBlock(run, cand, decision, message);
+    return false;
+  }
+  // En dernier : un conflit ou des contrôles en échec sont signalés pour ce qu'ils sont, jamais cachés par un problème de la page.
+  const publicationGate = await publicationGateFor(run, rec, info, decision.headSha);
+  if (publicationGate?.blocked) {
+    await journalPublicationBlock(run, cand, formatPublicationBlockersMessage(publicationGate, prNumber));
     return false;
   }
   return mergeNow(run, cand, policy, decision.headSha);
@@ -823,8 +885,9 @@ export const HUMAN_MERGE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN",
 /**
  * Motifs distincts : une confirmation donnée pour l'un ne vaut jamais pour un autre (« aucun verdict » ne couvre pas un REFUS rendu ensuite).
  * ABSENT : aucun verdict pour ce commit ; PERIME : verdict sur un autre commit ; REFUSE : le vérificateur a refusé ce commit.
+ * PREVIEW_MANQUANTE : la PR corrige un problème de la page, mais aucun site d'essai ne l'a contrôlée pour ce commit.
  */
-export const MERGE_GUARDRAIL_CODES = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE"] as const;
+export const MERGE_GUARDRAIL_CODES = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE"] as const;
 export type MergeGuardrailCode = (typeof MERGE_GUARDRAIL_CODES)[number];
 
 /** Longueur minimale d'un début de commit pour l'épinglage d'une fusion (12 caractères hexadécimaux ou le commit complet). */
@@ -901,10 +964,23 @@ const refuse = (code: HumanMergeRefusalCode, message: string): HumanMergeAssessm
  * attendue, branche de dépôt et non d'un fork, chemins protégés (et liens symboliques), qualification et étendue du site, plan éditorial, fusion ou
  * déploiement précédent non terminé, jeton de fusion présent. Ignorés (ils ne gouvernent que la fusion SANS personne) : interrupteur des fusions
  * automatiques, suspension du site, autopilote coupé, plafond de fusions par jour. Verdict du vérificateur et preuves source : s'ils manquent, la
- * fusion reste possible mais la liste `guardrails` n'est pas vide (l'appelant doit alors obtenir l'accord explicite de la personne).
+ * fusion reste possible mais la liste `guardrails` n'est pas vide (l'appelant doit alors obtenir l'accord explicite de la personne). De même
+ * pour une PR correctrice à laquelle il ne manque qu'un site d'essai à jour. Les autres problèmes ouverts de la page bloquent toujours.
+ * Ne lève jamais : une lecture impossible (base, GitHub) est un refus.
  * Aucune écriture dans le journal, aucune attention posée (hors preuves, que le service des preuves met à jour à la lecture).
  */
 export async function assessRecommendationMerge(recommendationId: string, deps: HumanMergeDeps): Promise<HumanMergeAssessment> {
+  try {
+    return await assessMerge(recommendationId, deps);
+  } catch (err) {
+    console.error(`Examen de la fusion impossible : ${messageOf(err).slice(0, 300)}`);
+    return refuse("BLOQUE", CHECK_IMPOSSIBLE);
+  }
+}
+
+const CHECK_IMPOSSIBLE = "Contrôle impossible pour l'instant : réessayez dans une minute. Rien n'a été fusionné.";
+
+async function assessMerge(recommendationId: string, deps: HumanMergeDeps): Promise<HumanMergeAssessment> {
   const run = humanRun(deps);
   const { now } = run.ctx;
   const rec = await getRecommendation(recommendationId);
@@ -959,11 +1035,9 @@ export async function assessRecommendationMerge(recommendationId: string, deps: 
   if (extent) return refuse("BLOQUE", `${extent} : fusion refusée.`);
   const editorial = await editorialPullRequestProblem(rec, info.repo, live, now, { github: { token: mergeToken(run.env) } });
   if (editorial) return refuse("BLOQUE", `${editorial} Fusion refusée.`);
-  if (rec.pageUrl) {
-    const publicationGate = await evaluateRecommendationPublicationGate(rec);
-    if (publicationGate?.blocked) {
-      return refuse("BLOQUE", formatPublicationBlockersMessage(publicationGate, prNumber));
-    }
+  const publicationGate = await publicationGateFor(run, rec, info, live.headSha);
+  if (publicationGate?.blocked && !publicationGate.awaitingPreview) {
+    return refuse("BLOQUE", formatPublicationBlockersMessage(publicationGate, prNumber));
   }
   if (await hasMergeInFlight(info.siteId, now, rec.id)) return refuse("BLOQUE", "Une autre fusion de ce site n'est pas encore en ligne et contrôlée : attendez qu'elle le soit.");
   const health = await run.github.getDefaultBranchHealth(info.repo);
@@ -973,6 +1047,10 @@ export async function assessRecommendationMerge(recommendationId: string, deps: 
 
   // Garde-fous franchissables, avec l'accord explicite de la personne.
   const guardrails: MergeGuardrail[] = [];
+  if (publicationGate?.awaitingPreview) {
+    const why = publicationGate.awaitingPreview === "outdated" ? "son site d'essai porte sur un commit plus ancien" : "aucun site d'essai n'a contrôlé cette version";
+    guardrails.push({ code: "PREVIEW_MANQUANTE", message: `La PR doit corriger un problème de la page, mais ${why}.` });
+  }
   if (!isVerdictUsable(state, live.headSha)) {
     const refused = !!state && state.verifyState === "DONE" && state.verifyVerdict === "REFUS" && state.verifiedHeadSha === live.headSha;
     const stale = !!state && state.verifyState === "DONE" && !!state.verifiedHeadSha && state.verifiedHeadSha !== live.headSha;
@@ -1030,10 +1108,18 @@ export async function mergeRecommendationNow(
   }
   const run = humanRun(deps);
   run.human = { ignoredGuardrails: assessment.guardrails.map((g) => g.message), result: null };
-  const rec = await getRecommendation(recommendationId);
-  const info = await findSiteRepo(assessment.siteId).catch(() => null);
+  let rec: Recommendation | null;
+  let info: SiteRepoInfo | null;
+  let policy: EffectiveAutopilotPolicy;
+  try {
+    rec = await getRecommendation(recommendationId);
+    info = await findSiteRepo(assessment.siteId);
+    policy = await loadEffectivePolicy(assessment.siteId);
+  } catch (err) {
+    console.error(`Fusion demandée impossible : ${messageOf(err).slice(0, 300)}`);
+    return { merged: false, code: "BLOQUE", message: CHECK_IMPOSSIBLE };
+  }
   if (!rec || !info) return { merged: false, code: "BLOQUE", message: "La recommandation ou son dépôt a changé : rien n'a été fusionné." };
-  const policy = await loadEffectivePolicy(info.siteId);
   try {
     await mergeNow(run, { rec, info }, policy, assessment.headSha);
   } catch (err) {

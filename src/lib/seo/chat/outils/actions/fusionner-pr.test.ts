@@ -77,6 +77,7 @@ function installerGithub(pr: PullRequestLive | null = liveOk()) {
     closePullRequest: vi.fn(),
     createFilePullRequest: vi.fn(),
     getDefaultBranch: vi.fn(async () => "master"),
+    isCommitInBranch: vi.fn(async () => true),
     findOpenPullRequestsByHeadPrefix: vi.fn(async () => []),
   };
   mod.definirDependancesFusionPourTests({ github: fns as unknown as AutopilotGithub, env: ENV });
@@ -423,6 +424,28 @@ describe("fusionner_pr : garde-fous (verdict du vérificateur, preuves source)",
     const ev = await evaluerConfirmation(outilChat, ent(reco.id, { commitAttendu: SHA.slice(0, 12), gardeFousAcceptes: ["SOURCE_EVIDENCE"] }) as never, ctx());
     expect(ev.confirmer).toBe(true);
     expect(ev.resume).toMatch(/preuves source/);
+  });
+
+  it("PR correctrice sans site d'essai, en plus d'un refus et de preuves périmées : la carte nomme les trois garde-fous", async () => {
+    const site = await mkSite();
+    const vieux = new Date(NOW.getTime() - 8 * 86_400_000);
+    const pageUrl = `https://${site.domain}/`;
+    const audit = await prisma().siteAudit.create({ data: { siteId: site.id, status: "SUCCESS", trigger: "MANUAL", startedAt: vieux, finishedAt: vieux } });
+    const page = await prisma().auditPage.create({ data: { auditId: audit.id, url: pageUrl, statusCode: 200 } });
+    await prisma().auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId: "title-missing", severity: "ERROR" } });
+    const reco = await mkReco(site.id, { source: "AUDIT", sourceRef: "title-missing", pageUrl, title: "Titre très long ".repeat(12) }, { verifyVerdict: "REFUS" });
+    const { ensureRecommendationEvidence } = await import("@/lib/seo/operations/preuves");
+    await ensureRecommendationEvidence(reco.id, vieux);
+    installerGithub();
+    const codes = ["PREVIEW_MANQUANTE", "VERIFIER_REFUSE", "SOURCE_EVIDENCE"];
+    const avant = await evaluerConfirmation(outilChat, ent(reco.id) as never, ctx());
+    for (const code of codes) expect(avant.refus?.message).toContain(code);
+    const ev = await evaluerConfirmation(outilChat, ent(reco.id, { commitAttendu: SHA.slice(0, 12), gardeFousAcceptes: codes }) as never, ctx());
+    expect(ev.confirmer).toBe(true);
+    expect(ev.resume).toMatch(/site d'essai/);
+    expect(ev.resume).toMatch(/REFUS/);
+    expect(ev.resume).toMatch(/preuves/);
+    expect(ev.resume.length).toBeLessThanOrEqual(400);
   });
 
   it("cas normal : commitAttendu facultatif, mais refus s'il ne correspond pas au commit courant", async () => {

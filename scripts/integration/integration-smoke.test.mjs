@@ -908,4 +908,40 @@ describe("PR-5 : sonde locale complète contre serveur HTTP mock", () => {
     expect(cappedReport.errors).toBe(0);
     expect(probedExtra).toBe(MAX_HREFLANG_TARGETS);
   });
+
+  it("robots.txt avec Sitemap en URL de production + chemin avec query string et slash final (/guide/?page=2)", async () => {
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\nSitemap: https://prod.exemple.test/sitemap-index.xml\n");
+        return;
+      }
+      if (url.pathname === "/sitemap-index.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(
+          `<?xml version="1.0"?><urlset><url><loc>https://prod.exemple.test/</loc></url><url><loc>https://prod.exemple.test/guide?page=2</loc></url></urlset>`,
+        );
+        return;
+      }
+      if (url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: "https://prod.exemple.test/" }));
+        return;
+      }
+      if (url.pathname === "/guide/" && url.search === "?page=2") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: "https://prod.exemple.test/guide?page=2" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/", "/guide/?page=2"] });
+    expect(report.sitemap).toMatchObject({ ok: true, urlCount: 2 });
+    expect(report.issues).toEqual([]);
+    expect(report.errors).toBe(0);
+    expect(verdictFor(report).verdict).toBe("READY_TO_MERGE");
+  });
 });

@@ -69,9 +69,9 @@ export async function extractFixedCheckIds(
   return [...found];
 }
 
-/** Vrai si la prévisualisation locale autorise la levée d'un constat d'audit prod corrigé par cette PR. */
+/** Vrai uniquement si la prévisualisation locale (`smoke.mjs`) est confirmée verte (`PREVIEW_READY`). */
 export function isPreviewGreenForAuditFix(integrationState: IntegrationState | null | undefined): boolean {
-  return integrationState === "PREVIEW_READY" || integrationState === null || integrationState === undefined;
+  return integrationState === "PREVIEW_READY";
 }
 
 /**
@@ -87,6 +87,7 @@ export async function evaluateRecommendationPublicationGate(
 
   const fixesCheckIds = await extractFixedCheckIds(rec);
   const previewFailed = rec.integrationState === "PREVIEW_FAILED";
+  const buildFailed = rec.integrationState === "BUILD_FAILED";
   const allowAuditFix =
     rec.source === "AUDIT" && fixesCheckIds.length > 0 && isPreviewGreenForAuditFix(rec.integrationState);
 
@@ -98,11 +99,14 @@ export async function evaluateRecommendationPublicationGate(
       : { recommendationSource: rec.source },
   );
 
-  if (previewFailed) {
+  if (previewFailed || buildFailed) {
+    const fallbackMessage = buildFailed
+      ? "La construction ou le démarrage de la prévisualisation locale de cette PR a échoué."
+      : "La prévisualisation locale (smoke) de cette PR est en échec.";
     const previewMsg =
       rec.lastError && rec.lastError.startsWith(INTEGRATION_ERROR_PREFIX)
         ? maskAndClip(rec.lastError, 300)
-        : "La prévisualisation locale (smoke) de cette PR est en échec.";
+        : fallbackMessage;
     return {
       blocked: true,
       blockers: [
@@ -110,7 +114,7 @@ export async function evaluateRecommendationPublicationGate(
         {
           source: "preflight",
           severity: "error",
-          code: "preview_failed",
+          code: buildFailed ? "build_failed" : "preview_failed",
           message: previewMsg,
           pageUrl,
         },

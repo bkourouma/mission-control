@@ -429,7 +429,8 @@ describe("classifySerpCheck & maxConfirmPerSiteWeek", () => {
     expect(depthReadOf(serp())).toBe(100);
     expect(depthReadOf(serp({ organic: organic(88), pagesCount: 10 }))).toBe(100);
     expect(depthReadOf(serp({ organic: organic(88), pagesCount: 9 }))).toBe(88);
-    expect(depthReadOf(serp({ organic: organic(88), pagesCount: 10, statusCode: 40106 }))).toBe(88);
+    expect(depthReadOf(serp({ organic: organic(88), pagesCount: 10, statusCode: 40106 }))).toBe(79);
+    expect(depthReadOf(serp({ organic: organic(60), pagesCount: 10, statusCode: 40106 }))).toBe(60);
     expect(depthReadOf(serp({ organic: organic(18), pagesCount: 10 }))).toBe(18);
     expect(depthReadOf(serp({ organic: [] }))).toBeNull();
   });
@@ -444,6 +445,13 @@ describe("classifySerpCheck & maxConfirmPerSiteWeek", () => {
     expect(run(18, 35, { burst: { droppedToNullCount: 9, previousRankedCount: 10 } })).toMatchObject({ status: "OK", statusReason: "truncated_serp" });
     expect(run(48, 6, { isConfirmation: true })).toMatchObject({ status: "SUSPECT", statusReason: "truncated_serp", confirmStatus: "EXPIRED", confirmedAt: null });
     expect(run(80, 6, { isConfirmation: true })).toMatchObject({ status: "OK", statusReason: "confirmed_null", confirmStatus: "CONFIRMED" });
+  });
+
+  it("réponse partielle (40106) de 85 résultats : n'établit jamais une absence", () => {
+    const parsed = serp({ organic: serp().organic.slice(0, 85), resolvedOrganicCount: 85, gotoCount: 0, gotoRatio: 0, pagesCount: 10, statusCode: 40106 });
+    const previousOk = { position: 5, checkedAt: PREV_WEEK };
+    expect(classifySerpCheck({ parsed, position: null, url: null, previousOk, now: NOW, isConfirmation: true })).toMatchObject({ status: "SUSPECT", statusReason: "truncated_serp", confirmStatus: "EXPIRED" });
+    expect(classifySerpCheck({ parsed, position: null, url: null, previousOk, now: NOW })).toMatchObject({ status: "SUSPECT", statusReason: "truncated_serp", confirmStatus: "PENDING" });
   });
 
   it("salve : un ancien rang au-delà de 50 n'est pas confirmé, sauf mot-clé prioritaire", () => {

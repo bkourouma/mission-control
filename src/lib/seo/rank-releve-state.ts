@@ -122,6 +122,7 @@ export function resolveRuns(input: ResolveRunsInput): ReleveRun[] {
       } else if (lastDone) {
         state = "done";
         checkedAt = lastDone.checkedAt;
+        message = lastDone.message ?? null;
         eventDates.push(new Date(lastDone.at).getTime());
       } else if (now.getTime() - requestedAt < RUN_GRACE_MS) {
         state = "running";

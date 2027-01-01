@@ -43,6 +43,8 @@ export interface FakeDataForSeoOptions {
   /** Réponse complète sur mesure (prioritaire sur `rankFor`). */
   serpFor?: (task: FakeTask) => FakeSerpSpec;
   costPerTask?: number;
+  /** Vrai : une tâche en échec (code d'erreur) reste dans tasks_ready après lecture. */
+  failedStayReady?: boolean;
   /** Date de la réponse SERP d'une tâche (format DataForSEO « AAAA-MM-JJ hh:mm:ss +00:00 ») ; défaut : 2026-10-21 10:00:00 UTC. */
   datetimeFor?: (task: FakeTask) => string;
 }
@@ -210,8 +212,10 @@ export function createFakeDataForSeo(options: FakeDataForSeoOptions = {}): FakeD
       }
       const task = tasks.find((t) => t.id === decodeURIComponent(m[1]!));
       if (!task) return { status: 200, json: { status_code: 20000, tasks: [{ id: m[1], status_code: 40400, result: null }] } };
-      task.read = true;
-      return ok([buildSerpTaskResponse(task, options.serpFor ? options.serpFor(task) : defaultSpec(task), options.datetimeFor?.(task))]);
+      const spec = options.serpFor ? options.serpFor(task) : defaultSpec(task);
+      const failed = spec.statusCode !== undefined && ![20000, 40102, 40106].includes(spec.statusCode);
+      task.read = !(failed && options.failedStayReady);
+      return ok([buildSerpTaskResponse(task, spec, options.datetimeFor?.(task))]);
     }
     return { status: 404, json: { status_code: 40400, tasks: [] } };
   };

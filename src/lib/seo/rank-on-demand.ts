@@ -247,7 +247,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag) || pendingTags.has(c.confirmTag)) {
         refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending, c.key.device);
         candidates.splice(i, 1);
-      } else if (recent.has(keyString(c.key)) || outcomes.get(c.tag)?.expired === false) {
+      } else if (recent.has(keyString(c.key)) || outcomes.get(c.tag)?.noResult === false) {
         refuse(c.keywordId, c.query, "recent", MESSAGES.recent, c.key.device);
         candidates.splice(i, 1);
       }

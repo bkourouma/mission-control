@@ -19,7 +19,8 @@
  *   à ce lieu sont évaluées pour les baisses à confirmer (sinon toutes, comme le repli des alertes) ;
  * - quand le plafond de lecture est atteint, ce sont les semaines les plus ANCIENNES qui sautent (`releves.tronque`).
  */
-import { READABLE_CHECK, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
+import { MAX_WEEK_GAP_DAYS, provenPosition, unmeasuredBeyond, weekGapDays, type RankReading } from "@/lib/seo/alerts/decline-runs";
+import { READABLE_CHECK, isAwaitingConfirmation, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
 import { hasStraddlingComparison, RANK_METHOD_WARNING, straddlesRankBreak } from "@/lib/seo/rank-method";
 import { z } from "zod";
 import { assessDecline, leftTop10, lostAtLeast, type RankPair } from "@/lib/seo/alerts/rank-rules";
@@ -122,14 +123,17 @@ async function lireMotsCles(prisma: ContexteOutil["prisma"], siteId: string, sta
 interface LectureReleves {
   /** Du plus ancien au plus récent. */
   releves: Releve[];
+  /** Relevés jugés par les règles de baisse, comme les alertes : les non mesurés restent, ceux en attente de confirmation sortent. */
+  pourBaisses: Releve[];
   /** Semaine courante de chaque appareil (règle des alertes), `null` si aucun relevé. */
   semaineCourante: Record<Appareil, string | null>;
   tronque: boolean;
 }
 
 /** Relevés exploitables (un relevé sans position dont la page de résultats n'a pas été lue est ignoré, comme les alertes). */
-async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, motsCles: readonly MotCle[], depuisSemaine: string, appareil: Appareil | null): Promise<LectureReleves> {
+async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, motsCles: readonly MotCle[], depuisSemaine: string, appareil: Appareil | null, maintenant: Date): Promise<LectureReleves> {
   const sortie: Releve[] = [];
+  const pourBaisses: Releve[] = [];
   const semaineCourante: Record<Appareil, string | null> = { desktop: null, mobile: null };
   let tronque = false;
   for (let i = 0; i < motsCles.length; i += MOTS_CLES_ID_PAR_REQUETE) {
@@ -160,17 +164,26 @@ async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, mots
       take: reste + 1,
     });
     if (lignes.length > reste) tronque = true;
-    for (const l of lignes.slice(0, reste)) if (estAppareil(l.device) && measureCheck(l) !== "unknown") sortie.push({ ...l, device: l.device });
+    for (const l of lignes.slice(0, reste)) {
+      if (!estAppareil(l.device)) continue;
+      const releve = { ...l, device: l.device };
+      if (measureCheck(l) !== "unknown") sortie.push(releve);
+      if (!isAwaitingConfirmation(l, maintenant)) pourBaisses.push(releve);
+    }
   }
   // Ordre chronologique pour le calcul (à semaine égale, le relevé le plus récent en dernier : il l'emporte dans `construireSeries`).
-  sortie.sort((a, b) => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : a.checkedAt.getTime() - b.checkedAt.getTime()));
-  return { releves: sortie, semaineCourante, tronque };
+  const chronologique = (a: Releve, b: Releve): number => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : a.checkedAt.getTime() - b.checkedAt.getTime());
+  sortie.sort(chronologique);
+  pourBaisses.sort(chronologique);
+  return { releves: sortie, pourBaisses, semaineCourante, tronque };
 }
 
 /** Bloc `releves` de la donnée : dit à l'IA si l'historique ancien est incomplet. */
 function infoLecture(lecture: LectureReleves): { tronque: boolean; lus: number; plafond: number } {
   return { tronque: lecture.tronque, lus: lecture.releves.length, plafond: RELEVES_LUS_MAX };
 }
+
+const cleSerie = (s: Serie): string => `${s.motCle.id}|${s.device}|${s.locationCode}`;
 
 function construireSeries(motsCles: readonly MotCle[], releves: readonly Releve[]): Serie[] {
   const parId = new Map(motsCles.map((m) => [m.id, m]));
@@ -221,12 +234,26 @@ function avertissementMethode(aCheval: boolean): { avertissementMethode?: string
 
 // ── Baisses à confirmer ───────────────────────────────────────
 
+/** Relevé mesuré le plus récent avant le courant (comme `loadRankData`, un relevé non mesuré ne sert pas de comparaison). */
+function precedentDe(serie: Serie): Releve | null {
+  return [...serie.releves].reverse().slice(1).find((r) => measureCheck(r) !== "unknown") ?? null;
+}
+
+/**
+ * Mêmes champs que `loadRankData` (`alerts/rank-data.ts`, qui ouvre la base au chargement et n'est donc pas importé ici) :
+ * un test compare les deux conclusions.
+ */
+function lectureDe(r: Releve, maintenant: Date): RankReading {
+  return { weekStart: r.weekStart, position: r.position, status: r.status as RankReading["status"], weak: isWeakCheck(r, maintenant), depthRead: r.depthRead };
+}
+
 /** Paire de règle d'alerte : relevés courant et précédent d'une série + relevés de l'autre appareil (même lieu). */
-function pairePour(serie: Serie, autre: Serie | undefined): RankPair | null {
-  const hist = [...serie.releves].reverse();
-  const courant = hist[0];
+function pairePour(serie: Serie, autre: Serie | undefined, maintenant: Date): RankPair | null {
+  const courant = serie.releves[serie.releves.length - 1];
   if (!courant) return null;
-  const precedent = hist[1] ?? null;
+  const anterieur = precedentDe(serie);
+  const precedent = anterieur && weekGapDays(courant.weekStart, anterieur.weekStart) <= MAX_WEEK_GAP_DAYS ? anterieur : null;
+  const lectures = (releves: readonly Releve[]): RankReading[] => [...releves].reverse().filter((r) => r.weekStart <= courant.weekStart).map((r) => lectureDe(r, maintenant));
   return {
     keywordId: serie.motCle.id,
     query: serie.motCle.query,
@@ -239,8 +266,12 @@ function pairePour(serie: Serie, autre: Serie | undefined): RankPair | null {
     position: courant.position,
     previousPosition: precedent?.position ?? null,
     url: courant.url,
-    history: hist.slice(0, 4).map((r) => ({ weekStart: r.weekStart, position: r.position })),
-    otherDevice: autre ? [...autre.releves].reverse().filter((r) => r.weekStart <= courant.weekStart).slice(0, 4).map((r) => ({ weekStart: r.weekStart, position: r.position })) : [],
+    status: courant.status as RankPair["status"],
+    confirmStatus: courant.confirmStatus as RankPair["confirmStatus"],
+    weak: isWeakCheck(courant, maintenant),
+    depthRead: courant.depthRead,
+    history: lectures(serie.releves),
+    otherDevice: lectures(autre?.releves ?? []),
   };
 }
 
@@ -253,7 +284,7 @@ function lieuAttendu(motCle: MotCle, lieuSite: number): number {
  * Séries dont une baisse (chute d'au moins `places` places, ou sortie du top 10) attend un second relevé pour être confirmée.
  * Comme les alertes : seule la semaine courante de l'appareil compte, et le lieu attendu du mot-clé prime quand il a des relevés.
  */
-function seriesAConfirmer(series: readonly Serie[], places: number, semaineCourante: Readonly<Record<Appareil, string | null>>, lieuSite: number): Set<Serie> {
+function seriesAConfirmer(series: readonly Serie[], places: number, semaineCourante: Readonly<Record<Appareil, string | null>>, lieuSite: number, maintenant: Date): Set<Serie> {
   const parMotCleLieu = new Map<string, Serie>();
   const lieuxDuCouple = new Map<string, Set<number>>();
   for (const s of series) {
@@ -269,7 +300,7 @@ function seriesAConfirmer(series: readonly Serie[], places: number, semaineCoura
     const attendu = lieuAttendu(s.motCle, lieuSite);
     if (lieux?.has(attendu) && s.locationCode !== attendu) continue;
     const autre = parMotCleLieu.get(`${s.motCle.id}|${s.device === "mobile" ? "desktop" : "mobile"}|${s.locationCode}`);
-    const paire = pairePour(s, autre);
+    const paire = pairePour(s, autre, maintenant);
     if (!paire) continue;
     if (assessDecline(paire, lostAtLeast(places)).status === "unconfirmed" || assessDecline(paire, leftTop10).status === "unconfirmed") resultat.add(s);
   }
@@ -383,9 +414,11 @@ export const lirePositions = definirOutil({
     const statut = e.statut ?? "TRACKED";
 
     const { motsCles, total: totalMotsCles } = await lireMotsCles(ctx.prisma, site.site.id, statut, null, e.recherche?.trim() || null);
-    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, weekStartOf(new Date(`${depuis}T00:00:00Z`)), e.appareil);
+    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, weekStartOf(new Date(`${depuis}T00:00:00Z`)), e.appareil, ctx.maintenant());
     const toutesSeries = construireSeries(motsCles, lecture.releves);
-    const aConfirmer = seriesAConfirmer(toutesSeries, await placesBaisse(ctx.prisma, site.site.id), lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id));
+    const jugees = seriesAConfirmer(construireSeries(motsCles, lecture.pourBaisses), await placesBaisse(ctx.prisma, site.site.id), lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id), ctx.maintenant());
+    const clesJugees = new Set([...jugees].map(cleSerie));
+    const aConfirmer = new Set(toutesSeries.filter((s) => clesJugees.has(cleSerie(s))));
 
     const filtreLieu = e.lieu?.trim() ?? "";
     const series = toutesSeries.filter((s) => filtreLieu === "" || correspondLieu(s, filtreLieu));
@@ -603,7 +636,7 @@ export const lireHistoriqueMotCle = definirOutil({
     }
 
     const depuis = weekStartOf(new Date(ctx.maintenant().getTime() - semaines * 7 * 86_400_000));
-    const lecture = await lireReleves(ctx.prisma, site.id, motsCles, depuis, e.appareil);
+    const lecture = await lireReleves(ctx.prisma, site.id, motsCles, depuis, e.appareil, ctx.maintenant());
     const series = construireSeries(motsCles, lecture.releves).sort((a, b) =>
       a.motCle.id < b.motCle.id ? -1 : a.motCle.id > b.motCle.id ? 1 : a.device < b.device ? -1 : a.device > b.device ? 1 : a.locationCode - b.locationCode,
     );
@@ -714,14 +747,15 @@ export const lireRelevesAConfirmer = definirOutil({
     const limite = valeurBornee(e.limite, LIMITE_DEFAUT, LIMITE_MAX);
     const { motsCles } = await lireMotsCles(ctx.prisma, site.site.id, "TRACKED", null);
     const depuis = weekStartOf(new Date(ctx.maintenant().getTime() - FENETRE_CONFIRMATION_JOURS * 86_400_000));
-    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, depuis, null);
-    const series = construireSeries(motsCles, lecture.releves);
+    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, depuis, null, ctx.maintenant());
+    const series = construireSeries(motsCles, lecture.pourBaisses);
     const places = await placesBaisse(ctx.prisma, site.site.id);
-    const attente = [...seriesAConfirmer(series, places, lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id))];
+    const attente = [...seriesAConfirmer(series, places, lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id), ctx.maintenant())];
     const lignes = attente
       .map((s) => {
         const actuel = s.releves[s.releves.length - 1] as Releve;
-        const precedent = s.releves[s.releves.length - 2] as Releve;
+        const precedent = precedentDe(s) ?? (s.releves[s.releves.length - 2] as Releve);
+        const auDela = unmeasuredBeyond(actuel);
         return {
           motCleId: s.motCle.id,
           motCle: extrait(s.motCle.query, 120),
@@ -732,7 +766,8 @@ export const lireRelevesAConfirmer = definirOutil({
           semaineAvant: precedent.weekStart,
           positionApres: actuel.position,
           semaineApres: actuel.weekStart,
-          placesPerdues: pos100(actuel.position) - pos100(precedent.position),
+          placesPerdues: auDela === null ? pos100(actuel.position) - pos100(precedent.position) : provenPosition(actuel) - pos100(precedent.position),
+          ...(auDela === null ? {} : { nonMesureAuDela: auDela }),
           page: extrait(actuel.url, 200),
         };
       })
@@ -745,7 +780,7 @@ export const lireRelevesAConfirmer = definirOutil({
         releves: infoLecture(lecture),
         baissesAConfirmer: listeBornee(lignes.slice(0, limite), lignes.length),
         ...avertissementMethode(hasStraddlingComparison(lignes.slice(0, limite).map((l) => [l.semaineAvant, l.semaineApres] as const))),
-        note: "Une baisse sur un seul relevé n'est pas confirmée : attendez le relevé suivant avant de conclure. Chaque ligne vaut pour son appareil et son lieu (appareil, codeLieu, lieu) : ne la généralise pas à l'autre appareil.",
+        note: "Une baisse sur un seul relevé n'est pas confirmée : attendez le relevé suivant avant de conclure. Chaque ligne vaut pour son appareil et son lieu (appareil, codeLieu, lieu) : ne la généralise pas à l'autre appareil. nonMesureAuDela = la page de résultats s'arrête à ce rang : la position est inconnue au-delà (ne dis pas « hors du top 100 ») et placesPerdues est un minimum.",
       },
       lignes.length === 0 ? "Aucune baisse en attente de confirmation" : `${lignes.length} baisse(s) en attente de confirmation`,
     );

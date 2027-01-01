@@ -32,7 +32,7 @@ export const CONFIRMER_FUSION_SANS_GARDE_FOU: boolean = false;
 const RESUME_MAX = 400;
 
 /** Motifs distincts (un accord donné pour « absent » ne vaut pas pour « refusé ») : recopie de `MERGE_GUARDRAIL_CODES` (fusion.ts), un test les compare. */
-const CODES_GARDE_FOUS = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE"] as const;
+const CODES_GARDE_FOUS = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE", "PAGE_EN_ERREUR"] as const;
 
 /** Début de commit exigé pour l'épinglage (12 caractères hexadécimaux au moins, ou le commit complet). */
 const COMMIT_EPINGLE_MIN = 12;
@@ -75,18 +75,20 @@ const CODE_REFUS: Record<HumanMergeRefusalCode, ResultatEchec["code"]> = {
   BLOQUE: "INDISPONIBLE",
 };
 
-/** Formes courtes, quand plusieurs garde-fous ne tiennent pas en entier sur la carte : la personne doit voir TOUT ce qu'elle accepte. */
+/** Formes courtes, quand les garde-fous ne tiennent pas en entier sur la carte : la personne doit voir TOUT ce qu'elle accepte. */
 const GARDE_FOUS_COURTS: Record<MergeGuardrail["code"], string> = {
   VERIFIER_ABSENT: "aucun verdict du vérificateur",
   VERIFIER_PERIME: "verdict sur un commit plus ancien",
   VERIFIER_REFUSE: "REFUS du vérificateur",
   VERIFIER_KNOWLEDGE: "verdict devenu invalide",
   SOURCE_EVIDENCE: "preuves du constat absentes ou périmées",
-  PREVIEW_MANQUANTE: "correction non contrôlée sur un site d'essai",
+  PREVIEW_MANQUANTE: "pas de site d'essai à jour",
+  PAGE_EN_ERREUR: "page encore en erreur",
 };
 
 function resumeGardeFous(titre: string, nomSite: string, numero: number, commit7: string, gardeFous: readonly MergeGuardrail[]): string {
-  const base = `Fusionner la PR n°${numero} « ${titre} » de ${nomSite} (commit ${commit7}) : ce site partira en ligne.`;
+  const baseAvec = (t: string) => `Fusionner la PR n°${numero} « ${t} » de ${nomSite} (commit ${commit7}) : ce site partira en ligne.`;
+  const base = baseAvec(titre);
   const passes = gardeFous
     .map((g) => {
       switch (g.code) {
@@ -97,16 +99,27 @@ function resumeGardeFous(titre: string, nomSite: string, numero: number, commit7
           return `Garde-fou passé : vérificateur (relecture indépendante qui protège d'une erreur de code). ${g.message}`;
         case "PREVIEW_MANQUANTE":
           return `Garde-fou passé : site d'essai (il montre que la PR ne casse rien). ${g.message}`;
+        case "PAGE_EN_ERREUR":
+          return `Garde-fou passé : état de la page. ${g.message}`;
         case "SOURCE_EVIDENCE":
           return `Garde-fou passé : preuves source (elles garantissent que le constat est réel). ${g.message}`;
       }
     })
     .join(" ");
   const complet = `${base} ${passes}`;
-  if (gardeFous.length > 1 && complet.length > RESUME_MAX) {
-    return texteCourt(`${base} Garde-fous passés : ${gardeFous.map((g) => GARDE_FOUS_COURTS[g.code]).join(" ; ")}.`, RESUME_MAX);
+  if (complet.length <= RESUME_MAX) return complet;
+  // Trop long : formes courtes, puis erreurs en ligne et titre de plus en plus abrégés, pour que rien de ce qui est accepté ne soit coupé.
+  const erreurs = gardeFous.flatMap((g) => g.liveErrors ?? []);
+  const courts = `Garde-fous passés : ${gardeFous.map((g) => GARDE_FOUS_COURTS[g.code]).join(" ; ")}.`;
+  for (const erreurMax of [80, 45, 28]) {
+    const reste = erreurs.length > 3 ? ` et ${erreurs.length - 3} autre(s)` : "";
+    const enLigne = erreurs.length ? ` Restent en ligne : ${erreurs.slice(0, 3).map((m) => texteCourt(m, erreurMax)).join(" ; ")}${reste}.` : "";
+    for (const titreMax of [80, 40, 20]) {
+      const court = `${baseAvec(texteCourt(titre, titreMax))} ${courts}${enLigne}`;
+      if (court.length <= RESUME_MAX) return court;
+    }
   }
-  return texteCourt(complet, RESUME_MAX);
+  return texteCourt(`${courts} ${complet}`, RESUME_MAX);
 }
 
 async function nomDuSite(ctx: Pick<ContexteEvaluation, "prisma">, siteId: string): Promise<string> {

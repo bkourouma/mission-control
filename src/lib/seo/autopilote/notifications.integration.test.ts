@@ -87,6 +87,25 @@ describe("alertes d'attention", () => {
     }
   });
 
+  it("20 PR bloquées par leur page au même passage : un seul message par site, envoyé une fois le passage fini", async () => {
+    const at = ago(1);
+    const sites = [await mkSite("Alpha"), await mkSite("Beta")];
+    for (const site of sites) {
+      for (let i = 0; i < 20; i++) await mkState((await mkReco(site.id, { title: `Page ${i}` })).id, { attentionReason: "PUBLICATION_BLOCKED", attentionAt: at });
+    }
+    const out = await n.collectAutopilotAlerts(settings(), ctx);
+    expect(out).toHaveLength(2);
+    const alpha = out.find((a) => a.text.includes("Alpha"))!;
+    expect(alpha.text.split("\n")[0]).toMatch(/Alpha — 20 PR bloquées depuis 3 jours/);
+    expect(alpha.text).toContain("… et 15 autres");
+    expect(alpha.text).toContain(`${APP}/seo/superviseur?site=${sites[0].id}`);
+    // Même passage relu plus tard : même clé, donc pas de second envoi.
+    const later = await n.collectAutopilotAlerts(settings(), { ...ctx, now: new Date(NOW.getTime() + 60_000) });
+    expect(later.map((a) => a.key).sort()).toEqual(out.map((a) => a.key).sort());
+    // Passage peut-être encore en cours : on attend, pour ne pas oublier les PR suivantes.
+    expect(await n.collectAutopilotAlerts(settings(), { ...ctx, now: new Date(at.getTime() + 60_000) })).toEqual([]);
+  });
+
   it("refus du vérificateur : premier motif, masqué et court", async () => {
     const site = await mkSite("Alpha");
     const r = await mkReco(site.id, { title: `Titre ${TOKEN}` });

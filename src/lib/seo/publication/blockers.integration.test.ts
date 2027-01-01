@@ -585,7 +585,7 @@ describe("evaluatePublicationBlockers (SQLite)", () => {
     const paths = ["/tarifs", "https://www.exemple.test/tarifs/", "https://exemple.test/", "https://exemple.test/p/7", "https://exemple.test/absente"];
     const recs = Array.from({ length: 50 }, (_, i) => ({
       id: `r${i}`, siteId: site.id, kind: "CODE" as const, status: "READY_TO_MERGE" as const, source: "IDEA" as const,
-      sourceRef: null, pageUrl: paths[i % paths.length], integrationState: null, lastError: null,
+      sourceRef: null, pageUrl: paths[i % paths.length], integrationState: null, integrationSha: null, lastError: null,
     }));
     const audits = vi.spyOn(db.prisma.siteAudit, "findFirst");
     const scans = vi.spyOn(db.prisma, "$queryRaw");
@@ -599,5 +599,36 @@ describe("evaluatePublicationBlockers (SQLite)", () => {
     for (const rec of recs.slice(0, paths.length)) expect(gates.get(rec.id)).toEqual(await evaluateRecommendationPublicationGate(rec, { now: NOW }));
     expect(recs.slice(0, 5).map((r) => gates.get(r.id)?.blocked)).toEqual([true, true, false, false, false]);
     expect(gates.get("r2")?.warnings.map((w) => w.code)).toEqual(["h1-missing"]);
+  });
+
+  it("page sans réponse prouvée pendant l'audit (403, 429, 503, aucune réponse) : avertissement à recontrôler ; 404 et 500 bloquent", async () => {
+    const cases = [
+      ["page-http-4xx", 403, false],
+      ["page-http-4xx", 429, false],
+      ["page-http-5xx", 503, false],
+      ["page-no-response", null, false],
+      ["sitemap-url-error", 403, false],
+      ["page-http-4xx", 404, true],
+      ["page-http-5xx", 500, true],
+    ] as const;
+    for (const [i, [checkId, statusCode, blocked]] of cases.entries()) {
+      const label = `${checkId} ${statusCode}`;
+      const site = await mkSite(`cas-${i}.test`);
+      const url = `https://cas-${i}.test/tarifs`;
+      const audit = await mkAudit(site.id);
+      const page = await db.prisma.auditPage.create({ data: { auditId: audit.id, url, statusCode } });
+      await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId, severity: "ERROR" } });
+      await db.prisma.seoAlert.create({
+        data: { siteId: site.id, kind: "new_blocking_issue", dedupKey: `k-${i}`, subject: checkId, title: `Nouveau problème : ${checkId}`, detail: JSON.stringify({ items: [{ label: url }] }) },
+      });
+      const report = await blockersMod.evaluatePublicationBlockers(site.id, url, { now: NOW });
+      expect(report.blocked, label).toBe(blocked);
+      const items = blocked ? report.blockers : report.warnings;
+      expect(items.map((x) => x.code), label).toEqual([checkId, `new_blocking_issue:${checkId}`]);
+      for (const x of items) {
+        expect(x.inconclusive, label).toBe(blocked ? undefined : true);
+        if (!blocked) expect(x.message, label).toMatch(/à recontrôler/);
+      }
+    }
   });
 });

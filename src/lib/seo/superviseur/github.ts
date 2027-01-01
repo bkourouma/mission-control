@@ -574,20 +574,6 @@ export async function mergePullRequest(
   return { merged: false, commitSha: null, message: message || `GitHub a refusé la fusion (HTTP ${status}).`, reason: "REFUSED" };
 }
 
-/**
- * Le commit `sha` est-il contenu dans la branche `branch` ? Lecture seule. Faux si la branche ou le commit n'existe pas ; lève
- * `GithubIndisponible` si GitHub ne permet pas de répondre.
- */
-export async function isCommitInBranch(repo: string, opts: { sha: string; branch: string }, deps: GithubDeps = {}): Promise<boolean> {
-  assertRepoOnly(repo);
-  if (!/^[a-f0-9]{40}$/i.test(opts.sha) || !opts.branch.trim()) throw new GithubIndisponible("Comparaison Git invalide.");
-  const { status, json } = await call(`/repos/${repo}/compare/${opts.sha}...${encodeURIComponent(opts.branch)}?per_page=1`, { method: "GET" }, deps);
-  if (status === 404) return false;
-  const relation = status === 200 ? str(obj(json)?.status) : null;
-  if (!relation) throw new GithubIndisponible(`Comparaison de commits illisible (HTTP ${status}).`);
-  return relation === "ahead" || relation === "identical";
-}
-
 /** Commit et date de fusion d'une pull request (`merged` faux si elle n'est pas fusionnée). Lève `GithubIndisponible` si elle est introuvable. */
 export async function getMergeInfo(repo: string, number: number, deps: GithubDeps = {}): Promise<{ merged: boolean; commitSha: string | null; mergedAt: Date | null }> {
   assertRepo(repo, number);

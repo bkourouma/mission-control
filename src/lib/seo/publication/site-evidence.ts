@@ -125,7 +125,7 @@ export async function loadSiteEvidence(site: PreflightSite & { id: string }, tar
             severity: { in: ["ERROR", "WARNING"] },
             OR: [{ pageId: null }, ...(allPageIds.length > 0 ? [{ pageId: { in: allPageIds } }] : [])],
           },
-          select: { checkId: true, pageId: true, severity: true, page: { select: { url: true } } },
+          select: { checkId: true, pageId: true, severity: true, page: { select: { url: true, statusCode: true } } },
           orderBy: { id: "asc" },
         }),
         allPageIds.length > 0

@@ -186,7 +186,8 @@ const MAX_NOTE_CHARS = 300;
  * Fiches d'intégration (listIntegrations) → entrées `integrations` du contrat. Ne garde qu'une fiche FRAÎCHE : verdict valide
  * et chaque PR de `heads` encore présente dans `pullRequests` (même dépôt, même numéro), ouverte, avec le même sha de tête
  * (sinon le lot a changé et l'intégration sera refaite). Une fiche malformée est ignorée sans lever. Tri par dépôt.
- * Clés exactes : repo, branch, verdict, previewUrl? (omise si absente), notes? (omises si vides), pullRequests? (omises si vides).
+ * Clés exactes : repo, branch, verdict, previewUrl? (omise si absente), notes? (omises si vides), pullRequests? et
+ * heads? (omises si vides ; `heads` : commit de tête testé de chaque PR de `pullRequests`, sans quoi le verdict ne prouve rien).
  */
 export function selectIntegrations(entries, pullRequests) {
   const prs = new Map();
@@ -214,6 +215,8 @@ export function selectIntegrations(entries, pullRequests) {
       if (notes.length) entry.notes = notes;
       const numbers = (Array.isArray(e.pullRequests) ? e.pullRequests : []).filter((n) => Number.isInteger(n) && n > 0);
       if (numbers.length) entry.pullRequests = numbers;
+      const tested = numbers.filter((n) => typeof e.heads[n] === "string").map((n) => [String(n), e.heads[n]]);
+      if (tested.length) entry.heads = Object.fromEntries(tested);
       out.push(entry);
     } catch {
       /* fiche illisible : ignorée */

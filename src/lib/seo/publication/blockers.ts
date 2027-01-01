@@ -15,6 +15,9 @@
  *    `resolvedByPr` si la PR est issue d'un audit ;
  *  - l'audit a plus de 14 jours : il passe dans `warnings`, à revérifier.
  *
+ * Un constat « la page ne répond pas » ne bloque que s'il est prouvé : un code passager ou propre à notre robot (403, 429, 503…) ou une
+ * absence de réponse pendant l'audit passe dans `warnings`, non conclu.
+ *
  * Deux règles évitent qu'un problème sans rapport avec la PR bloque tout :
  *  - un problème de portée site n'est qu'un avertissement, sauf `robots-blocks-all` (le site disparaîtrait de Google) ;
  *  - une PR correctrice (issue d'un audit ou d'une alerte) qui corrige au moins un blocage ouvert de la page et dont le site d'essai est
@@ -26,7 +29,7 @@ import { parseAlertDetail } from "@/lib/seo/alerts/types";
 import { getCheck } from "@/lib/seo/audit/checks-catalog";
 import { STRUCTURED_KIND_CHECK, type StructuredKind } from "@/lib/seo/audit/structured-types";
 import { contentHashOfHtml } from "@/lib/seo/originality/fingerprint";
-import { allowedHostsForSite, runPagePreflight, type PreflightOptions } from "./preflight";
+import { allowedHostsForSite, INCONCLUSIVE_PAGE_STATUSES, runPagePreflight, type PreflightOptions } from "./preflight";
 import type { BlockerItem, PreflightCheckId, PreflightReport, PublicationBlockersReport } from "./types";
 import { loadSiteEvidence, siteOriginOf, urlsMatchForSite, type SiteEvidence } from "./site-evidence";
 import { pageUrlParts } from "./url-compare";
@@ -66,7 +69,18 @@ const PAGE_ERROR_CHECKS = ["page-http-4xx", "page-http-5xx", "page-no-response",
 /** Seul problème de portée site qui bloque une mise en ligne. */
 const BLOCKING_SITE_CHECK = "robots-blocks-all";
 /** Recommandations dont la PR répare un problème constaté. */
-const CORRECTIVE_SOURCES: readonly string[] = ["AUDIT", "ALERT"];
+export const CORRECTIVE_SOURCES: readonly string[] = ["AUDIT", "ALERT"];
+
+/** Tout le site est fermé à Google : aucun accord ne permet de passer outre, seule la PR qui le corrige passe. */
+export const isWholeSiteBlock = (item: BlockerItem): boolean =>
+  item.code === BLOCKING_SITE_CHECK || item.code === `new_blocking_issue:${BLOCKING_SITE_CHECK}`;
+
+/** Ce que l'audit a réellement vu quand la réponse de la page ne prouve pas une panne ; null si le constat est prouvé. */
+function unprovenResponse(checkId: string, statusCode: number | null | undefined): string | null {
+  if (!PAGE_ERROR_CHECKS.includes(checkId) || statusCode === undefined) return null;
+  if (statusCode === null) return "aucune réponse pendant l'audit";
+  return INCONCLUSIVE_PAGE_STATUSES.has(statusCode) ? `réponse HTTP ${statusCode}, passagère ou propre à notre robot` : null;
+}
 
 export interface EvaluateBlockersOptions {
   /** Rapport preflight déjà calculé (prioritaire sur `runPreflight`). */
@@ -267,11 +281,16 @@ export async function evaluatePublicationBlockers(
 
   /**
    * Range un constat bloquant enregistré (audit ou alerte d'audit) selon ce qu'on sait de son état actuel. `siteWide` : il touche le
-   * site entier et n'est pas assez grave pour retenir une page.
+   * site entier et n'est pas assez grave pour retenir une page. `unproven` : pourquoi il ne prouve rien.
    */
-  const fileFinding = (item: BlockerItem, checkId: string | null, stale: boolean, siteWide = false): void => {
+  const fileFinding = (
+    item: BlockerItem,
+    checkId: string | null,
+    stale: boolean,
+    { siteWide = false, unproven = null }: { siteWide?: boolean; unproven?: string | null } = {},
+  ): void => {
     if (checkId !== null && declaredFixed(checkId)) {
-      if (!stale && !siteWide) correctsOpenBlocker = true;
+      if (!stale && !siteWide && unproven === null) correctsOpenBlocker = true;
       pushUnique(resolvedByPr, { ...item, ignoredByFix: true });
     } else if (checkId !== null && recheckedAndGreen(ownPreflight, checkId)) {
       if (opts.recommendationSource === "AUDIT") pushUnique(resolvedByPr, { ...item, ignoredByFix: true });
@@ -288,6 +307,13 @@ export async function evaluatePublicationBlockers(
         ...item,
         severity: "warning",
         message: `${item.message.replace(/\.$/, "")} : relevé${date}, il y a plus de ${STALE_AUDIT_DAYS} jours, à revérifier.`,
+      });
+    } else if (unproven !== null) {
+      pushUnique(warnings, {
+        ...item,
+        severity: "warning",
+        inconclusive: true,
+        message: `${item.message.replace(/\.$/, "")} : ${unproven}, à recontrôler.`,
       });
     } else if (siteWide) {
       pushUnique(warnings, { ...item, severity: "warning" });
@@ -306,9 +332,9 @@ export async function evaluatePublicationBlockers(
   const auditDate = latestAudit ? (latestAudit.finishedAt ?? latestAudit.startedAt ?? latestAudit.queuedAt) : null;
   const auditStale = auditDate !== null && isStale(auditDate);
   const observedAt = auditDate?.toISOString();
+  const pageIds = evidence.pageIds.get(resolvedTargetUrl);
 
   if (latestAudit) {
-    const pageIds = evidence.pageIds.get(resolvedTargetUrl);
     const auditIssues = evidence.issues.filter((i) => i.pageId === null || pageIds?.has(i.pageId));
     const structuredIssues = evidence.structuredIssues.filter((i) => pageIds?.has(i.pageId));
 
@@ -328,7 +354,7 @@ export async function evaluatePublicationBlockers(
           message: def ? `${def.label} (problème au niveau du site).` : `Problème d'audit bloquant (site) : ${issue.checkId}.`,
           observedAt,
         };
-        fileFinding(item, issue.checkId, auditStale, issue.checkId !== BLOCKING_SITE_CHECK);
+        fileFinding(item, issue.checkId, auditStale, { siteWide: issue.checkId !== BLOCKING_SITE_CHECK });
         continue;
       }
 
@@ -353,7 +379,7 @@ export async function evaluatePublicationBlockers(
         pageUrl,
         observedAt,
       };
-      fileFinding(item, issue.checkId, auditStale);
+      fileFinding(item, issue.checkId, auditStale, { unproven: unprovenResponse(issue.checkId, issue.page?.statusCode) });
     }
 
     // 2. AuditStructuredIssue
@@ -444,17 +470,17 @@ export async function evaluatePublicationBlockers(
         observedAt: observedAt ?? alert.lastSeenAt.toISOString(),
       };
       const siteWide = (isSiteCheck || !matchedPageUrl) && alert.subject !== BLOCKING_SITE_CHECK;
-      fileFinding(item, alert.subject, isStale(auditDate ?? alert.lastSeenAt), siteWide);
+      // L'alerte répète l'audit : elle ne prouve pas plus que lui.
+      const source = evidence.issues.find((i) => i.checkId === alert.subject && i.pageId !== null && pageIds?.has(i.pageId));
+      const unproven = unprovenResponse(alert.subject, source?.page?.statusCode);
+      fileFinding(item, alert.subject, isStale(auditDate ?? alert.lastSeenAt), { siteWide, unproven });
     }
   }
 
   // ───────── PR correctrice au site d'essai sans nouvelle erreur : les autres erreurs, déjà en ligne, ne la retiennent pas ─────────
-  const reliesOnPreview =
-    opts.previewValidated === true && correctsOpenBlocker && CORRECTIVE_SOURCES.includes(opts.recommendationSource ?? "");
-  if (reliesOnPreview) {
-    const isSiteBlock = (code: string): boolean => code === BLOCKING_SITE_CHECK || code === `new_blocking_issue:${BLOCKING_SITE_CHECK}`;
+  if (opts.previewValidated === true && correctsOpenBlocker && CORRECTIVE_SOURCES.includes(opts.recommendationSource ?? "")) {
     for (const item of blockers.splice(0)) {
-      if (isSiteBlock(item.code)) blockers.push(item);
+      if (isWholeSiteBlock(item)) blockers.push(item);
       else {
         pushUnique(warnings, {
           ...item,
@@ -498,7 +524,6 @@ export async function evaluatePublicationBlockers(
   return {
     blocked: blockers.length > 0,
     inconclusive: blockers.length > 0 && blockers.every((b) => b.inconclusive === true),
-    ...(reliesOnPreview ? { reliesOnPreview: true as const } : {}),
     ...(auditDate
       ? {
           audit: {

@@ -28,7 +28,7 @@ import {
   evaluateRecommendationPublicationGate,
   formatPublicationBlockersMessage,
 } from "../publication/recommendation-gate";
-import type { PublicationBlockersReport } from "../publication/types";
+import type { PublicationOverride } from "../publication/types";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub, type AutopilotStepDeps } from "./ports";
 import {
@@ -82,7 +82,8 @@ export function evaluateMergeEligibility(input: MergeCheckInput, env: NodeJS.Pro
   if (rec.kind !== "CODE" || rec.status !== "READY_TO_MERGE") {
     return block("NOT_MERGEABLE", "La recommandation n'est pas une modification de code prête à être fusionnée.");
   }
-  if (state?.attentionReason) {
+  // « La page bloque la fusion » ne clôt pas l'examen : un conflit ou des contrôles en échec survenus depuis doivent rester visibles.
+  if (state?.attentionReason && state.attentionReason !== "PUBLICATION_BLOCKED") {
     const attention = state.attentionReason;
     if (attention === "VERIFIER_REFUSED") return block("VERIFIER_REFUSED", "Le vérificateur a refusé cette modification : elle attend une décision de votre part.");
     if (attention === "PROTECTED_PATH") return block("PROTECTED_PATH", "Cette modification touche un chemin protégé : elle attend votre validation.");
@@ -430,20 +431,6 @@ async function journalPublicationBlock(run: Run, cand: Candidate, message: strin
   await raiseAttention(run, cand, rule, rule, `Bloquée depuis le ${since.toLocaleDateString("fr-FR", { timeZone: "UTC" })}. ${message}`);
 }
 
-/**
- * Garde-fou de publication au moment de fusionner. Une PR correctrice n'est admise que grâce à son site d'essai, dont l'état enregistré
- * n'est pas remis à zéro quand la PR reçoit un commit : on vérifie donc que le commit de tête fait partie de la branche d'intégration
- * testée. Sinon, le site d'essai est tenu pour périmé.
- */
-async function publicationGateFor(run: Run, rec: Recommendation, info: SiteRepoInfo, headSha: string): Promise<PublicationBlockersReport | null> {
-  const { now } = run.ctx;
-  const gate = await evaluateRecommendationPublicationGate(rec, { now });
-  if (!gate?.reliesOnPreview) return gate;
-  const branch = rec.integrationBranch?.trim();
-  if (branch && (await run.github.isCommitInBranch(info.repo, { sha: headSha, branch }))) return gate;
-  return evaluateRecommendationPublicationGate(rec, { now, previewOutdated: true });
-}
-
 // ── Candidats ────────────────────────────────────────────────
 
 /** Recommandations CODE prêtes à fusionner, groupées par dépôt, la plus ancienne d'abord. Un site sans dépôt relié est ignoré. */
@@ -600,11 +587,11 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     }
   } else if (state?.attentionReason === "PUBLICATION_BLOCKED" && token) {
     live = await run.github.getPullRequest(info.repo, prNumber);
-    if (live?.state === "OPEN" && !(await publicationGateFor(run, rec, info, live.headSha))?.blocked) {
+    if (live?.state === "OPEN" && !(await evaluateRecommendationPublicationGate(rec, { now, headSha: live.headSha }))?.blocked) {
       await clearAttention(rec.id);
       state = { ...state, attentionReason: null };
       await recordEvent(
-        { type: "ATTENTION_CLEARED", siteId: info.siteId, recommendationId: rec.id, rule: "PUBLICATION_BLOCKED", message: "Plus aucun problème de la page ne bloque la fusion : l'attente est levée.", prUrl: rec.prUrl },
+        { type: "ATTENTION_CLEARED", siteId: info.siteId, recommendationId: rec.id, rule: "PUBLICATION_BLOCKED", message: "Plus aucun problème de la page ou du site d'essai ne bloque la fusion : l'attente est levée.", prUrl: rec.prUrl },
         now,
       );
     }
@@ -695,7 +682,7 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     return false;
   }
   // En dernier : un conflit ou des contrôles en échec sont signalés pour ce qu'ils sont, jamais cachés par un problème de la page.
-  const publicationGate = await publicationGateFor(run, rec, info, decision.headSha);
+  const publicationGate = await evaluateRecommendationPublicationGate(rec, { now, headSha: decision.headSha });
   if (publicationGate?.blocked) {
     await journalPublicationBlock(run, cand, formatPublicationBlockersMessage(publicationGate, prNumber));
     return false;
@@ -885,9 +872,10 @@ export const HUMAN_MERGE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN",
 /**
  * Motifs distincts : une confirmation donnée pour l'un ne vaut jamais pour un autre (« aucun verdict » ne couvre pas un REFUS rendu ensuite).
  * ABSENT : aucun verdict pour ce commit ; PERIME : verdict sur un autre commit ; REFUSE : le vérificateur a refusé ce commit.
- * PREVIEW_MANQUANTE : la PR corrige un problème de la page, mais aucun site d'essai ne l'a contrôlée pour ce commit.
+ * PREVIEW_MANQUANTE : le dernier essai porte sur un autre commit, ou la PR corrige un problème de la page sans essai connu pour ce commit.
+ * PAGE_EN_ERREUR : la PR, née d'un audit ou d'une alerte, ne corrige aucune des erreurs ouvertes de la page (jamais avec PREVIEW_MANQUANTE).
  */
-export const MERGE_GUARDRAIL_CODES = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE"] as const;
+export const MERGE_GUARDRAIL_CODES = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE", "PAGE_EN_ERREUR"] as const;
 export type MergeGuardrailCode = (typeof MERGE_GUARDRAIL_CODES)[number];
 
 /** Longueur minimale d'un début de commit pour l'épinglage d'une fusion (12 caractères hexadécimaux ou le commit complet). */
@@ -911,6 +899,29 @@ export interface MergeGuardrail {
   code: MergeGuardrailCode;
   /** Ce qui est constaté, et pourquoi ce garde-fou existe. */
   message: string;
+  /** Erreurs déjà en ligne sur la page que l'accord laisserait passer (déjà citées dans `message`). */
+  liveErrors?: string[];
+}
+
+/** Erreurs citées au plus dans un garde-fou. */
+const LIVE_ERRORS_SHOWN = 3;
+
+/** Garde-fou franchissable d'une page encore en erreur : il nomme ce que la personne laisserait passer. */
+function publicationGuardrail({ reason, previewChecked, errors }: PublicationOverride): MergeGuardrail {
+  const labels = [...new Set(errors.map((b) => maskSecrets(b.message).replace(/\s+/g, " ").replace(/\.$/, "").trim()))].map((m) => (m.length > 100 ? `${m.slice(0, 99)}…` : m));
+  const more = labels.length - LIVE_ERRORS_SHOWN;
+  const list = `${labels.slice(0, LIVE_ERRORS_SHOWN).join(" ; ")}${more > 0 ? ` et ${more} autre(s)` : ""}`;
+  const liveErrors = labels.length ? { liveErrors: labels } : {};
+  if (reason === "unrelated_errors") {
+    const preview = previewChecked ? "" : " Aucun site d'essai n'a contrôlé cette version de la PR.";
+    return { code: "PAGE_EN_ERREUR", message: `La page a des erreurs en ligne que cette PR ne corrige pas : ${list}.${preview}`, ...liveErrors };
+  }
+  const others = labels.length ? ` Erreurs en ligne qu'elle ne corrige pas : ${list}.` : "";
+  if (reason === "preview_outdated") {
+    return { code: "PREVIEW_MANQUANTE", message: `Nouvel essai attendu sur le dernier commit : le site d'essai de la PR a contrôlé un commit plus ancien.${others}`, ...liveErrors };
+  }
+  const why = reason === "preview_unproven" ? "rien ne prouve que son site d'essai porte sur son commit actuel" : "aucun site d'essai n'a contrôlé cette version";
+  return { code: "PREVIEW_MANQUANTE", message: `La PR doit corriger un problème de la page, mais ${why}.${others}`, ...liveErrors };
 }
 
 export type HumanMergeRefusalCode = "INTROUVABLE" | "NON_FUSIONNABLE" | "DEJA_FUSIONNEE" | "BLOQUE";
@@ -965,7 +976,8 @@ const refuse = (code: HumanMergeRefusalCode, message: string): HumanMergeAssessm
  * déploiement précédent non terminé, jeton de fusion présent. Ignorés (ils ne gouvernent que la fusion SANS personne) : interrupteur des fusions
  * automatiques, suspension du site, autopilote coupé, plafond de fusions par jour. Verdict du vérificateur et preuves source : s'ils manquent, la
  * fusion reste possible mais la liste `guardrails` n'est pas vide (l'appelant doit alors obtenir l'accord explicite de la personne). De même
- * pour une PR correctrice à laquelle il ne manque qu'un site d'essai à jour. Les autres problèmes ouverts de la page bloquent toujours.
+ * pour une PR qui a reçu un commit depuis son dernier essai, et pour une PR née d'un audit ou d'une alerte, s'il ne lui manque qu'un site d'essai à jour ou si la page a d'autres erreurs qu'elle ne corrige
+ * pas. Un site d'essai en échec sur le commit actuel, un site entièrement fermé à Google ou une page en erreur pour une PR de contenu bloquent toujours.
  * Ne lève jamais : une lecture impossible (base, GitHub) est un refus.
  * Aucune écriture dans le journal, aucune attention posée (hors preuves, que le service des preuves met à jour à la lecture).
  */
@@ -1035,8 +1047,8 @@ async function assessMerge(recommendationId: string, deps: HumanMergeDeps): Prom
   if (extent) return refuse("BLOQUE", `${extent} : fusion refusée.`);
   const editorial = await editorialPullRequestProblem(rec, info.repo, live, now, { github: { token: mergeToken(run.env) } });
   if (editorial) return refuse("BLOQUE", `${editorial} Fusion refusée.`);
-  const publicationGate = await publicationGateFor(run, rec, info, live.headSha);
-  if (publicationGate?.blocked && !publicationGate.awaitingPreview) {
+  const publicationGate = await evaluateRecommendationPublicationGate(rec, { now, headSha: live.headSha });
+  if (publicationGate?.blocked && !publicationGate.override) {
     return refuse("BLOQUE", formatPublicationBlockersMessage(publicationGate, prNumber));
   }
   if (await hasMergeInFlight(info.siteId, now, rec.id)) return refuse("BLOQUE", "Une autre fusion de ce site n'est pas encore en ligne et contrôlée : attendez qu'elle le soit.");
@@ -1047,10 +1059,7 @@ async function assessMerge(recommendationId: string, deps: HumanMergeDeps): Prom
 
   // Garde-fous franchissables, avec l'accord explicite de la personne.
   const guardrails: MergeGuardrail[] = [];
-  if (publicationGate?.awaitingPreview) {
-    const why = publicationGate.awaitingPreview === "outdated" ? "son site d'essai porte sur un commit plus ancien" : "aucun site d'essai n'a contrôlé cette version";
-    guardrails.push({ code: "PREVIEW_MANQUANTE", message: `La PR doit corriger un problème de la page, mais ${why}.` });
-  }
+  if (publicationGate?.blocked && publicationGate.override) guardrails.push(publicationGuardrail(publicationGate.override));
   if (!isVerdictUsable(state, live.headSha)) {
     const refused = !!state && state.verifyState === "DONE" && state.verifyVerdict === "REFUS" && state.verifiedHeadSha === live.headSha;
     const stale = !!state && state.verifyState === "DONE" && !!state.verifiedHeadSha && state.verifiedHeadSha !== live.headSha;

@@ -3,6 +3,7 @@
  * `collectAutopilotAlerts` est appelée par le moteur d'alertes (heures calmes, regroupement, dédoublonnage et limite horaire restent les siens).
  *
  *  - une alerte par recommandation qui attend une personne (`listAttention`), clé `seo-autopilot:<reco>:<raison>:<attentionAt>` ;
+ *    sauf « page qui bloque la fusion » : un seul message par site et par passage, toutes les PR concernées ensemble ;
  *  - une alerte par événement notable du journal : budget atteint, abonnement non prêt (bascule critique) ;
  *  - le lundi, à l'heure du résumé du matin : un résumé groupé de tous les sites, clé `seo-autopilot-weekly:<semaine ISO>`.
  *
@@ -103,14 +104,41 @@ export function attentionAlertText(o: AttentionAlertInput): string {
     .join("\n");
 }
 
-async function attentionAlerts(since: Date, appUrl: string): Promise<PendingAlert[]> {
+/** Un passage de fusion peut durer : on attend qu'il soit fini pour que son message groupé cite toutes les PR. */
+const PUBLICATION_GROUP_DELAY_MS = 10 * 60_000;
+const GROUP_MAX_TITLES = 5;
+
+/** Un message par site et par passage (toutes les attentes posées par un même passage portent sa date). */
+function publicationBlockedAlerts(items: readonly AttentionItem[], names: ReadonlyMap<string, string>, now: Date, appUrl: string): PendingAlert[] {
+  const groups = new Map<string, AttentionItem[]>();
+  for (const item of items) {
+    if (now.getTime() - item.at.getTime() < PUBLICATION_GROUP_DELAY_MS) continue;
+    const key = `seo-autopilot:${item.siteId}:PUBLICATION_BLOCKED:${item.at.toISOString()}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups].map(([key, group]) => {
+    const siteName = names.get(group[0].siteId) ?? "Site";
+    if (group.length === 1) return { key, kind: "seo-autopilot", text: attentionAlertText({ item: group[0], siteName, verifierReason: null, appUrl }) };
+    const hidden = group.length - GROUP_MAX_TITLES;
+    const text = [
+      `${reasonIcon("PUBLICATION_BLOCKED")} ${whatsappText(siteName, SITE_MAX)} — ${group.length} PR bloquées depuis 3 jours par leur page ou leur site d'essai : à regarder`,
+      ...group.slice(0, GROUP_MAX_TITLES).map((i) => `• « ${whatsappText(i.title, TITLE_MAX)} »`),
+      ...(hidden > 0 ? [`… et ${hidden} ${plural(hidden, "autre", "autres")}`] : []),
+      supervisorLink(appUrl, group[0].siteId),
+    ].join("\n");
+    return { key, kind: "seo-autopilot", text };
+  });
+}
+
+async function attentionAlerts(since: Date, now: Date, appUrl: string): Promise<PendingAlert[]> {
   const items = await listAttention({ since });
   if (!items.length) return [];
   const siteIds = [...new Set(items.map((i) => i.siteId))];
   const sites = await prisma.site.findMany({ where: { id: { in: siteIds } }, select: { id: true, name: true } });
   const names = new Map(sites.map((s) => [s.id, s.name]));
-  const out: PendingAlert[] = [];
+  const out = publicationBlockedAlerts(items.filter((i) => i.reason === "PUBLICATION_BLOCKED"), names, now, appUrl);
   for (const item of items) {
+    if (item.reason === "PUBLICATION_BLOCKED") continue;
     let verifierReason: string | null = null;
     if (item.reason === "VERIFIER_REFUSED") {
       const state = await getRecState(item.recommendationId).catch(() => null);
@@ -415,7 +443,7 @@ export async function collectAutopilotAlerts(
 ): Promise<PendingAlert[]> {
   const out: PendingAlert[] = [];
   if (settings.alertAutopilot) {
-    out.push(...(await attentionAlerts(ctx.since, ctx.appUrl)));
+    out.push(...(await attentionAlerts(ctx.since, ctx.now, ctx.appUrl)));
     out.push(...(await eventAlerts(ctx.since, ctx.appUrl)));
   }
   // Le lundi, à l'heure du résumé du matin ; une seule fois par semaine ISO (la clé le garantit).

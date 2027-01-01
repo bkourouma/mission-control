@@ -197,7 +197,8 @@ describe("publication-gate-logic", () => {
     for (const compact of [false, true]) expect(html(blocked, compact)).toMatch(/Pour débloquer : .*relancez un audit/);
 
     const advice = (over: Partial<PublicationBlockersReport>) => buildPublicationGateView({ ...blocked, ...over }).advice;
-    expect(advice({ awaitingPreview: "missing" })).toMatch(/site d'essai.*chat/);
+    expect(advice({ override: { reason: "preview_missing", previewChecked: false, errors: [] } })).toMatch(/site d'essai.*chat/);
+    expect(advice({ override: { reason: "unrelated_errors", previewChecked: true, errors: [item()] } })).toMatch(/en ligne.*chat/);
     expect(advice({ blockers: [item({ source: "preflight", code: "build_failed" })] })).toMatch(/Corrigez la PR/);
     expect(advice({ inconclusive: true })).toMatch(/Réessayez quand le site répond/);
     expect(advice({ blocked: false, blockers: [], warnings: [item()] })).toBeNull();

@@ -19,7 +19,7 @@
  *   à ce lieu sont évaluées pour les baisses à confirmer (sinon toutes, comme le repli des alertes) ;
  * - quand le plafond de lecture est atteint, ce sont les semaines les plus ANCIENNES qui sautent (`releves.tronque`).
  */
-import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
+import { READABLE_CHECK, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
 import { hasStraddlingComparison, RANK_METHOD_WARNING, straddlesRankBreak } from "@/lib/seo/rank-method";
 import { z } from "zod";
 import { assessDecline, leftTop10, lostAtLeast, type RankPair } from "@/lib/seo/alerts/rank-rules";
@@ -305,9 +305,18 @@ interface SerieDto {
   tendance: Tendance;
   /** Présent (vrai) seulement quand la baisse attend un second relevé. */
   aConfirmer?: true;
+  /** Nombre de résultats lus par le dernier relevé, quand il est enregistré (absent = page complète). */
+  profondeurLue?: number;
+  /** Présent (vrai) quand le dernier relevé est douteux et n'a jamais été confirmé. */
+  releveFaible?: true;
 }
 
-function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, semaineCourante: Readonly<Record<Appareil, string | null>>): SerieDto {
+/** Profondeur lue et fiabilité d'un relevé, ajoutées seulement quand elles disent quelque chose. */
+function fiabilite(r: Releve, maintenant: Date): { profondeurLue?: number; releveFaible?: true } {
+  return { ...(r.depthRead !== null ? { profondeurLue: r.depthRead } : {}), ...(isWeakCheck(r, maintenant) ? { releveFaible: true as const } : {}) };
+}
+
+function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, semaineCourante: Readonly<Record<Appareil, string | null>>, maintenant: Date): SerieDto {
   const actuel = serie.releves[serie.releves.length - 1] as Releve;
   const ev = evolutionDe(serie.releves, duJour);
   const page = pageCourte(actuel.url, 70);
@@ -323,6 +332,7 @@ function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, 
     evolutionPlaces: ev.places,
     tendance: ev.tendance,
     ...(aConfirmer.has(serie) || (actuel.status === "SUSPECT" && actuel.confirmStatus !== "CONFIRMED") ? { aConfirmer: true as const } : {}),
+    ...fiabilite(actuel, maintenant),
   };
 }
 
@@ -352,6 +362,7 @@ export const lirePositions = definirOutil({
   description:
     "Positions Google (relevés hebdomadaires déjà enregistrés, aucun nouveau relevé n'est lancé) des mots-clés d'un site. Pour chaque mot-clé (2 séries appareil/lieu au plus) : la dernière position (1 = meilleure ; null = hors du top 100), " +
     "la date du relevé, la page classée, la position au début de la période, l'évolution en places gagnées (positif = le site monte) et la tendance ; `aConfirmer: true` = baisse vue sur un seul relevé, pas encore confirmée par un second ; `page` = chemin de la page classée. " +
+    "`profondeurLue` = nombre de résultats que le dernier relevé a lus ; `releveFaible: true` = relevé douteux jamais confirmé : donne la position avec cette réserve, ne conclus ni baisse ni hausse certaine. " +
     "Chaque série porte son appareil (desktop/mobile) et son lieu (`codeLieu` + `lieu`) : ordinateur et mobile divergent fortement, ne les mélangez jamais et citez toujours l'appareil et le lieu avec une position. " +
     "Renvoie aussi les comptes en hausse / en baisse / stables / nouveaux (par série mot-clé × appareil × lieu, tous mots-clés confondus ; `comptesSeries.appareils`/`lieux` disent ce qu'ils agrègent, `comptesParAppareil` les sépare), la semaine courante par appareil (lundi UTC, règle des alertes ; `enRetard` = série sans relevé cette semaine), et `releves` (`tronque: true` = le plafond de lecture a fait sauter l'historique ANCIEN, pas le récent). " +
     "Période par défaut 28 jours, mots-clés suivis (TRACKED) par défaut. Pour la courbe complète d'un mot-clé, enchaînez avec lire_historique_mot_cle (utilisez l'identifiant `motCleId`) ; pour les chutes non confirmées seules, lire_releves_a_confirmer. " +
@@ -399,7 +410,7 @@ export const lirePositions = definirOutil({
 
     const lignes = [...parMotCle.values()].map((liste) => {
       const dtos = liste
-        .map((s) => serieDto(s, duJour, aConfirmer, lecture.semaineCourante))
+        .map((s) => serieDto(s, duJour, aConfirmer, lecture.semaineCourante, ctx.maintenant()))
         .sort((a, b) => (a.semaine < b.semaine ? 1 : a.semaine > b.semaine ? -1 : a.appareil < b.appareil ? 1 : -1));
       const motCle = (liste[0] as Serie).motCle;
       const places = dtos.map((d) => d.evolutionPlaces ?? 0);
@@ -479,7 +490,7 @@ interface SerieHistorique {
   releves: number;
   meilleurePosition: { position: number; semaine: string } | null;
   pirePosition: { position: number | null; semaine: string } | null;
-  dernierePosition: { position: number | null; semaine: string; page: string | null } | null;
+  dernierePosition: { position: number | null; semaine: string; page: string | null; profondeurLue?: number; releveFaible?: true } | null;
   semainesNonClassees: number;
   points: PointHistorique[];
   pagesClassees: string[];
@@ -557,7 +568,7 @@ export const lireHistoriqueMotCle = definirOutil({
   groupe: "positions-mots-cles",
   libelle: "Historique d'un mot-clé",
   description:
-    "Historique des positions Google d'un mot-clé suivi : un point par semaine et par série appareil (desktop/mobile) × lieu (60 points au plus par série, les plus récents), avec pour CHAQUE série son appareil, son lieu (`codeLieu`, `lieu`), sa meilleure et sa pire position et sa page classée ; rien n'est agrégé entre appareils : citez toujours l'appareil et le lieu. `releves.tronque: true` = historique ancien incomplet (plafond de lecture). " +
+    "Historique des positions Google d'un mot-clé suivi : un point par semaine et par série appareil (desktop/mobile) × lieu (60 points au plus par série, les plus récents), avec pour CHAQUE série son appareil, son lieu (`codeLieu`, `lieu`), sa meilleure et sa pire position et sa page classée (`dernierePosition.profondeurLue` = résultats lus, `releveFaible` = relevé douteux jamais confirmé) ; rien n'est agrégé entre appareils : citez toujours l'appareil et le lieu. `releves.tronque: true` = historique ancien incomplet (plafond de lecture). " +
     "Désignez le mot-clé par `motCleId` (donné par lire_positions) ou par son texte exact avec le site. Positions : 1 = meilleure, null = hors du top 100. " +
     "Chaque point est [semaine, position, indice] : l'indice renvoie à `pagesClassees` de la série (adresses des pages classées, la plus récente en premier, 8 au plus ; null = page inconnue, pas « pas de changement »), ce qui montre quand Google a changé la page classée. " +
     "`changementsPage` liste, par série, les changements de page classée de la période (20 plus récents au plus : date = lundi du relevé où la nouvelle page apparaît, changement survenu entre le relevé précédent et celui-ci ; pages avant/après, positions, `annotationsProches` = mises en ligne de PR du site proches dans le temps qui touchent la page : indication, JAMAIS une preuve de cause). `sortieReduite: true` = points anciens ou changements retirés pour tenir dans la taille permise. " +
@@ -655,7 +666,7 @@ export const lireHistoriqueMotCle = definirOutil({
         releves: s.releves.length,
         meilleurePosition: meilleure ? { position: meilleure.position, semaine: meilleure.weekStart } : null,
         pirePosition: pire ? { position: pire.position, semaine: pire.weekStart } : null,
-        dernierePosition: dernier ? { position: dernier.position, semaine: dernier.weekStart, page: extrait(dernier.url, 200) } : null,
+        dernierePosition: dernier ? { position: dernier.position, semaine: dernier.weekStart, page: extrait(dernier.url, 200), ...fiabilite(dernier, ctx.maintenant()) } : null,
         semainesNonClassees: s.releves.filter((r) => r.position === null).length,
         // Format compact [semaine, position, indice dans pagesClassees] : le changement de page se lit sans répéter l'adresse à chaque point.
         points,

@@ -314,7 +314,7 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
       if (needsSecondPass(result.comparison, remaining())) {
         const { uncheckedNew, uncheckedKnown } = result.comparison;
         log(`[integration] ${uncheckedNew.length} cible(s) nouvelle(s) non vérifiée(s), ${uncheckedKnown.length} connue(s) : second passage`);
-        const pass = { pages: result.pages, siteOrigin: result.siteOrigin, previous: main.smoke, priorityTargets: uncheckedNew };
+        const pass = { pages: result.pages, siteOrigin: result.siteOrigin, previous: main.smoke, priorityTargets: [...uncheckedNew, ...uncheckedKnown] };
         try {
           const again = main.server
             ? await runSmoke({ baseUrl: main.server.url, ...pass, timeoutMs: timeouts.pageMs, budgetMs: Math.max(5000, Math.min(DEFAULT_BUDGET_MS, remaining())) })

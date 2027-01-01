@@ -21,6 +21,7 @@ const release = (over: Partial<ReleaseCheckupView> = {}): ReleaseCheckupView => 
   horizons: { 7: horizon(7), 28: horizon(28) },
   rows: [{ keywordId: "k1", query: "logiciel syndic", device: "desktop", before: point(8), after: { 7: null, 28: null }, removed: false }],
   refreshableKeywordIds: ["k1"],
+  cancelled: false,
   ...over,
 });
 const render = (releases: ReleaseCheckupView[], readOnly = false) => renderToStaticMarkup(createElement(ReleasesPanel, { siteId: "s1", releases, readOnly }));
@@ -36,8 +37,26 @@ describe("ReleasesPanel", () => {
     expect(html).toContain("en attente (à partir du");
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain("Actualiser ces mots-clés (payant)");
-    expect(html).toContain("overflow-x-auto");
+    // Téléphone : lignes en blocs, colonnes nommées dans les cellules, défilement seulement à partir de sm.
+    expect(html).toContain("grid-cols-3");
+    expect(html).toContain("sm:hidden");
+    expect(html).toContain("sm:overflow-x-auto");
+    expect(html).not.toContain(" overflow-x-auto");
+    expect(html).toContain("Ce qui a marché");
     expect(html).not.toContain("Confirmer la dépense");
+  });
+  it("mise en ligne annulée : dite annulée, sans état d'échéance", () => {
+    const html = render([release({ cancelled: true, refreshableKeywordIds: [] })]);
+    expect(html).toContain("Mise en ligne annulée");
+    expect(html).not.toContain("en attente (à partir du");
+    expect(html).not.toContain("Actualiser ces mots-clés");
+  });
+  it("données insuffisantes : le motif « sans référence » n'est dit que si aucune ligne n'en a", () => {
+    const insufficient = { 7: horizon(7, { status: "INSUFFICIENT" }), 28: horizon(28) };
+    const row = release().rows[0]!;
+    const motif = "aucune position de référence avant la mise en ligne";
+    expect(render([release({ horizons: insufficient })])).not.toContain(motif);
+    expect(render([release({ horizons: insufficient, rows: [{ ...row, before: null }] })])).toContain(motif);
   });
   it("données insuffisantes", () => {
     const html = render([release({ horizons: { 7: horizon(7, { status: "INSUFFICIENT" }), 28: horizon(28) } })]);

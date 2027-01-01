@@ -62,7 +62,8 @@ export const isPartialWindow = (window: GscWindow): boolean => window.daysWithDa
 
 export const REFRESH_DEVICES: RankDevice[] = ["desktop", "mobile"];
 
-export type ReleveRequest = (siteId: string, body: OnDemandRequestBody) => Promise<OnDemandResponse>;
+/** `acceptedUsd` : montant confirmé à l'écran ; la route refuse (409) si le devis recalculé est plus élevé. */
+export type ReleveRequest = (siteId: string, body: OnDemandRequestBody & { acceptedUsd?: number }) => Promise<OnDemandResponse>;
 
 export interface RefreshQuote {
   /** Mots-clés chiffrés (ON_DEMAND_MAX_KEYWORDS au plus). */
@@ -112,7 +113,7 @@ export async function confirmRefresh(siteId: string, quote: RefreshQuote, reques
     const keywordIds = response.accepted.map((a) => a.keywordId);
     if (keywordIds.length === 0) continue;
     try {
-      outcomes.push({ device, response: await request(siteId, { keywordIds, device }), error: null });
+      outcomes.push({ device, response: await request(siteId, { keywordIds, device, acceptedUsd: response.estimatedUsd }), error: null });
     } catch (error) {
       outcomes.push({ device, response: null, error });
       break;

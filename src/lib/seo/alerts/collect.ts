@@ -239,7 +239,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     console.error("[alertes SEO] rapports :", (err as Error).message);
   }
   try {
-    out.push(...(await collectReleaseCheckupReminders(sub)));
+    out.push(...(await collectReleaseCheckupReminders({ ...sub, enabledSince: settings.enabledSince })));
   } catch (err) {
     console.error("[alertes SEO] mises en ligne :", (err as Error).message);
   }

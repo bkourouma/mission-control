@@ -99,6 +99,8 @@ export interface ReleaseCheckupView {
   releasedAt: string;
   horizons: Record<ReleaseHorizon, ReleaseHorizonView>;
   rows: ReleaseRowView[];
+  /** Retour arrière effectif après la mise en ligne : plus de rappel ni de relevé payant. */
+  cancelled: boolean;
   /** Mots-clés encore suivis de cette mise en ligne : cibles possibles d'un relevé à la demande (payant). */
   refreshableKeywordIds: string[];
 }

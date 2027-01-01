@@ -65,7 +65,7 @@ describe("devis puis confirmation", () => {
     const quote = await quoteRefresh("s1", ["k1", "k2"], request);
     request.mockClear();
     await confirmRefresh("s1", quote, request);
-    expect(request.mock.calls).toEqual([["s1", { keywordIds: ["k1"], device: "mobile" }]]);
+    expect(request.mock.calls).toEqual([["s1", { keywordIds: ["k1"], device: "mobile", acceptedUsd: quote.devices[1]!.response.estimatedUsd }]]);
   });
   it("s'arrête à la première erreur", async () => {
     const quote = await quoteRefresh("s1", ["k1"], async (_s, body) => response(body, ["k1"]));

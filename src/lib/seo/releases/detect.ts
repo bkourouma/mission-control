@@ -14,6 +14,10 @@ const DAY_MS = 86_400_000;
 export const DETECTION_MAX_AGE_DAYS = 40;
 /** Marge des filtres de requête : la mise en ligne (déploiement) peut suivre la fusion de quelques jours. */
 const QUERY_MARGIN_DAYS = 3;
+/** Un déploiement resté « en attente » ou « en cours » au-delà de ce délai après la fusion ne bloque plus le suivi. */
+const DEPLOY_WAIT_MS = 24 * 3_600_000;
+/** États du retour arrière où la modification n'est plus en ligne (un retour seulement ouvert ou en échec la laisse en ligne). */
+const ROLLED_BACK_STATES = ["MERGED", "DONE"];
 
 export interface DetectedRelease {
   siteId: string;
@@ -61,6 +65,7 @@ interface Accumulator {
   merged: boolean;
   waiting: boolean;
   failed: boolean;
+  cancelled: boolean;
   deployedAt: Date | null;
 }
 
@@ -84,10 +89,37 @@ function getOrCreate(map: Map<string, Accumulator>, siteId: string, repo: string
   const key = `${siteId} ${ref}`;
   let acc = map.get(key);
   if (!acc) {
-    acc = { siteId, ref, repo, prNumber, annotationTitle: null, recoTitle: null, prUrl: null, pages: new Set(), mergedAt: null, merged: false, waiting: false, failed: false, deployedAt: null };
+    acc = { siteId, ref, repo, prNumber, annotationTitle: null, recoTitle: null, prUrl: null, pages: new Set(), mergedAt: null, merged: false, waiting: false, failed: false, cancelled: false, deployedAt: null };
     map.set(key, acc);
   }
   return acc;
+}
+
+/**
+ * Mises en ligne annulées (retour arrière effectif) parmi `rows`, sous la forme « siteId ref ». Sert à l'écran et aux rappels pour
+ * une annulation survenue pendant le suivi.
+ */
+export async function loadCancelledReleases(rows: { siteId: string; ref: string; prNumber: number }[]): Promise<Set<string>> {
+  const cancelled = new Set<string>();
+  if (rows.length === 0) return cancelled;
+  const recos = await prisma.seoRecommendation.findMany({
+    where: {
+      kind: "CODE",
+      siteId: { in: [...new Set(rows.map((r) => r.siteId))] },
+      prNumber: { in: [...new Set(rows.map((r) => r.prNumber))] },
+      OR: [{ status: "ROLLED_BACK" }, { autopilotState: { is: { rollbackState: { in: ROLLED_BACK_STATES } } } }],
+    },
+    select: { siteId: true, prNumber: true, prUrl: true },
+  });
+  for (const row of rows) {
+    const hit = recos.some((r) => {
+      if (r.siteId !== row.siteId || r.prNumber !== row.prNumber) return false;
+      const repo = repoFromPrUrl(r.prUrl);
+      return repo === null || releaseRef(repo, row.prNumber) === row.ref;
+    });
+    if (hit) cancelled.add(`${row.siteId} ${row.ref}`);
+  }
+  return cancelled;
 }
 
 /**
@@ -126,8 +158,8 @@ export async function detectReleases(now: Date, activatedAt: Date, onError: (lab
       autopilotState: { is: { OR: [{ mergedAt: { gte: querySince } }, { deployFinishedAt: { gte: querySince } }] } },
     },
     select: {
-      siteId: true, title: true, pageUrl: true, prUrl: true, prNumber: true, prState: true,
-      autopilotState: { select: { mergedAt: true, deployState: true, deployFinishedAt: true } },
+      siteId: true, title: true, pageUrl: true, prUrl: true, prNumber: true, prState: true, status: true,
+      autopilotState: { select: { mergedAt: true, deployState: true, deployFinishedAt: true, rollbackState: true } },
     },
   });
   const siteRepos = new Map<string, string | null>();
@@ -150,6 +182,7 @@ export async function detectReleases(now: Date, activatedAt: Date, onError: (lab
       acc.prUrl ??= r.prUrl;
       const page = releasePageKey(r.pageUrl);
       if (page) acc.pages.add(page);
+      if (r.status === "ROLLED_BACK" || ROLLED_BACK_STATES.includes(state.rollbackState ?? "")) acc.cancelled = true;
       if (state.deployState === "WAITING" || state.deployState === "RUNNING") acc.waiting = true;
       else if (state.deployState === "FAILED") acc.failed = true;
       else if (state.deployState === "SUCCEEDED" && state.deployFinishedAt) acc.deployedAt = state.deployFinishedAt;
@@ -160,8 +193,10 @@ export async function detectReleases(now: Date, activatedAt: Date, onError: (lab
 
   const candidates: DetectedRelease[] = [];
   for (const a of found.values()) {
-    // Déploiement en cours : on attend. Échec sans aucun succès : la PR n'est pas en ligne.
-    if (!a.merged || a.waiting || (a.failed && !a.deployedAt) || a.pages.size === 0) continue;
+    // Déploiement en cours : on attend, 24 h au plus (ensuite la date de fusion fait foi). Échec sans aucun succès, ou retour
+    // arrière effectif : la PR n'est pas en ligne.
+    const waiting = a.waiting && a.mergedAt !== null && now.getTime() - a.mergedAt.getTime() < DEPLOY_WAIT_MS;
+    if (!a.merged || a.cancelled || waiting || (a.failed && !a.deployedAt) || a.pages.size === 0) continue;
     const releasedAt = a.deployedAt ?? a.mergedAt;
     if (!releasedAt || releasedAt < since || releasedAt > now) continue;
     candidates.push({

@@ -115,6 +115,21 @@ describe("POST /api/seo/[siteId]/positions/releve", () => {
   });
 });
 
+describe("POST : montant confirmé à l'écran", () => {
+  it("409 si le devis recalculé dépasse le montant accepté (rien envoyé ni écrit), 200 sinon", async () => {
+    const { site, ids } = await seed(3);
+    const higher = await post(site.id, { keywordIds: ids, device: "mobile", acceptedUsd: 0.0132 });
+    expect(higher.status).toBe(409);
+    expect((await higher.json()).error).toContain("Le devis a changé");
+    expect(fake.calls.taskPost).toBe(0);
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+    const ok = await post(site.id, { keywordIds: ids, device: "mobile", acceptedUsd: 0.0198 });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ launched: true });
+    expect(fake.calls.taskPost).toBe(1);
+  });
+});
+
 describe("GET /api/seo/[siteId]/positions/releve", () => {
   it("structure RelevesState, sans cache", async () => {
     const { site, ids } = await seed(3);

@@ -118,3 +118,11 @@ describe("2. à 5. chat, trafic, comptages, concurrents", () => {
     expect(view.rows[0].competitorNotes).toEqual({ "concurrent.com": "Non mesuré au-delà du rang 30" });
   });
 });
+
+describe("Concurrents : onglets Découverte et Variations", () => {
+  it("donnent le nombre de mots-clés non mesurés", async () => {
+    const { loadDiscovery, loadVariations } = await import("@/lib/seo/competitors-data");
+    expect(await loadDiscovery(SITE, { device: "mobile", windowDays: 7, showGeneric: false })).toMatchObject({ keywordCount: 0, excludedCount: 2 });
+    expect(await loadVariations(SITE, { device: "mobile", windowDays: 7, domain: "exemple.com" })).toMatchObject({ comparedKeywords: 0, excludedCount: 2 });
+  });
+});

@@ -193,8 +193,9 @@ function singleText(row: CollectedRow, appUrl: string): string {
 /**
  * Début de la fenêtre des alertes de position : l'activation des alertes WhatsApp (null = date inconnue, aucune borne). Retenue parce que
  * la position était revenue, close avant l'envoi puis rouverte, ou créée pendant un arrêt du moteur, une alerte encore ouverte part
- * donc au passage suivant, même des semaines après. Ce qui est né pendant une coupure volontaire est antérieur à l'activation : il ne
- * part jamais. Cette date borne aussi les journaux relus : un message ne peut pas être plus ancien que l'alerte qu'il annonce.
+ * donc au passage suivant, même des semaines après. Ce qui est né pendant une coupure générale est antérieur à l'activation : il ne
+ * part jamais. Couper le seul interrupteur SEO ne change pas cette date, commune à toutes les alertes : les baisses nées entre-temps et
+ * encore ouvertes partent au rallumage. Cette date borne aussi les journaux relus : un message ne peut pas être plus ancien que l'alerte qu'il annonce.
  */
 const windowStart = (settings: Pick<AlertSettings, "enabledSince">): Date => settings.enabledSince ?? new Date(0);
 

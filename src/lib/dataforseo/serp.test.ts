@@ -375,8 +375,9 @@ describe("serp.getTask et analyse", () => {
     expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud", url: null });
     expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
     expect(parsed.resolvedOrganicCount).toBe(2);
-    expect(parsed.gotoCount).toBe(1);
-    expect(parsed.gotoRatio).toBeCloseTo(0.5, 6);
+    // Le site de chaque lien est connu : aucune perte d'information, même si l'adresse exacte du premier manque.
+    expect(parsed.gotoCount).toBe(0);
+    expect(parsed.gotoRatio).toBe(0);
     expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: null });
     expect(toRankResults(parsed)).toEqual([
       [2, "immotopia.cloud"],
@@ -407,8 +408,18 @@ describe("serp.getTask et analyse", () => {
     const parsed = await client.serp.getTask("quality-1");
     // Item 1 (immotopia.cloud) et item 3 (blocimo.ci via breadcrumb) ont un domaine TLD valide ; item 2 ("ZenAPI" sans TLD) et item 4 ("") non.
     expect(parsed.resolvedOrganicCount).toBe(2);
-    expect(parsed.gotoCount).toBe(3);
-    expect(parsed.gotoRatio).toBeCloseTo(0.75, 6);
+    expect(parsed.gotoCount).toBe(2);
+    expect(parsed.gotoRatio).toBeCloseTo(0.5, 6);
+    expect(parsed.pagesCount).toBeUndefined();
+  });
+
+  it("40106 (résultats partiels) : résultats gardés, code et nombre de pages signalés ; sans résultat, page vide", async () => {
+    const item = { type: "organic", rank_group: 1, domain: "immotopia.cloud", url: "https://immotopia.cloud/", title: "ImmoTopia" };
+    const answer = (result: unknown) => mockTransport(() => envelope([{ id: "partial-1", status_code: 40106, status_message: "Partial", cost: 0, result }]));
+    const parsed = await makeClient(answer([{ pages_count: 2, items: [item] }])).client.serp.getTask("partial-1");
+    expect(parsed).toMatchObject({ statusCode: 40106, pagesCount: 2 });
+    expect(parsed.organic).toHaveLength(1);
+    expect(await makeClient(answer(null)).client.serp.getTask("partial-1")).toMatchObject({ statusCode: 40106, organic: [], resolvedOrganicCount: 0 });
   });
 });
 

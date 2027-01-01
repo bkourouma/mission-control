@@ -6,10 +6,11 @@ const m = vi.hoisted(() => ({
   site: { findUnique: vi.fn() },
   seoKeyword: { findMany: vi.fn() },
   seoRankCheck: { groupBy: vi.fn() },
+  dataForSeoSpend: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/seo/rank-on-demand", () => ({ requestOnDemandRanks: m.requestOnDemandRanks }));
 vi.mock("@/lib/seo/rank-client", () => ({ getRankClient: m.getRankClient }));
-vi.mock("@/lib/db", () => ({ prisma: { site: m.site, seoKeyword: m.seoKeyword, seoRankCheck: m.seoRankCheck } }));
+vi.mock("@/lib/db", () => ({ prisma: { site: m.site, seoKeyword: m.seoKeyword, seoRankCheck: m.seoRankCheck, dataForSeoSpend: m.dataForSeoSpend } }));
 
 import { HttpError } from "@/lib/http";
 import { selectKeywordsToRelease } from "@/lib/seo/rank-releve-selection";
@@ -42,6 +43,7 @@ beforeEach(() => {
     { id: "k2", createdAt: d("2026-01-02"), locationCode: 2384, languageCode: "fr" },
   ]);
   m.seoRankCheck.groupBy.mockResolvedValue([]);
+  m.dataForSeoSpend.findMany.mockResolvedValue([]);
 });
 
 describe("sélection des mots-clés (positions)", () => {

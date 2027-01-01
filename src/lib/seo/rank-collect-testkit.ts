@@ -26,8 +26,10 @@ export interface FakeSerpSpec {
   results?: Array<{ domain: string; url: string; breadcrumb?: string; title?: string }>;
   /** Vrai : n'ajoute pas de résultats de remplissage `filler-*` après `results` (permet de simuler une SERP vide ou dégradée). */
   exactResults?: boolean;
-  /** Code d'état de la tâche DataForSEO (ex. 40102). Défaut : 20000. */
+  /** Code d'état de la tâche DataForSEO. Défaut : 20000 ; 40106 garde les résultats (partiels) ; tout autre code rend une tâche sans résultat. */
   statusCode?: number;
+  /** Nombre de pages lues annoncé (`pages_count`) ; absent par défaut. */
+  pagesCount?: number;
   features?: Partial<Record<SerpFeature, string[]>>;
   /** Questions « Autres questions posées » : ajoutées à l'élément people_also_ask (créé au besoin), forme `title` + `expanded_element`. */
   paaQuestions?: string[];
@@ -65,11 +67,11 @@ export interface FakeDataForSeo {
 
 /** Réponse SERP task_get/advanced d'une tâche. */
 export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, datetime = "2026-10-21 10:00:00 +00:00"): Record<string, unknown> {
-  if (spec.statusCode === 40102) {
+  if (spec.statusCode !== undefined && spec.statusCode !== 20000 && spec.statusCode !== 40106) {
     return {
       id: task.id,
-      status_code: 40102,
-      status_message: "No Search Results.",
+      status_code: spec.statusCode,
+      status_message: spec.statusCode === 40102 ? "No Search Results." : "Task Error.",
       cost: 0,
       result: null,
       data: { keyword: task.keyword, location_code: task.locationCode, language_code: task.languageCode, device: task.device },
@@ -113,7 +115,7 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, dateti
   }
   return {
     id: task.id,
-    status_code: 20000,
+    status_code: spec.statusCode ?? 20000,
     status_message: "Ok.",
     cost: 0,
     result: [
@@ -125,6 +127,7 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, dateti
         language_code: task.languageCode,
         datetime,
         se_results_count: 1_000_000,
+        ...(spec.pagesCount !== undefined ? { pages_count: spec.pagesCount } : {}),
         items,
       },
     ],

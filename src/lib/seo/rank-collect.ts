@@ -13,20 +13,25 @@ import {
   classifySerpCheck,
   CONFIRM_BUDGET_RESERVE_USD,
   CONFIRM_MIN_DELAY_MS,
+  CONFIRM_PREVIOUS_POSITION_MAX,
+  confirmTier,
   expandCombinations,
   maxConfirmPerSiteWeek,
   parseRankTag,
   rankKeyString,
   SUSPECT_RECENT_WINDOW_DAYS,
+  SUSPECT_TOP_POSITION_MAX,
   type BurstContext,
   type PlanKeyword,
   type PlanSite,
   type PlannedTask,
+  type RankKey,
 } from "@/lib/seo/rank-collect-logic";
 import { recordPaaQuestions } from "@/lib/seo/rank-paa";
 import { enregistrerChangementPageMeilleurEffort } from "@/lib/seo/ranked-page-change";
 import { creerCacheTop10, enregistrerTop10MeilleurEffort, preparerTop10 } from "@/lib/seo/serp-historique/enregistrement";
 import { loadOpenWeeklyFailures, pruneRankEvents, recordRankEvent } from "@/lib/seo/rank-events";
+import { FULL_DEPTH_READ, isFullDepth, READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { CONFIRM_TAG_SUFFIX, ON_DEMAND_TAG_SUFFIX, RANK_EVENT_RETENTION_DAYS, type FailureSource } from "@/lib/seo/rank-releve-types";
 import { parseTags, RANK_DEPTH, weekStartOf, type IsoDay, type RankDevice, type SpendStatus } from "@/lib/seo/rank-types";
@@ -58,6 +63,15 @@ export type { RankKey } from "@/lib/seo/rank-collect-logic";
 export const PENDING_SERVICE = "serp_pending";
 /** Service des traces de tentatives `:cf` envoyées dans DataForSeoSpend (coût 0, empêche toute 2e confirmation même après redémarrage). */
 export const CONFIRM_SENT_SERVICE = "serp_confirm_sent";
+/**
+ * Service des traces de relances d'un relevé hebdomadaire perdu (coût 0, `taskId` = « étiquette|cause »). Sans elles, un relevé que
+ * DataForSEO ne rend jamais serait repayé chaque jour de la semaine.
+ */
+export const RELAUNCH_SERVICE = "serp_relaunch";
+/** Relances d'une même combinaison et semaine après un échec annoncé par DataForSEO (40101, 40103). */
+export const MAX_RELAUNCHES_AFTER_FAILURE = 1;
+/** Relances au total quand le relevé n'est jamais revenu au bout de 24 h. */
+export const MAX_RELAUNCHES_AFTER_EXPIRY = 2;
 /** Un marqueur plus vieux est considéré perdu : la combinaison redevient planifiable (ou la confirmation passe EXPIRED). */
 export const PENDING_MAX_AGE_MS = 24 * 3_600_000;
 /** Après un refus individuel de DataForSEO, la combinaison n'est pas redemandée avant ce délai (dans ce processus). */
@@ -123,6 +137,16 @@ const SEND_INTERRUPTED_MESSAGE = "L'envoi des relevés a été interrompu : leur
 const EXPIRED_MESSAGE = "Le relevé n'est pas revenu de DataForSEO au bout de 24 h ; il sera redemandé.";
 const EXPIRED_ON_DEMAND_MESSAGE = "Le relevé à la demande n'est pas revenu de DataForSEO au bout de 24 h.";
 const EXPIRED_CONFIRM_MESSAGE = "La confirmation du relevé n'est pas revenue de DataForSEO au bout de 24 h.";
+const EXPIRED_GIVEN_UP_MESSAGE = "Le relevé n'est pas revenu de DataForSEO malgré plusieurs demandes : il ne sera plus redemandé cette semaine.";
+const RELAUNCHED_SUFFIX = " Il est redemandé une seule fois.";
+const GIVEN_UP_SUFFIX = " Il ne sera pas redemandé cette semaine.";
+const WRITE_FAILED_MESSAGE = "Le résultat du relevé n'a pas pu être enregistré (base occupée).";
+const UNREADABLE_MESSAGE = "La page de résultats reçue est illisible : la position n'est pas mise à jour.";
+const KEPT_MESSAGE = "La page de résultats reçue est incomplète : la position déjà relevée cette semaine est conservée.";
+/** Une confirmation de faible priorité attend la fin du relevé hebdomadaire du site, au plus ce délai. */
+const LOW_TIER_WAIT_MS = 6 * 3_600_000;
+const LOW_TIER = 4;
+const WRITE_ATTEMPTS = 3;
 const DEDUPE_WEEKLY_MS = 6 * 3_600_000;
 const DEDUPE_ON_DEMAND_MS = 15 * 60_000;
 
@@ -144,6 +168,99 @@ async function deleteMarkers(db: PrismaClient, tags: string[], service: string =
   for (const part of chunk(tags, IN_CHUNK)) {
     if (part.length > 0) await db.dataForSeoSpend.deleteMany({ where: { service, taskId: { in: part } } });
   }
+}
+
+/** Base occupée par l'autre processus (site web ou worker) : l'écriture peut être rejouée telle quelle. */
+function isBusyError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === "P1008" || code === "P2028" || code === "P2034") return true;
+  return err instanceof Error && /SQLITE_BUSY|database is locked|timed out/i.test(err.message);
+}
+
+/** Rejoue une écriture refusée parce que la base est occupée : le résultat, déjà payé et lu, reste en mémoire. */
+async function retryWhenBusy<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= WRITE_ATTEMPTS || !isBusyError(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+    }
+  }
+}
+
+const uniqueKeyOf = (key: RankKey) => ({
+  keywordId_device_locationCode_weekStart: { keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart },
+});
+
+/** Relevés qui disent vraiment où était le site : un rang, ou une absence dans une page lue en entier (ou de profondeur inconnue). */
+const MEASURED_ROW = { OR: [{ position: { not: null } }, { depthRead: null }, { depthRead: { gte: FULL_DEPTH_READ } }] };
+
+interface LostTask {
+  key: RankKey;
+  siteId: string | null;
+  languageCode: string;
+  /** Ce qui identifie l'échec : le même n'est compté qu'une fois. */
+  cause: string;
+  maxRelaunches: number;
+}
+
+/**
+ * Relevé HEBDOMADAIRE perdu chez DataForSEO : il est redemandé tant que le nombre de relances le permet, puis noté `ERREUR` pour ne
+ * plus être repayé de la semaine. Une ligne déjà présente n'est jamais modifiée.
+ */
+async function relaunchOrGiveUp(db: PrismaClient, now: Date, lost: LostTask): Promise<"relaunched" | "given_up" | "known"> {
+  const { key } = lost;
+  const tag = buildRankTag({ keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart });
+  const trace = `${tag}|${lost.cause}`;
+  return retryWhenBusy(() =>
+    db.$transaction(async (tx) => {
+      const traces = await tx.dataForSeoSpend.findMany({ where: { service: RELAUNCH_SERVICE, taskId: { startsWith: `${tag}|` } }, select: { taskId: true } });
+      if (traces.some((t) => t.taskId === trace)) return "known";
+      await tx.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: tag } });
+      await tx.dataForSeoSpend.create({ data: { month: monthKey(now), createdAt: now, service: RELAUNCH_SERVICE, costUsd: 0, taskId: trace } });
+      if (traces.length < lost.maxRelaunches) return "relaunched";
+      const existing = await tx.seoRankCheck.findUnique({ where: uniqueKeyOf(key), select: { id: true } });
+      if (!existing) {
+        const previous = await tx.seoRankCheck.findFirst({
+          where: {
+            keywordId: key.keywordId,
+            device: key.device,
+            locationCode: key.locationCode,
+            weekStart: { lt: key.weekStart, gte: shiftDays(key.weekStart, -SUSPECT_RECENT_WINDOW_DAYS) },
+            status: "OK",
+            ...MEASURED_ROW,
+          },
+          orderBy: { weekStart: "desc" },
+          select: { position: true },
+        });
+        const wasRanked = previous?.position != null && previous.position <= SUSPECT_TOP_POSITION_MAX;
+        await tx.seoRankCheck.create({
+          data: {
+            keywordId: key.keywordId,
+            device: key.device,
+            locationCode: key.locationCode,
+            weekStart: key.weekStart,
+            siteId: lost.siteId,
+            languageCode: lost.languageCode,
+            checkedAt: now,
+            status: "ERREUR",
+            statusReason: "task_failed",
+            confirmStatus: wasRanked ? "PENDING" : "NONE",
+          },
+        });
+      }
+      return "given_up";
+    }),
+  );
+}
+
+/** Confirmation `:cf` sans résultat exploitable : la ligne garde tout ce qu'elle dit, seule l'attente prend fin. */
+function expireConfirmation(db: Pick<PrismaClient, "seoRankCheck">, key: RankKey) {
+  return db.seoRankCheck.updateMany({
+    where: { keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, confirmStatus: "PENDING" },
+    data: { confirmStatus: "EXPIRED" },
+  });
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -257,32 +374,48 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       // avec le mot-clé si le site est recréé, voir adoptOrphans). Portée = domaine mémorisé sur le mot-clé, lieu de la tâche.
       const site = keyword.seoSite ?? null;
       const rankSite = site ?? { domain: keyword.siteDomain, scope: "DOMAIN" as const, scopeValue: keyword.siteDomain };
+      const place = site ? resolveKeywordPlace(keyword, site) : null;
+      const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || (site ? languageCodeFor(site.language) : "fr"));
+      const logTaskFailure = (message: string) =>
+        logFailure(
+          db,
+          now,
+          { siteId: site?.id ?? null, tag: task.tag, source: "ingest", message, onDemand: key.onDemand === true },
+          key.onDemand ? DEDUPE_ON_DEMAND_MS : DEDUPE_WEEKLY_MS,
+        );
       let parsed;
       try {
         parsed = await client.serp.getTask(task.id);
       } catch (err) {
-        if (err instanceof DataForSeoApiError && err.code === "no_results") {
-          // 40102 (« No Search Results ») non réessayable : on libère le marqueur pour ne pas boucler 24 h.
-          await deleteMarkers(db, [task.tag]);
-        }
-        // La tâche reste prête chez DataForSEO si l'erreur est passagère : reprise au tour suivant (le marqueur est conservé).
         report.ingestErrors++;
-        await logFailure(
-          db,
-          now,
-          {
-            siteId: site?.id ?? null,
-            tag: task.tag,
-            source: "ingest",
-            message: err instanceof DataForSeoApiError ? err.message : INGEST_READ_MESSAGE,
-            onDemand: key.onDemand === true,
-          },
-          key.onDemand ? DEDUPE_ON_DEMAND_MS : DEDUPE_WEEKLY_MS,
-        );
+        const code = err instanceof DataForSeoApiError ? err.code : null;
+        let message = err instanceof DataForSeoApiError ? err.message : INGEST_READ_MESSAGE;
+        // Échec annoncé par DataForSEO (40101, 40103) ou tâche inconnue ou expirée (40400, 40401, 40403) : attendre 24 h ne sert à rien.
+        const announced = err instanceof DataForSeoApiError && err.apiCode !== null;
+        if (announced && (code === "engine_error" || code === "task_failed" || code === "not_found")) {
+          try {
+            if (key.confirm || key.onDemand) {
+              if (key.confirm) await expireConfirmation(db, key);
+              await deleteMarkers(db, [task.tag]);
+            } else {
+              const outcome = await relaunchOrGiveUp(db, now, {
+                key,
+                siteId: site?.id ?? null,
+                languageCode: fallbackLanguage,
+                cause: task.id,
+                maxRelaunches: code === "not_found" ? 0 : MAX_RELAUNCHES_AFTER_FAILURE,
+              });
+              if (outcome === "known") continue;
+              message += outcome === "relaunched" ? RELAUNCHED_SUFFIX : GIVEN_UP_SUFFIX;
+            }
+          } catch (writeErr) {
+            console.error(`[rank-collect] échec de relevé non enregistré (mot-clé ${key.keywordId}) :`, writeErr instanceof Error ? writeErr.message : writeErr);
+          }
+        }
+        // Autre erreur : la tâche reste prête chez DataForSEO si elle est passagère, reprise au tour suivant (le marqueur est conservé).
+        await logTaskFailure(message);
         continue;
       }
-      const place = site ? resolveKeywordPlace(keyword, site) : null;
-      const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || (site ? languageCodeFor(site.language) : "fr"));
       const { languageCode, ...rest } = buildRankData(parsed, rankSite, task.id, fallbackLanguage);
       const priorityTag = site ? await getPriorityTag(site.id) : DEFAULT_PRIORITY_TAG;
       const isPriority = parseTags(keyword.tags).includes(priorityTag);
@@ -290,8 +423,11 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       // Top 10 Google : la position précédente est lue AVANT que l'écriture ci-dessous ne remplace la ligne de la semaine (jamais bloquant).
       const planTop10 = await preparerTop10(db, { cache: cacheTop10, site, keywordId: key.keywordId, tags: keyword.tags, device: key.device, locationCode: key.locationCode });
 
-      const { written, cls } = await serializeWrite(() =>
+      const write = () =>
         db.$transaction(async (tx) => {
+          // Première instruction = une écriture : SQLite réserve la base tout de suite (et attend son tour) au lieu d'échouer au moment
+          // d'écrire parce que l'autre processus a écrit entre-temps. Le marqueur part donc dans la même transaction que le relevé.
+          await tx.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: task.tag } });
           const existing = await tx.seoRankCheck.findUnique({
             where: {
               keywordId_device_locationCode_weekStart: {
@@ -301,11 +437,13 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
                 weekStart: key.weekStart,
               },
             },
-            select: { id: true, status: true, position: true, checkedAt: true, weekStart: true, confirmStatus: true },
+            select: { id: true, status: true, position: true, checkedAt: true, weekStart: true, confirmStatus: true, depthRead: true },
           });
 
+          // Absence déjà mesurée cette semaine : un nouveau relevé sans rang la répète, ce n'est pas une nouvelle chute.
+          const knownAbsence = existing?.status === "OK" && existing.position === null && isFullDepth(existing.depthRead);
           let previousOk: { position: number | null; checkedAt: Date | null; weekStart: IsoDay } | null = null;
-          if (!key.confirm && existing && existing.status === "OK" && existing.position !== null) {
+          if (!key.confirm && existing && existing.status === "OK" && (existing.position !== null || knownAbsence)) {
             previousOk = { position: existing.position, checkedAt: existing.checkedAt, weekStart: existing.weekStart };
           } else {
             const prev = await tx.seoRankCheck.findFirst({
@@ -315,6 +453,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
                 locationCode: key.locationCode,
                 weekStart: { lt: key.weekStart },
                 status: "OK",
+                // Une page tronquée n'efface pas le dernier rang connu.
+                ...MEASURED_ROW,
               },
               orderBy: { weekStart: "desc" },
               select: { position: true, checkedAt: true, weekStart: true },
@@ -324,7 +464,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
 
           let burst: BurstContext | null = null;
           let siblingOkNullIds: number[] = [];
-          if (!key.confirm && rest.position === null && site) {
+          if (!key.confirm && !knownAbsence && rest.position === null && site) {
             const minPrevWeek = shiftDays(key.weekStart, -SUSPECT_RECENT_WINDOW_DAYS);
             const prevWeekAgg = await tx.seoRankCheck.aggregate({
               where: {
@@ -346,7 +486,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
                   status: "OK",
                   position: { not: null },
                 },
-                select: { keywordId: true },
+                select: { keywordId: true, position: true },
               });
               const prevRankedIds = [...new Set(prevRanked.map((r) => r.keywordId))];
               if (prevRankedIds.length > 0 && prevRankedIds.includes(key.keywordId)) {
@@ -357,22 +497,37 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
                     weekStart: key.weekStart,
                     keywordId: { in: prevRankedIds },
                     position: null,
+                    ...READABLE_CHECK,
                   },
-                  select: { id: true, keywordId: true, status: true, confirmStatus: true },
+                  select: { id: true, keywordId: true, status: true, confirmStatus: true, depthRead: true },
                 });
-                const nullKeywordIds = new Set(currentNulls.map((r) => r.keywordId));
+                const previousBest = new Map<string, number>();
+                for (const r of prevRanked) if (r.position !== null) previousBest.set(r.keywordId, Math.min(r.position, previousBest.get(r.keywordId) ?? r.position));
+                // Une absence non mesurée (page tronquée avant l'ancien rang) n'est pas une chute : elle ne fait pas une « salve ».
+                const dropped = currentNulls.filter((r) => isFullDepth(r.depthRead) || (previousBest.get(r.keywordId) ?? Infinity) <= r.depthRead!);
+                const nullKeywordIds = new Set(dropped.map((r) => r.keywordId));
                 nullKeywordIds.add(key.keywordId);
                 burst = {
                   droppedToNullCount: nullKeywordIds.size,
                   previousRankedCount: prevRankedIds.length,
                 };
-                siblingOkNullIds = currentNulls
-                  .filter((r) => r.keywordId !== key.keywordId && r.status === "OK" && r.confirmStatus === "NONE")
+                siblingOkNullIds = dropped
+                  .filter(
+                    (r) =>
+                      r.keywordId !== key.keywordId &&
+                      r.status === "OK" &&
+                      r.confirmStatus === "NONE" &&
+                      (previousBest.get(r.keywordId) ?? Infinity) <= CONFIRM_PREVIOUS_POSITION_MAX,
+                  )
                   .map((r) => r.id);
               }
             }
           }
 
+          // Un relevé à la demande fait après un relevé `SUSPECT` en est la confirmation : il évite de payer un `:cf` de plus.
+          const confirming =
+            key.confirm === true ||
+            (key.onDemand === true && existing?.status === "SUSPECT" && parsed.checkedAt.getTime() - existing.checkedAt.getTime() >= CONFIRM_MIN_DELAY_MS);
           const classification = classifySerpCheck({
             parsed,
             position: rest.position,
@@ -381,13 +536,24 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
             now,
             isPriority,
             burst,
-            isConfirmation: key.confirm === true,
+            isConfirmation: confirming,
           });
 
-          // Non-écrasement : une ingestion classée ERREUR ou SUSPECT ne remplace JAMAIS une ligne déjà OK de la même semaine.
-          const preserveExistingOk = existing !== null && existing.status === "OK" && classification.status !== "OK";
+          // Non-écrasement : ce qui est déjà mesuré cette semaine n'est jamais remplacé par une page illisible, ni par une page
+          // tronquée qui ne dit rien de plus ; une chute non confirmée ne remplace une ligne OK que si le relevé a été demandé exprès.
+          const keepExisting =
+            existing !== null &&
+            existing.status !== "ERREUR" &&
+            (classification.status === "ERREUR" ||
+              // `:cf` revenu en retard : la ligne a été mesurée entre-temps par un relevé plus récent.
+              (key.confirm === true && existing.status === "OK") ||
+              (classification.statusReason === "truncated_serp" &&
+                (confirming || (classification.status === "OK" && (existing.position !== null || (existing.depthRead ?? 100) >= (rest.depthRead ?? 0))))) ||
+              (classification.status === "SUSPECT" && existing.status === "OK" && !key.onDemand));
           let didWrite = false;
-          if (!preserveExistingOk) {
+          if (keepExisting) {
+            if (key.confirm) await expireConfirmation(tx, key);
+          } else {
             const payload = {
               siteId: site?.id ?? null,
               languageCode,
@@ -424,15 +590,22 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
               });
             }
           }
-
-          // Retrait du marqueur dans la même transaction que l'écriture (et que `confirmStatus = PENDING`).
-          await tx.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: task.tag } });
           return { written: didWrite, cls: classification };
-        }),
-      );
+        });
+      let outcome: Awaited<ReturnType<typeof write>>;
+      try {
+        outcome = await serializeWrite(() => retryWhenBusy(write));
+      } catch (err) {
+        // Un relevé non enregistré n'arrête pas les autres. Le marqueur est conservé (rien n'a été écrit).
+        console.error(`[rank-collect] relevé non enregistré (mot-clé ${key.keywordId}) :`, err instanceof Error ? err.message : err);
+        report.ingestErrors++;
+        await logTaskFailure(WRITE_FAILED_MESSAGE);
+        continue;
+      }
+      const { written, cls } = outcome;
 
       // Changement de page classée (URL différente du relevé précédent) : daté ici pour les relevés OK seulement, jamais bloquant.
-      if (site && written && cls.status === "OK") {
+      if (site && written && cls.status === "OK" && cls.statusReason !== "truncated_serp") {
         await enregistrerChangementPageMeilleurEffort(db, { siteId: site.id, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode });
       }
       // Top 10 Google de ce relevé, tiré de la réponse déjà payée : l'enveloppe ne lève jamais.
@@ -461,7 +634,10 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         }
       }
       report.ingested++;
-      if (key.onDemand) {
+      if (key.onDemand && (!written || cls.status === "ERREUR")) {
+        // Payé mais sans effet sur la position : dit comme un échec, jamais comme un relevé réussi.
+        await logFailure(db, now, { siteId: site?.id ?? null, tag: task.tag, source: "ingest", message: cls.status === "ERREUR" ? UNREADABLE_MESSAGE : KEPT_MESSAGE, onDemand: true });
+      } else if (key.onDemand) {
         try {
           await recordRankEvent(db, { type: "done", siteId: site?.id ?? null, at: now.toISOString(), tag: task.tag, checkedAt: parsed.checkedAt.toISOString() });
         } catch {
@@ -477,13 +653,30 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
 // 3. Nettoyage des marqueurs
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * Attentes de confirmation qui n'aboutiront plus : relevé d'une semaine passée, ou de plus de 24 h, sans `:cf` en vol. Elles passent
+ * `EXPIRED` ; sans cela une ligne resterait « en attente » pour toujours et sortirait de l'historique des alertes.
+ */
+async function expireStaleConfirmations(db: PrismaClient, now: Date, inFlight: ReadonlySet<string>): Promise<void> {
+  const rows = await db.seoRankCheck.findMany({
+    where: { confirmStatus: "PENDING", OR: [{ weekStart: { lt: weekStartOf(now) } }, { checkedAt: { lt: new Date(now.getTime() - PENDING_MAX_AGE_MS) } }] },
+    select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true },
+  });
+  const ids = rows
+    .filter((r) => !inFlight.has(buildRankTag({ keywordId: r.keywordId, device: r.device as RankDevice, locationCode: r.locationCode, weekStart: r.weekStart, confirm: true })))
+    .map((r) => r.id);
+  for (const part of chunk(ids, IN_CHUNK)) {
+    await db.seoRankCheck.updateMany({ where: { id: { in: part }, confirmStatus: "PENDING" }, data: { confirmStatus: "EXPIRED" } });
+  }
+}
+
 async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
   // (iii) Journal et traces de confirmation : purge au-delà de la durée de conservation.
   try {
     await pruneRankEvents(db, now);
     await db.dataForSeoSpend.deleteMany({
       where: {
-        service: CONFIRM_SENT_SERVICE,
+        service: { in: [CONFIRM_SENT_SERVICE, RELAUNCH_SERVICE] },
         createdAt: { lt: new Date(now.getTime() - RANK_EVENT_RETENTION_DAYS * 86_400_000) },
       },
     });
@@ -492,38 +685,45 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
   }
   const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
   const all = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true, createdAt: true } });
+  await expireStaleConfirmations(db, now, new Set(all.flatMap((m) => (m.taskId?.endsWith(CONFIRM_TAG_SUFFIX) && m.createdAt >= cutoff ? [m.taskId] : []))));
   if (all.length === 0) return;
 
   // (i) Marqueurs périmés : échec journalisé ; pour `:cf`, la ligne SeoRankCheck passe de PENDING à EXPIRED (jamais CONFIRMED).
   const expiredKeys = all.flatMap((m) => {
     const key = m.taskId && m.createdAt < cutoff ? parseRankTag(m.taskId) : null;
-    return key ? [{ tag: m.taskId!, key }] : [];
+    return key ? [{ tag: m.taskId!, key, postedAt: m.createdAt }] : [];
   });
   if (expiredKeys.length > 0) {
     const siteOf = new Map<string, string | null>();
+    const languageOf = new Map<string, string | null>();
     for (const part of chunk([...new Set(expiredKeys.map((e) => e.key.keywordId))], IN_CHUNK)) {
-      const rows = await db.seoKeyword.findMany({ where: { id: { in: part } }, select: { id: true, seoSiteId: true } });
-      for (const r of rows) siteOf.set(r.id, r.seoSiteId);
+      const rows = await db.seoKeyword.findMany({ where: { id: { in: part } }, select: { id: true, seoSiteId: true, languageCode: true } });
+      for (const r of rows) {
+        siteOf.set(r.id, r.seoSiteId);
+        languageOf.set(r.id, r.languageCode);
+      }
     }
     for (const e of expiredKeys) {
       if (e.key.confirm) {
-        await db.seoRankCheck.updateMany({
-          where: {
-            keywordId: e.key.keywordId,
-            device: e.key.device,
-            locationCode: e.key.locationCode,
-            weekStart: e.key.weekStart,
-            confirmStatus: "PENDING",
-          },
-          data: { confirmStatus: "EXPIRED" },
-        });
+        await expireConfirmation(db, e.key);
       }
       const onDemand = e.key.onDemand === true;
+      let givenUp = false;
+      if (!e.key.confirm && !onDemand && siteOf.has(e.key.keywordId)) {
+        const outcome = await relaunchOrGiveUp(db, now, {
+          key: e.key,
+          siteId: siteOf.get(e.key.keywordId) ?? null,
+          languageCode: languageOf.get(e.key.keywordId)?.trim().toLowerCase() || "fr",
+          cause: `expire-${e.postedAt.getTime()}`,
+          maxRelaunches: MAX_RELAUNCHES_AFTER_EXPIRY,
+        });
+        givenUp = outcome === "given_up";
+      }
       await logFailure(db, now, {
         siteId: siteOf.get(e.key.keywordId) ?? null,
         tag: e.tag,
         source: "expired",
-        message: e.key.confirm ? EXPIRED_CONFIRM_MESSAGE : onDemand ? EXPIRED_ON_DEMAND_MESSAGE : EXPIRED_MESSAGE,
+        message: e.key.confirm ? EXPIRED_CONFIRM_MESSAGE : onDemand ? EXPIRED_ON_DEMAND_MESSAGE : givenUp ? EXPIRED_GIVEN_UP_MESSAGE : EXPIRED_MESSAGE,
         onDemand,
       });
     }
@@ -578,9 +778,12 @@ export interface ScheduleConfirmationsResult {
  * sous les 5 garde-fous stricts :
  *  1. délai minimal 20 min (`CONFIRM_MIN_DELAY_MS`) après `checkedAt` ;
  *  2. max 1 `:cf` par `(keywordId, device, locationCode, weekStart)` ;
- *  3. plafond hebdo par site `min(15, max(1, ceil(0.2 * trackedKeywords)))` → surplus passé `UNCONFIRMED_CAP` ;
+ *  3. plafond hebdo par site `min(15, max(1, ceil(0.2 * trackedKeywords)))`, servi dans l'ordre de `confirmTier` (mots-clés
+ *     prioritaires et meilleurs rangs d'abord) → surplus passé `UNCONFIRMED_CAP` ;
  *  4. réserve budgétaire stricte `5 USD` (`remainingUsd - batchCostUsd >= 5` et `!spend.paused`) → sinon `UNCONFIRMED_CAP` ;
  *  5. expiration 24 h gérée dans `cleanupMarkers` → `EXPIRED`.
+ * Quand un mot-clé chute sur les deux appareils, un seul est confirmé : l'autre attend, et n'est confirmé à son tour que si le premier
+ * n'a pas établi l'absence.
  */
 export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions): Promise<ScheduleConfirmationsResult> {
   const { db, client, now, weekStart, monthlyCapUsd } = opts;
@@ -602,7 +805,9 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
       languageCode: true,
       weekStart: true,
       checkedAt: true,
-      keyword: { select: { id: true, query: true, status: true, locationCode: true, languageCode: true } },
+      status: true,
+      position: true,
+      keyword: { select: { id: true, query: true, status: true, locationCode: true, languageCode: true, tags: true } },
       site: { select: { id: true, domain: true, country: true, language: true, archivedAt: true } },
     },
     orderBy: [{ checkedAt: "asc" }, { id: "asc" }],
@@ -620,6 +825,45 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
       select: { taskId: true },
     }),
   ]);
+
+  const pendingKeywordIds = [...new Set(pendingRows.map((r) => r.keywordId))];
+  const pendingSiteIds = [...new Set(pendingRows.flatMap((r) => (r.siteId ? [r.siteId] : [])))];
+  const comboOf = (r: { keywordId: string; device: string; locationCode: number }) => `${r.keywordId}|${r.device}|${r.locationCode}`;
+  // Dernier rang sûr avant cette semaine, et état de l'autre appareil cette semaine.
+  const previousRank = new Map<string, number>();
+  const weekRows = new Map<string, { status: string; statusReason: string | null; confirmStatus: string }>();
+  for (const part of chunk(pendingKeywordIds, IN_CHUNK)) {
+    const previousRows = await db.seoRankCheck.findMany({
+      where: {
+        keywordId: { in: part },
+        weekStart: { lt: weekStart, gte: shiftDays(weekStart, -SUSPECT_RECENT_WINDOW_DAYS) },
+        status: "OK",
+        position: { not: null },
+      },
+      orderBy: { weekStart: "desc" },
+      select: { keywordId: true, device: true, locationCode: true, position: true },
+    });
+    for (const r of previousRows) if (!previousRank.has(comboOf(r))) previousRank.set(comboOf(r), r.position!);
+    const current = await db.seoRankCheck.findMany({
+      where: { keywordId: { in: part }, weekStart },
+      select: { keywordId: true, device: true, locationCode: true, status: true, statusReason: true, confirmStatus: true },
+    });
+    for (const r of current) weekRows.set(comboOf(r), r);
+  }
+  const settings = await db.seoSiteAlertSettings.findMany({ where: { siteId: { in: pendingSiteIds } }, select: { siteId: true, priorityTag: true } });
+  const priorityTagOf = new Map(settings.map((s) => [s.siteId, s.priorityTag.trim().toLowerCase() || DEFAULT_PRIORITY_TAG]));
+  // Mots-clés dont le relevé hebdomadaire est encore en vol : les confirmations peu prioritaires leur laissent la place.
+  const weeklyInFlight = new Set(
+    activeMarkers.flatMap((m) => {
+      const k = parseRankTag(m.taskId);
+      return k && !k.onDemand && !k.confirm && k.weekStart === weekStart ? [k.keywordId] : [];
+    }),
+  );
+  const sitesCollecting = new Set<string>();
+  for (const part of chunk([...weeklyInFlight], IN_CHUNK)) {
+    const rows = await db.seoKeyword.findMany({ where: { id: { in: part }, seoSiteId: { in: pendingSiteIds } }, select: { seoSiteId: true } });
+    for (const r of rows) if (r.seoSiteId) sitesCollecting.add(r.seoSiteId);
+  }
 
   const activePendingBaseTags = new Set<string>();
   const activeConfirmTags = new Set<string>();
@@ -642,10 +886,15 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
     languageCode: string;
     seDomain?: string;
     cfTag: string;
+    tier: number;
+    previousPosition: number | null;
+    /** Chute également vue sur l'autre appareil : étiquette `:cf` de celui-ci. */
+    twinCfTag: string | null;
   }
 
   const due: ConfirmCandidate[] = [];
   const toExpireIds: number[] = [];
+  const notWorthIds: number[] = [];
 
   for (const row of pendingRows) {
     const device: RankDevice | null = row.device === "desktop" || row.device === "mobile" ? row.device : null;
@@ -667,7 +916,31 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
     if (activePendingBaseTags.has(baseTag)) continue;
 
     // Garde-fou #1 : délai minimal 20 min après `checkedAt`.
-    if (now.getTime() - row.checkedAt.getTime() < CONFIRM_MIN_DELAY_MS) continue;
+    const ageMs = now.getTime() - row.checkedAt.getTime();
+    if (ageMs < CONFIRM_MIN_DELAY_MS) continue;
+
+    const previousPosition = previousRank.get(comboOf(row)) ?? null;
+    const isPriority = parseTags(row.keyword.tags).includes(priorityTagOf.get(row.site.id) ?? DEFAULT_PRIORITY_TAG);
+    const tier = confirmTier({ status: row.status, previousPosition, isPriority });
+    if (tier === null) {
+      (row.status === "ERREUR" ? notWorthIds : toExpireIds).push(row.id);
+      continue;
+    }
+    if (tier >= LOW_TIER && sitesCollecting.has(row.site.id) && ageMs < LOW_TIER_WAIT_MS) continue;
+
+    // Chute vue aussi sur l'autre appareil : une seule confirmation à la fois.
+    let twinCfTag: string | null = null;
+    if (row.status === "SUSPECT") {
+      const twinDevice: RankDevice = device === "desktop" ? "mobile" : "desktop";
+      const twin = weekRows.get(comboOf({ ...row, device: twinDevice }));
+      const tag = buildRankTag({ ...baseKey, device: twinDevice, confirm: true });
+      if (activeConfirmTags.has(tag)) continue;
+      if (twin?.statusReason === "confirmed_null" && twin.confirmStatus === "CONFIRMED" && row.position === null) {
+        toExpireIds.push(row.id);
+        continue;
+      }
+      if (twin?.status === "SUSPECT" && twin.confirmStatus === "PENDING") twinCfTag = tag;
+    }
 
     const place = resolveKeywordPlace(row.keyword, row.site);
     const languageCode = row.languageCode || place?.languageCode || languageCodeFor(row.site.language);
@@ -683,9 +956,16 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
       languageCode,
       ...(seDomain ? { seDomain } : {}),
       cfTag,
+      tier,
+      previousPosition,
+      twinCfTag,
     });
   }
+  due.sort((a, b) => a.tier - b.tier || (a.previousPosition ?? 101) - (b.previousPosition ?? 101) || a.rowId - b.rowId);
 
+  if (notWorthIds.length > 0) {
+    await db.seoRankCheck.updateMany({ where: { id: { in: notWorthIds }, confirmStatus: "PENDING" }, data: { confirmStatus: "NONE" } });
+  }
   if (toExpireIds.length > 0) {
     await db.seoRankCheck.updateMany({
       where: { id: { in: toExpireIds }, confirmStatus: "PENDING" },
@@ -696,17 +976,11 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
   if (due.length === 0) return result;
 
   const siteIds = [...new Set(due.map((d) => d.siteId))];
-  const [trackedGroups, resolvedConfirms] = await Promise.all([
-    db.seoKeyword.groupBy({
-      by: ["seoSiteId"],
-      where: { seoSiteId: { in: siteIds }, status: "TRACKED" },
-      _count: { _all: true },
-    }),
-    db.seoRankCheck.findMany({
-      where: { siteId: { in: siteIds }, weekStart, confirmStatus: { in: ["CONFIRMED", "EXPIRED"] } },
-      select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true },
-    }),
-  ]);
+  const trackedGroups = await db.seoKeyword.groupBy({
+    by: ["seoSiteId"],
+    where: { seoSiteId: { in: siteIds }, status: "TRACKED" },
+    _count: { _all: true },
+  });
 
   const trackedBySite = new Map<string, number>();
   for (const g of trackedGroups) if (g.seoSiteId) trackedBySite.set(g.seoSiteId, g._count._all);
@@ -717,10 +991,7 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
     set.add(cfTag);
     usedBySite.set(siteId, set);
   };
-  for (const r of resolvedConfirms) {
-    if (!r.siteId || (r.device !== "desktop" && r.device !== "mobile")) continue;
-    markUsed(r.siteId, buildRankTag({ keywordId: r.keywordId, device: r.device, locationCode: r.locationCode, weekStart: r.weekStart, confirm: true }));
-  }
+  // Le quota compte les envois réels (trace écrite avant chaque envoi), pas les lignes expirées sans avoir été envoyées.
   const extraCfTags = [...new Set([...activeConfirmTags, ...sentConfirmTags])];
   const extraKeywordIds = [
     ...new Set(
@@ -753,8 +1024,11 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
 
   const toPost: ConfirmCandidate[] = [];
   const toCapIds: number[] = [];
+  const chosenTags = new Set<string>();
 
   for (const item of due) {
+    // L'autre appareil vient d'être retenu : celui-ci reste en attente de son résultat.
+    if (item.twinCfTag && chosenTags.has(item.twinCfTag)) continue;
     // Garde-fou #3 : plafond hebdomadaire par site.
     const siteLimit = maxConfirmPerSiteWeek(trackedBySite.get(item.siteId) ?? 0);
     const siteUsed = usedBySite.get(item.siteId)?.size ?? 0;
@@ -770,6 +1044,7 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
     }
     markUsed(item.siteId, item.cfTag);
     plannedCostUsd = nextCost;
+    chosenTags.add(item.cfTag);
     toPost.push(item);
   }
 
@@ -875,8 +1150,10 @@ interface WeekPlan {
   /** Toutes les combinaisons attendues cette semaine (ordre stable). */
   expected: PlannedTask[];
   skippedNoLocation: number;
-  /** Clés (rankKeyString) des combinaisons déjà relevées cette semaine. */
+  /** Clés (rankKeyString) des combinaisons déjà relevées cette semaine, lisibles ou non (elles ne sont pas repayées). */
   collected: Set<string>;
+  /** Parmi elles, celles dont la page de résultats est illisible (`ERREUR`). */
+  unreadable: Set<string>;
   /** Étiquettes ayant un marqueur. */
   pendingTags: Set<string>;
 }
@@ -887,7 +1164,7 @@ async function loadWeekPlan(db: PrismaClient, weekStart: IsoDay, siteId?: string
     select: { id: true, domain: true, country: true, language: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
-  if (sites.length === 0) return { expected: [], skippedNoLocation: 0, collected: new Set(), pendingTags: new Set() };
+  if (sites.length === 0) return { expected: [], skippedNoLocation: 0, collected: new Set(), unreadable: new Set(), pendingTags: new Set() };
   const siteIds = sites.map((s) => s.id);
   const keywordRows = await db.seoKeyword.findMany({
     where: { status: "TRACKED", seoSiteId: { in: siteIds } },
@@ -900,14 +1177,19 @@ async function loadWeekPlan(db: PrismaClient, weekStart: IsoDay, siteId?: string
   const collected = new Set<string>();
   const checks = await db.seoRankCheck.findMany({
     where: { weekStart, siteId: { in: siteIds } },
-    select: { keywordId: true, device: true, locationCode: true },
+    select: { keywordId: true, device: true, locationCode: true, status: true },
   });
-  for (const c of checks) collected.add(`${c.keywordId}|${c.device}|${c.locationCode}|${weekStart}`);
+  const unreadable = new Set<string>();
+  for (const c of checks) {
+    const key = `${c.keywordId}|${c.device}|${c.locationCode}|${weekStart}`;
+    collected.add(key);
+    if (c.status === "ERREUR") unreadable.add(key);
+  }
 
   const markers = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true } });
   const pendingTags = new Set<string>();
   for (const m of markers) if (m.taskId) pendingTags.add(baseRankTag(m.taskId));
-  return { expected: tasks, skippedNoLocation, collected, pendingTags };
+  return { expected: tasks, skippedNoLocation, collected, unreadable, pendingTags };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1086,7 +1368,7 @@ export async function countOnDemandPending(db?: PrismaClient, now: Date = new Da
 // État de la collecte (lisible par le site web : base seulement)
 // ─────────────────────────────────────────────────────────────
 
-export type CollectionState = "not_configured" | "paused" | "no_keywords" | "collecting" | "up_to_date";
+export type CollectionState = "not_configured" | "paused" | "no_keywords" | "collecting" | "up_to_date" | "degraded";
 
 export interface CollectionStatus {
   configured: boolean;
@@ -1098,6 +1380,8 @@ export interface CollectionStatus {
   collected: number;
   pending: number;
   missing: number;
+  /** Relevés reçus mais illisibles cette semaine (`ERREUR`) : ni collectés, ni repayés. Absent = 0. */
+  unreadable?: number;
   skippedNoLocation: number;
   /** Date ISO du dernier relevé DataForSEO, ou null. */
   lastCheckedAt: string | null;
@@ -1123,14 +1407,16 @@ export async function getCollectionStatus(opts: CollectionStatusOptions = {}): P
 
   let collected = 0;
   let pending = 0;
+  let unreadable = 0;
   for (const t of plan.expected) {
-    if (plan.collected.has(rankKeyString(t))) collected++;
+    if (plan.unreadable.has(rankKeyString(t))) unreadable++;
+    else if (plan.collected.has(rankKeyString(t))) collected++;
     else if (plan.pendingTags.has(t.tag)) pending++;
   }
   const expected = plan.expected.length;
-  const missing = expected - collected - pending;
+  const missing = expected - collected - unreadable - pending;
   const last = await db.seoRankCheck.aggregate({
-    where: { source: "dataforseo", ...(opts.siteId ? { siteId: opts.siteId } : {}) },
+    where: { source: "dataforseo", ...READABLE_CHECK, ...(opts.siteId ? { siteId: opts.siteId } : {}) },
     _max: { checkedAt: true },
   });
   const lastCheckedAt = last._max.checkedAt ? last._max.checkedAt.toISOString() : null;
@@ -1149,6 +1435,9 @@ export async function getCollectionStatus(opts: CollectionStatusOptions = {}): P
       plan.skippedNoLocation > 0
         ? `Aucun mot-clé ne peut être relevé : le pays est inconnu pour ${plan.skippedNoLocation} mot(s)-clé(s). Précisez un lieu dans les paramètres du site ou sur le mot-clé.`
         : "Aucun mot-clé suivi à relever cette semaine : ajoutez des mots-clés objectifs pour lancer le suivi des positions.";
+  } else if (missing === 0 && pending === 0 && unreadable > 0) {
+    state = "degraded";
+    message = `Relevé de la semaine incomplet : ${collected} position(s) lue(s) sur ${expected}, ${unreadable} page(s) de résultats illisible(s). Les positions précédentes de ces mots-clés sont conservées.`;
   } else if (missing === 0 && pending === 0) {
     state = "up_to_date";
     message = `Les positions de la semaine sont à jour (${collected} relevé(s) sur ${expected}).`;
@@ -1161,5 +1450,5 @@ export async function getCollectionStatus(opts: CollectionStatusOptions = {}): P
       ? `Relevé en cours avec un échec : ${collected} position(s) collectée(s) sur ${expected}. Dernier échec : ${/[.!?…]$/.test(lastFailure.message) ? lastFailure.message : `${lastFailure.message}.`} Nouvelle tentative automatique.`
       : `Relevé en cours : ${collected} position(s) collectée(s) sur ${expected} cette semaine${pending > 0 ? `, ${pending} en attente de DataForSEO` : ""}. La suite arrive d'elle-même, vous n'avez rien à faire.`;
   }
-  return { configured, state, message, weekStart, spend, expected, collected, pending, missing, skippedNoLocation: plan.skippedNoLocation, lastCheckedAt, lastFailure };
+  return { configured, state, message, weekStart, spend, expected, collected, pending, missing, unreadable, skippedNoLocation: plan.skippedNoLocation, lastCheckedAt, lastFailure };
 }

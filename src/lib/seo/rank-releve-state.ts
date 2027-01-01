@@ -6,6 +6,7 @@ import { HttpError } from "@/lib/http";
 import { getCollectionStatus, PENDING_SERVICE, type CollectionStatus } from "@/lib/seo/rank-collect";
 import { parseRankTag } from "@/lib/seo/rank-collect-logic";
 import { loadOpenWeeklyFailures, loadRankEvents, type StoredFailure } from "@/lib/seo/rank-events";
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { countryLabelFor } from "@/lib/seo/keyword-location";
@@ -171,7 +172,7 @@ export function resolveWeekly(input: { status: CollectionStatus; failures: Store
   const { status, failures, queries } = input;
   let weeklyStatus: WeeklyStatus;
   if (!status.configured || status.expected === 0) weeklyStatus = "idle";
-  else if (status.missing === 0 && status.pending === 0) weeklyStatus = "success";
+  else if (status.missing === 0 && status.pending === 0) weeklyStatus = !status.unreadable ? "success" : status.collected === 0 ? "failed" : "partial";
   else if (failures.length > 0 && status.collected === 0) weeklyStatus = "failed";
   else if (failures.length > 0) weeklyStatus = "partial";
   else weeklyStatus = "running";
@@ -229,7 +230,7 @@ export async function loadRelevesState(opts: RelevesStateOptions): Promise<Relev
   const labelOf = (k: (typeof keywordRows)[number]) => (hasOwnPlace(k, sitePlace) ? `${k.query} (${keywordPlacePhrase(k, sitePlace)})` : k.query);
   const lastChecks = await db.seoRankCheck.groupBy({
     by: ["keywordId", "device"],
-    where: { siteId: site.id, source: "dataforseo" },
+    where: { siteId: site.id, source: "dataforseo", ...READABLE_CHECK },
     _max: { checkedAt: true },
   });
   const lastByKeyword = new Map<string, Record<RankDevice, string | null>>();

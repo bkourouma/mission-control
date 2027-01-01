@@ -5,6 +5,8 @@ import {
   buildRankData,
   buildRankTag,
   classifySerpCheck,
+  confirmTier,
+  depthReadOf,
   expandCombinations,
   maxConfirmPerSiteWeek,
   ownRankInScope,
@@ -420,6 +422,51 @@ describe("classifySerpCheck & maxConfirmPerSiteWeek", () => {
     expect(
       classifySerpCheck({ parsed: degraded, position: null, url: null, isConfirmation: true, now: NOW }),
     ).toMatchObject({ status: "ERREUR", statusReason: "degraded_serp", confirmStatus: "EXPIRED", confirmedAt: null });
+  });
+
+  it("profondeur lue : `pages_count` fait foi, sauf réponse partielle ou page trop courte", () => {
+    const organic = (n: number) => serp().organic.slice(0, n);
+    expect(depthReadOf(serp())).toBe(100);
+    expect(depthReadOf(serp({ organic: organic(88), pagesCount: 10 }))).toBe(100);
+    expect(depthReadOf(serp({ organic: organic(88), pagesCount: 9 }))).toBe(88);
+    expect(depthReadOf(serp({ organic: organic(88), pagesCount: 10, statusCode: 40106 }))).toBe(88);
+    expect(depthReadOf(serp({ organic: organic(18), pagesCount: 10 }))).toBe(18);
+    expect(depthReadOf(serp({ organic: [] }))).toBeNull();
+  });
+
+  it("page tronquée : absence sans objet au-delà de la profondeur lue, à confirmer en deçà, jamais confirmée par une page tronquée", () => {
+    const short = (n: number) => serp({ organic: serp().organic.slice(0, n), resolvedOrganicCount: n, gotoCount: 0, gotoRatio: 0 });
+    const run = (n: number, previous: number | null, extra: Partial<Parameters<typeof classifySerpCheck>[0]> = {}) =>
+      classifySerpCheck({ parsed: short(n), position: null, url: null, previousOk: previous === null ? null : { position: previous, checkedAt: PREV_WEEK }, now: NOW, ...extra });
+    expect(run(18, 19)).toMatchObject({ status: "OK", statusReason: "truncated_serp", confirmStatus: "NONE", depthRead: 18 });
+    expect(run(18, null)).toMatchObject({ status: "OK", statusReason: "truncated_serp", confirmStatus: "NONE" });
+    expect(run(19, 6)).toMatchObject({ status: "SUSPECT", statusReason: "truncated_serp", confirmStatus: "PENDING" });
+    expect(run(18, 35, { burst: { droppedToNullCount: 9, previousRankedCount: 10 } })).toMatchObject({ status: "OK", statusReason: "truncated_serp" });
+    expect(run(48, 6, { isConfirmation: true })).toMatchObject({ status: "SUSPECT", statusReason: "truncated_serp", confirmStatus: "EXPIRED", confirmedAt: null });
+    expect(run(80, 6, { isConfirmation: true })).toMatchObject({ status: "OK", statusReason: "confirmed_null", confirmStatus: "CONFIRMED" });
+  });
+
+  it("salve : un ancien rang au-delà de 50 n'est pas confirmé, sauf mot-clé prioritaire", () => {
+    const burst = { droppedToNullCount: 3, previousRankedCount: 5 };
+    const previousOk = { position: 72, checkedAt: PREV_WEEK };
+    expect(classifySerpCheck({ parsed: serp(), position: null, url: null, previousOk, burst, now: NOW })).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+    expect(classifySerpCheck({ parsed: serp(), position: null, url: null, previousOk, burst, isPriority: true, now: NOW })).toMatchObject({ status: "SUSPECT", statusReason: "burst_drop" });
+  });
+
+  it("rang précédent : deux semaines comptent, quelle que soit l'heure du passage", () => {
+    const previousOk = { position: 3, checkedAt: new Date("2026-10-05T00:10:00Z"), weekStart: "2026-10-05" };
+    const run = (now: Date) => classifySerpCheck({ parsed: serp(), position: null, url: null, previousOk, now }).status;
+    expect(run(new Date("2026-10-19T00:05:00Z"))).toBe("SUSPECT");
+    expect(run(new Date("2026-10-19T00:20:00Z"))).toBe("SUSPECT");
+    expect(run(new Date("2026-10-26T00:20:00Z"))).toBe("OK");
+  });
+
+  it("ordre des confirmations", () => {
+    const tier = (status: string, previousPosition: number | null, isPriority = false) => confirmTier({ status, previousPosition, isPriority });
+    expect([tier("SUSPECT", 40, true), tier("SUSPECT", 2), tier("SUSPECT", 9), tier("SUSPECT", 20), tier("ERREUR", 2), tier("SUSPECT", 35), tier("ERREUR", null)]).toEqual([0, 1, 2, 3, 4, 5, 5]);
+    expect(tier("SUSPECT", 51)).toBeNull();
+    expect(tier("ERREUR", 95)).toBeNull();
+    expect(tier("ERREUR", 95, true)).toBe(5);
   });
 
   it("plafond hebdomadaire par site maxConfirmPerSiteWeek", () => {

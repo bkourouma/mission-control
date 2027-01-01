@@ -46,6 +46,7 @@
  *
  * Chaque règle est plafonnée à `MAX_CANDIDATES_PER_RULE` candidates (`capCandidates`).
  */
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import { countWordsInHtml, parseStoredBrief, type ContentBrief, type ContentScores } from "@/lib/seo/writing/types";
 import { getContentScorer, type ScoreContentFn } from "@/lib/seo/writing/scoring-port";
 import { normalizeKeyword } from "@/lib/seo/keywords-research/types";
@@ -477,7 +478,7 @@ export async function loadTrackedKeywords(
     prisma.seoSiteAlertSettings.findUnique({ where: { siteId }, select: { priorityTag: true } }),
     prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, orderBy: { query: "asc" } }),
     prisma.seoWritingDocument.findMany({ where: { siteId }, select: { keyword: true } }),
-    prisma.seoRankCheck.findFirst({ where: { siteId }, orderBy: { weekStart: "desc" }, select: { weekStart: true } }),
+    prisma.seoRankCheck.findFirst({ where: { siteId, ...READABLE_CHECK }, orderBy: { weekStart: "desc" }, select: { weekStart: true } }),
   ]);
   const priorityTag = settings?.priorityTag?.trim() ? settings.priorityTag : DEFAULT_PRIORITY_TAG;
   const documentKeywords = docs.map((d) => d.keyword);
@@ -496,12 +497,12 @@ export async function loadTrackedKeywords(
 
   const checks = lastWeek
     ? await prisma.seoRankCheck.findMany({
-        where: { siteId, weekStart: lastWeek.weekStart, keywordId: { in: rows.map((k) => k.id) } },
-        select: { keywordId: true, device: true, locationCode: true, position: true, url: true },
+        where: { siteId, weekStart: lastWeek.weekStart, keywordId: { in: rows.map((k) => k.id) }, ...READABLE_CHECK },
+        select: { keywordId: true, device: true, locationCode: true, position: true, url: true, status: true, depthRead: true },
       })
     : [];
   const positionOf = (keywordId: string, locationCode: number | undefined): { position: number | null; url: string | null } => {
-    const list = checks.filter((c) => c.keywordId === keywordId);
+    const list = checks.filter((c) => c.keywordId === keywordId && measureCheck(c) !== "unknown");
     for (const device of ["desktop", "mobile"]) {
       const ofDevice = list.filter((c) => c.device === device);
       const hit = ofDevice.find((c) => c.locationCode === locationCode) ?? ofDevice[0];

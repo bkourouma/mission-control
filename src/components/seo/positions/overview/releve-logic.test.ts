@@ -54,7 +54,7 @@ describe("formatUsd", () => {
     expect(formatUsd(42.31)).toBe(`42,31${N}$`);
     expect(formatUsd(50)).toBe(`50,00${N}$`);
     expect(formatUsd(0.006)).toBe(`0,006${N}$`);
-    expect(formatUsd(Number.NaN)).toBe(`0,00${N}$`);
+    expect(formatUsd(Number.NaN)).toBe("montant inconnu");
   });
   it("version compacte sans ,00", () => {
     expect(formatUsdCompact(50)).toBe(`50${N}$`);

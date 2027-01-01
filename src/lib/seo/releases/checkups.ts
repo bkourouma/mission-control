@@ -2,6 +2,7 @@
  * Passage du suivi des mises en ligne (worker, au démarrage puis toutes les 15 minutes) : fige les références manquantes, puis évalue les échéances J+7 et J+28
  * à partir des seules données en base. Aucun appel réseau, aucune dépense. Ne lève jamais. La variation n'est qu'un repère temporel.
  */
+import { measureCheck } from "@/lib/seo/rank-measure";
 import type { SeoReleaseCheckup } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { maskSecrets } from "../superviseur/masque";
@@ -116,7 +117,7 @@ async function evaluateHorizon(row: SeoReleaseCheckup, days: ReleaseHorizon, now
   let blocking = 0;
   for (const e of baseline.entries) {
     // Borné à la fin de l'attente : un relevé bien plus tardif (worker arrêté) ne doit pas passer pour le point J+N.
-    const check = await prisma.seoRankCheck.findFirst({
+    const found = await prisma.seoRankCheck.findMany({
       where: {
         keywordId: e.keywordId,
         device: e.device,
@@ -126,8 +127,11 @@ async function evaluateHorizon(row: SeoReleaseCheckup, days: ReleaseHorizon, now
         checkedAt: { gte: dueAt, lte: new Date(Math.min(now.getTime(), deadline)) },
       },
       orderBy: [{ checkedAt: "asc" }, { id: "asc" }],
-      select: { checkedAt: true, position: true, url: true, status: true },
+      select: { checkedAt: true, position: true, url: true, status: true, depthRead: true },
+      take: 10,
     });
+    // Un relevé non mesuré ne devient jamais un « hors top 100 » au point J+N.
+    const check = found.find((c) => measureCheck(c) !== "unknown");
     const after = check ? { checkedAt: check.checkedAt.toISOString(), position: check.position, url: check.url, suspect: check.status === "SUSPECT" } : null;
     const removed = !tracked.has(e.keywordId);
     entries.push({ keywordId: e.keywordId, device: e.device, locationCode: e.locationCode, after, removed });

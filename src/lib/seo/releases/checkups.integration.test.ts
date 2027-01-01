@@ -55,7 +55,7 @@ async function mkKeyword(siteId: string, query: string, over: { page?: string; s
 }
 
 let week = 0;
-async function mkCheck(keywordId: string, siteId: string, at: Date, over: { device?: string; position?: number | null; url?: string | null; status?: string; locationCode?: number; languageCode?: string } = {}) {
+async function mkCheck(keywordId: string, siteId: string, at: Date, over: { device?: string; position?: number | null; url?: string | null; status?: string; locationCode?: number; languageCode?: string; depthRead?: number | null } = {}) {
   return db.prisma.seoRankCheck.create({
     data: { keywordId, siteId, device: "desktop", locationCode: 2384, languageCode: "fr", weekStart: `w${++week}`, checkedAt: at, position: 5, results: '[[1,"secret-results.test"]]', ...over },
   });
@@ -226,5 +226,48 @@ describe("échéances J+7 et J+28", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await tick(7)).toEqual({ created: 0, evaluated: 0, errors: 1 });
     spy.mockRestore();
+  });
+});
+
+describe("pages de résultats tronquées : ni hausse ni baisse", () => {
+  /** Page lue jusqu'au rang 18 sans le site : la position n'est pas mesurée. */
+  const truncated = { position: null, depthRead: 18 } as const;
+  const conclusion = async () => {
+    const row = await only();
+    const { releaseSummary } = await import("./reminders");
+    return { row, text: releaseSummary(row.status7, row.baseline, row.result7) };
+  };
+
+  async function release(reference: Parameters<typeof mkCheck>[3]) {
+    await activate(at(-1));
+    const site = await mkSite();
+    const kw = await mkKeyword(site.id, "a", { page: "/a" });
+    for (const device of ["desktop", "mobile"]) await mkCheck(kw.id, site.id, at(-3), { device, ...reference });
+    await mkAnnotation(site.id, 1, RELEASED, ["/a"]);
+    expect((await tick(0.01)).created).toBe(1);
+    return { site, kw };
+  }
+
+  it("référence tronquée : aucun point de référence, données insuffisantes", async () => {
+    const { site, kw } = await release(truncated);
+    await checkAll(site.id, [kw.id], 7);
+    await tick(7);
+    const { row, text } = await conclusion();
+    expect((JSON.parse(row.baseline) as { entries: { point: unknown }[] }).entries.map((e) => e.point)).toEqual([null, null]);
+    expect(row.status7).toBe("INSUFFICIENT");
+    expect(text).toContain("Données insuffisantes");
+    expect(text).not.toMatch(/hausse|baisse/);
+  });
+
+  it("point J+7 tronqué : attendu jusqu'au bout du délai, puis données insuffisantes", async () => {
+    const { site, kw } = await release({ position: 12 });
+    for (const device of ["desktop", "mobile"]) await mkCheck(kw.id, site.id, at(7), { device, ...truncated });
+    expect((await tick(7.1)).evaluated).toBe(0);
+    await tick(15.1);
+    const { row, text } = await conclusion();
+    expect(row.status7).toBe("INSUFFICIENT");
+    expect((JSON.parse(row.result7!) as ReleaseResult).entries.map((e) => e.after)).toEqual([null, null]);
+    expect(text).toContain("Données insuffisantes");
+    expect(text).not.toMatch(/hausse|baisse/);
   });
 });

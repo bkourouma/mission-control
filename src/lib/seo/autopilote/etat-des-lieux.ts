@@ -8,6 +8,7 @@
  * - `runWeeklyStatusReports` (étape « reports » du cycle) produit un état des lieux par site et par semaine ISO, l'enregistre,
  *   puis le verse dans le dépôt du site par une pull request (fichier seul dans `docs/seo/rapports/`).
  */
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { isoWeekKey } from "@/lib/alerts/rules";
 import { loadHealthBlocks } from "@/lib/seo/dashboard-health";
@@ -475,7 +476,7 @@ async function loadKeywordPositions(siteId: string, device: string, latestWeek: 
     }),
   );
   const checks = await prisma.seoRankCheck.findMany({
-    where: { siteId, device, keywordId: { in: [...queryOf.keys()] }, weekStart: { in: [latestWeek, previousWeek] } },
+    where: { siteId, device, keywordId: { in: [...queryOf.keys()] }, weekStart: { in: [latestWeek, previousWeek] }, ...READABLE_CHECK },
     select: { keywordId: true, weekStart: true, position: true },
   });
   // Plusieurs lieux possibles pour un même mot-clé : on garde la meilleure position de la semaine.

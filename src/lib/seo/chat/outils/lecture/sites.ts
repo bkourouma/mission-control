@@ -6,6 +6,7 @@
  * et certains écrivent des caches), les chiffres sont recalculés ici avec les mêmes règles (alertes ouvertes = statut OPEN,
  * mots-clés suivis = TRACKED, jour Search Console = texte AAAA-MM-JJ, appareil « ALL »).
  */
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -299,14 +300,14 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     enBaisse: 0,
     stables: 0,
   };
-  const derniere = (await prisma.seoRankCheck.aggregate({ where: { siteId }, _max: { weekStart: true } }))._max.weekStart ?? null;
+  const derniere = (await prisma.seoRankCheck.aggregate({ where: { siteId, ...READABLE_CHECK }, _max: { weekStart: true } }))._max.weekStart ?? null;
   if (derniere === null) return vide;
   const debut = new Date(Date.parse(derniere) - 7 * (SEMAINES_BLOC - 1) * 86_400_000).toISOString().slice(0, 10);
   const [mots, lignes] = await Promise.all([
     prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, select: { id: true, locationCode: true }, take: MOTS_CLES_MAX }),
     prisma.seoRankCheck.findMany({
-      where: { siteId, weekStart: { gte: debut }, keyword: { status: "TRACKED" } },
-      select: { keywordId: true, device: true, locationCode: true, weekStart: true, position: true },
+      where: { siteId, weekStart: { gte: debut }, keyword: { status: "TRACKED" }, ...READABLE_CHECK },
+      select: { keywordId: true, device: true, locationCode: true, weekStart: true, position: true, status: true, depthRead: true },
       orderBy: { weekStart: "desc" },
       take: RELEVES_MAX,
     }),
@@ -323,7 +324,7 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
   if (lignes.length === 0) return videAvecReleves;
   const lieuSite = locationCodeForCountry(pays) ?? UNKNOWN_LOCATION_CODE;
   const motsParId = new Map(mots.map((m) => [m.id, m.locationCode ?? lieuSite]));
-  const rows = lignes.filter((l) => motsParId.has(l.keywordId));
+  const rows = lignes.filter((l) => motsParId.has(l.keywordId) && measureCheck(l) !== "unknown");
   if (rows.length === 0) return videAvecReleves;
 
   let recent = "";

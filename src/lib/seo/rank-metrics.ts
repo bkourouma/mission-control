@@ -34,11 +34,13 @@ import {
   estimatedTrafficOf,
   hasTarget,
   impressionDemandOf,
+  isExcludedRankPoint,
   isRelativeTarget,
   isUsableRankPoint,
   moveOf,
   normalizeUrl,
   pathKey,
+  positionNoteOf,
   resolveWindow,
   round1,
   selectLatest,
@@ -164,7 +166,7 @@ function weeksWithCompetitorData(competitorRanks: readonly CompetitorRanks[]): S
 /** Ajoute la part de voix à chaque semaine d'une série (null sans concurrent suivi). Même formule, semaine par semaine. */
 function withShareOfVoice(
   series: WeeklyIndicators[],
-  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position">[],
+  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position" | "measure" | "weak">[],
   idx: RankIndex,
   ds: RankDataset,
   competitorRanks: readonly CompetitorRanks[],
@@ -175,6 +177,7 @@ function withShareOfVoice(
   const known = weeksWithCompetitorData(competitorRanks);
   const byWeek = new Map<IsoDay, ShareOfVoiceRow[]>();
   for (const p of points) {
+    if (isExcludedRankPoint(p)) continue;
     const row = { position: p.position, volume: idx.volumeOf(p.keywordId), competitorRanks: lookup(p.keywordId, p.weekStart) };
     const list = byWeek.get(p.weekStart);
     if (list) list.push(row);
@@ -191,7 +194,7 @@ function selectionShare(sel: readonly Selected[], ds: RankDataset, competitorRan
   if (!weeksWithCompetitorData(competitorRanks).has(latest)) return null;
   const lookup = ranksLookup(ds, competitorRanks);
   return shareOfVoicePct(
-    sel.map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })),
+    sel.filter((s) => !isExcludedRankPoint(s.point)).map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })),
     ctr,
   );
 }
@@ -234,6 +237,12 @@ type RankedSelected = Selected & { point: { position: number } };
 
 const ranked = (sel: readonly Selected[]): RankedSelected[] => sel.filter((s): s is RankedSelected => s.point.position !== null);
 
+/** `positionNote` d'une ligne, seulement pour un relevé incertain. */
+function noteField(point: RankPoint, asOf: string): { positionNote?: string } {
+  const note = positionNoteOf(point, asOf);
+  return note ? { positionNote: note } : {};
+}
+
 /** Instant de la lecture : celui du jeu de données, sinon maintenant. Toujours le même pour tous les âges d'une vue. */
 const asOfOf = (ds: RankDataset): string => ds.asOf ?? new Date().toISOString();
 
@@ -261,7 +270,7 @@ function otherDeviceLookup(ds: RankDataset, win: ViewWindow): (keywordId: string
   if (!ds.otherDevice) return () => none;
   const sel = selectLatest(buildIndex({ ...ds, points: ds.otherDevice.points }), win.endWeek, win.weeks[0] ?? null);
   const byId = new Map<string, OtherDevicePosition>(
-    sel.map((s) => [s.keyword.id, { device, checked: true, position: s.point.position, checkedAt: s.point.checkedAt ?? null }]),
+    sel.map((s) => [s.keyword.id, { device, checked: true, position: s.point.position, ...noteField(s.point, asOfOf(ds)), checkedAt: s.point.checkedAt ?? null }]),
   );
   return (id) => byId.get(id) ?? none;
 }
@@ -276,13 +285,14 @@ const trafficDesc = (a: number | null, b: number | null): number => (b ?? -1) - 
 function distributionOf(sel: readonly Selected[]): PositionDistribution {
   const counts = new Map<string, number>();
   let unranked = 0;
-  for (const s of sel) {
+  const measured = sel.filter((s) => !isExcludedRankPoint(s.point));
+  for (const s of measured) {
     const bucket = bucketOf(s.point.position);
     if (bucket === null) unranked++;
     else counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
   }
   const buckets: DistributionBucket[] = POSITION_BUCKETS.map((b) => ({ id: b.id, label: b.label, count: counts.get(b.id) ?? 0 }));
-  return { buckets, unranked, checked: sel.length };
+  return { buckets, unranked, checked: measured.length };
 }
 
 type KpiField = "visibilityPct" | "estimatedTraffic" | "shareOfVoicePct";
@@ -436,7 +446,7 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
   }
   const competitors = ds.site.competitors.length;
 
-  const moves = sel.map((s) => moveOf(s, ctr));
+  const moves = sel.filter((s) => !isExcludedRankPoint(s.point)).map((s) => moveOf(s, ctr));
   const moveById = new Map(moves.map((m) => [m.keywordId, m]));
   const { gains, losses } = topMovers(moves);
 
@@ -456,7 +466,7 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
     visibility: kpi("visibilityPct", current, previous, series, previousSeries),
     estimatedTraffic: kpi("estimatedTraffic", current, previous, series, previousSeries),
     averagePosition,
-    averagePositionBasis: { ranked: current.ranked, total: current.checked },
+    averagePositionBasis: { ranked: current.ranked, total: current.checked, ...(current.excludedCount ? { excluded: current.excludedCount } : {}) },
     observedAveragePosition: averagePosition.value,
     unrankedCount: current.unrankedCount ?? 0,
     shareOfVoice: competitors > 0 ? kpi("shareOfVoicePct", current, previous, series, previousSeries) : null,
@@ -615,10 +625,11 @@ export function buildOverviewView(
     return {
       ...base,
       position: s.point.position,
+      ...noteField(s.point, asOf),
       checked: true,
       previousPosition: move.previousPosition,
       places: move.places,
-      kind: move.kind,
+      kind: isExcludedRankPoint(s.point) ? null : move.kind,
       features: s.point.features,
       ownFeatures: s.point.ownFeatures,
       url: s.point.url,
@@ -684,6 +695,7 @@ export function buildPagesView(ds: RankDataset): PagesView {
 
   const states: Record<TargetState, number> = { match: 0, mismatch: 0, "no-target": 0, unranked: 0 };
   const targets: TargetRow[] = sel
+    .filter((s) => !isExcludedRankPoint(s.point))
     .map((s): TargetRow => {
       const target = hasTarget(s.keyword.targetPage) ? s.keyword.targetPage : null;
       const position = s.point.position;
@@ -767,6 +779,7 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
       query: keyword.query,
       volume: idx.volumeOf(keyword.id),
       position: latest.position,
+      ...noteField(latest, asOfOf(ds)),
       targetPage: keyword.targetPage,
       urls: [...urls.values()].sort((a, b) => (a.lastWeek < b.lastWeek ? 1 : a.lastWeek > b.lastWeek ? -1 : a.bestPosition - b.bestPosition)),
       estimatedTraffic: estimatedTrafficOf(bestPosition, volume, ctr, demand),
@@ -814,6 +827,7 @@ export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
         keywordId: s.keyword.id,
         query: s.keyword.query,
         position: s.point.position,
+        ...noteField(s.point, asOf),
         volume: s.volume,
         owned: s.point.ownFeatures.includes(feature),
         holders: known[i] ? othersOf(checks[i], feature) : [],
@@ -854,6 +868,7 @@ export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
         keywordId: s.keyword.id,
         query: s.keyword.query,
         position: s.point.position,
+        ...noteField(s.point, asOf),
         volume: s.volume,
         features: presentOf(s),
         ownFeatures: SERP_FEATURES.filter((f) => s.point.ownFeatures.includes(f)),

@@ -25,9 +25,9 @@ export const SERP_DEFAULT_DEPTH = 100;
 export const SERP_POISONED_EXTRA_PAGES = 1;
 /**
  * Délai d'attente d'une SERP en direct : `resolve_goto_urls: true` peut ajouter jusqu'à ~40 s à la réponse, que les 60 s
- * ordinaires ne couvrent pas avec marge.
+ * ordinaires ne couvrent pas avec marge. Reste sous les 120 s de `proxy_read_timeout` (nginx), pour répondre avant le proxy.
  */
-export const DATAFORSEO_LIVE_SERP_TIMEOUT_MS = 120_000;
+export const DATAFORSEO_LIVE_SERP_TIMEOUT_MS = 90_000;
 /** Nombre maximal de tâches par requête task_post (limite DataForSEO). */
 export const SERP_MAX_TASKS_PER_POST = 100;
 /** Priorité des tâches SERP : 1 = file standard (0,0006 $ la page). 2 serait la file PRIORITAIRE, facturée le double : jamais utilisée. */

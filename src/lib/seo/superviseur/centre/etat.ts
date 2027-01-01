@@ -1,3 +1,4 @@
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { isDataForSeoConfigured } from "@/lib/dataforseo/config";
 import { sharedGscClient } from "@/lib/gsc";
@@ -202,7 +203,7 @@ export async function lireEtatCentre(opts?: { siteIds?: string[]; now?: Date }):
     }),
     // Sources « date seule » : seule la dernière réussite est connue.
     garde("positions", async () => {
-      const rows = await prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids }, source: "dataforseo" }, _max: { checkedAt: true } });
+      const rows = await prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids }, source: "dataforseo", ...READABLE_CHECK }, _max: { checkedAt: true } });
       for (const g of rows) {
         const d = g._max.checkedAt;
         if (!g.siteId || !d) continue;

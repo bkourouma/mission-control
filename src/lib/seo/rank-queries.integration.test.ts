@@ -702,8 +702,8 @@ describe("fraîcheur et autre appareil (affichage honnête des positions)", () =
     expect(overview.rows.find((r) => r.keywordId === "q-ok")).toMatchObject({ checked: true, position: 2, status: "OK", confirmStatus: "NONE" });
 
     const block = (await q.loadSiteRankBlocks([site.id], NOW)).get(site.id)!;
-    // q-err est exclu : 2 relevés retenus (q-ok et q-sus), position observée moyenne = 2
-    expect(block).toMatchObject({ checkedKeywords: 2, observedAveragePosition: 2 });
+    // q-err est écarté ; q-sus (SUSPECT sans rang) n'est pas mesuré : exclu et compté, jamais « hors top 100 ».
+    expect(block).toMatchObject({ checkedKeywords: 1, excludedCount: 1, unrankedCount: 0, observedAveragePosition: 2 });
   });
 
   it("loadCannibalizationView exploite ownUrls lu en base (double classement intra-SERP sur une seule semaine)", async () => {

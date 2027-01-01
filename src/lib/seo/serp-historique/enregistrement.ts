@@ -1,3 +1,4 @@
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { loadPriorityTag } from "@/lib/seo/rank-daily/service";
@@ -131,7 +132,7 @@ export async function preparerTop10(db: DbTop10, ctx: ContexteTop10): Promise<Pl
   plan.prioritaire = parseTags(ctx.tags).includes(etiquette);
   try {
     const precedent = await db.seoRankCheck.findFirst({
-      where: { keywordId: ctx.keywordId, device: ctx.device, locationCode: ctx.locationCode },
+      where: { keywordId: ctx.keywordId, device: ctx.device, locationCode: ctx.locationCode, ...READABLE_CHECK },
       orderBy: [{ checkedAt: "desc" }, { id: "desc" }],
       select: { position: true },
     });

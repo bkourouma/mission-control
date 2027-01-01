@@ -1,3 +1,4 @@
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { parseFeatureHolders, parseSerpFeatures } from "@/lib/seo/rank-types";
 import { buildAiOverviews, windowStart, type AiOverviewsData, type OverviewCheck } from "./ai-overviews-logic";
@@ -23,7 +24,7 @@ export async function getAiOverviews(siteId: string, now: Date = new Date()): Pr
     keywords.length === 0
       ? []
       : await prisma.seoRankCheck.findMany({
-          where: { siteId, keywordId: { in: [...queries.keys()] }, weekStart: { gte: windowStart(now) } },
+          where: { siteId, keywordId: { in: [...queries.keys()] }, weekStart: { gte: windowStart(now) }, ...READABLE_CHECK },
           orderBy: [{ weekStart: "desc" }, { id: "desc" }],
           take: MAX_CHECKS,
           select: { keywordId: true, device: true, weekStart: true, features: true, ownFeatures: true, featureHolders: true },

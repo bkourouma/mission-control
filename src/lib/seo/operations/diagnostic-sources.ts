@@ -1,3 +1,4 @@
+import { READABLE_CHECK, isAwaitingConfirmation, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import {
   getIndexationCoverage,
@@ -231,7 +232,7 @@ export async function loadDiagnosticSources(
   const [coverage, checks] = await Promise.all([
     getIndexationCoverage(siteId, now),
     prisma.seoRankCheck.findMany({
-      where: { siteId, checkedAt: { gte: new Date(now.getTime() - 35 * DAY) } },
+      where: { siteId, checkedAt: { gte: new Date(now.getTime() - 35 * DAY) }, ...READABLE_CHECK },
       orderBy: { checkedAt: "desc" },
       take: 80,
       select: {
@@ -245,12 +246,17 @@ export async function loadDiagnosticSources(
         url: true,
         results: true,
         features: true,
+        status: true,
+        confirmStatus: true,
+        depthRead: true,
         keyword: { select: { page: true } },
       },
     }),
   ]);
   const groups = new Map<string, typeof checks>();
   for (const check of checks) {
+    // Une comparaison de concurrence ne part jamais d'un relevé incertain.
+    if (measureCheck(check) === "unknown" || isWeakCheck(check, now) || isAwaitingConfirmation(check, now)) continue;
     if (pagePath) {
       try {
         if (

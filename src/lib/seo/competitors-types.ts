@@ -133,6 +133,8 @@ export interface ComparisonReport {
   previousWeek: IsoDay | null;
   /** Mots-clés relevés la dernière semaine. */
   keywordCount: number;
+  /** Mots-clés de la dernière semaine exclus (absence du site non établie). Absent = aucun. */
+  excludedCount?: number;
   /** Vrai si au moins un mot-clé a un volume connu (sinon tous pèsent 1 : indicateurs non pondérés). */
   volumeWeighted: boolean;
   keywordsWithVolume: number;

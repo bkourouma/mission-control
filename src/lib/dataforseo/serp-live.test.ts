@@ -10,6 +10,7 @@ describe("SERP : devis, délai et filtre d'URL", () => {
     expect(estimateSerpTasksCost(1, 100)).toBe(0.0066);
   });
   it("les SERP en direct ont un délai allongé", () => {
+    expect(DATAFORSEO_LIVE_SERP_TIMEOUT_MS).toBe(90_000);
     expect(requestTimeoutMs("/serp/google/organic/live/advanced")).toBe(DATAFORSEO_LIVE_SERP_TIMEOUT_MS);
     expect(requestTimeoutMs("/serp/google/organic/task_post")).toBe(DATAFORSEO_TIMEOUT_MS);
     expect(requestTimeoutMs("/dataforseo_labs/google/keyword_overview/live")).toBe(DATAFORSEO_TIMEOUT_MS);

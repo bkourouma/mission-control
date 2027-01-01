@@ -250,6 +250,16 @@ describe("requestOnDemandRanks : refus", () => {
     expect((await ask(fake, ["k1"], { device: "mobile" })).launched).toBe(true);
   });
 
+  it("mot-clé déjà en attente d'une confirmation `:cf` : « already_pending » sans double dépense", async () => {
+    await seedMain();
+    await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:cf` } });
+    const fake = fakeServer();
+    const res = await ask(fake, ["k1"]);
+    expect(res).toMatchObject({ launched: false, runId: null, accepted: [] });
+    expect(res.refused).toEqual([{ keywordId: "k1", query: "audit seo", reason: "already_pending", message: expect.any(String) }]);
+    expect(fake.calls.taskPost).toBe(0);
+  });
+
   it("simulation : estimation et refus, rien n'est écrit ni envoyé", async () => {
     await seedMain();
     await addKeyword("k9", "siteA", "autre mot");

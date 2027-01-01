@@ -16,7 +16,8 @@
  * après 3 essais) : ces alertes ne prennent pas la place de celles qui peuvent partir.
  *
  * Regroupement : au plus MAX_INDIVIDUAL alertes individuelles par cycle, les autres tiennent dans une seule ligne de
- * débordement. Tri par gravité (critique, à surveiller, information) puis ancienneté.
+ * débordement. Tri par gravité (critique, à surveiller, information) puis ancienneté. Les cannibalisations d'un site partent
+ * toujours dans UN seul message (même clé que le débordement, donc même suivi) : ce sont des hypothèses à vérifier ensemble.
  *
  * Branchés en fin de collecte, chacun dans son propre try/catch (une panne ne retire pas les autres alertes) :
  *  - `collectTaskReminders()` : tâches du plan d'actions proches de l'échéance ou en retard ;
@@ -66,7 +67,11 @@ function formatValue(v: AlertDetailValue | undefined): string {
 export function detailLine(detail: AlertDetail): string | null {
   if (detail.before === undefined && detail.after === undefined) return null;
   const unit = detail.unit ? ` ${truncate(detail.unit, 20)}` : "";
-  return truncate(`${formatValue(detail.before)} → ${formatValue(detail.after)}${unit}`, 200);
+  // Une position absente est une information : « 5 → hors du top 100 », jamais « 5 → — place ».
+  const unranked = (v: AlertDetailValue | undefined): boolean => v === null && detail.unit === "place";
+  const before = unranked(detail.before) ? "hors du top 100" : formatValue(detail.before);
+  const after = unranked(detail.after) ? "hors du top 100" : `${formatValue(detail.after)}${unit}`;
+  return truncate(`${before} → ${after}`, 200);
 }
 
 /** Résumé synthétique d'une chute groupée (3 premiers mots-clés + reste éventuel) pour WhatsApp. */
@@ -92,6 +97,7 @@ interface CollectedRow {
   siteName: string;
   kind?: string;
   dedupKey: string;
+  subject: string;
   title: string;
   severity: string;
   detail: string;
@@ -113,6 +119,17 @@ export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title
   }
   lines.push(alertsLink(appUrl, row.siteId));
   return lines.join("\n");
+}
+
+/** Message unique des cannibalisations d'un site : le nombre, les premiers mots-clés et le lien. */
+function cannibalisationsText(rows: readonly CollectedRow[], appUrl: string): string {
+  const names = rows.slice(0, 3).map((r) => `« ${truncate(r.subject, 50)} »`).join(", ");
+  const more = rows.length > 3 ? ` et ${rows.length - 3} autre${rows.length > 4 ? "s" : ""}` : "";
+  return [
+    `${SEVERITY_ICON.warning} ${truncate(rows[0]!.siteName, 60)} — Cannibalisation possible sur ${rows.length} mots-clés`,
+    `${names}${more}. Hypothèse à vérifier : une autre page du site passe devant la page cible.`,
+    alertsLink(appUrl, rows[0]!.siteId),
+  ].join("\n");
 }
 
 /** Pose `notifiedAt` sur les alertes dont l'envoi est confirmé par le journal du moteur. */
@@ -190,6 +207,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
       siteId: true,
       kind: true,
       dedupKey: true,
+      subject: true,
       title: true,
       severity: true,
       detail: true,
@@ -208,16 +226,34 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
 
   const kept: CollectedRow[] = rows
     .filter((r) => kindAllowed(r.kind, r.rule ? r.rule.enabled : null, switchesBySite.get(r.siteId) ?? defaults))
-    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, kind: r.kind, dedupKey: r.dedupKey, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
+    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, kind: r.kind, dedupKey: r.dedupKey, subject: r.subject, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
 
   kept.sort(
     (a, b) =>
       (SEVERITY_RANK[a.severity] ?? 1) - (SEVERITY_RANK[b.severity] ?? 1) || a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || a.dedupKey.localeCompare(b.dedupKey),
   );
 
-  const out: PendingAlert[] = kept.slice(0, MAX_INDIVIDUAL).map((r) => ({ key: r.dedupKey, kind: "seo", text: alertText(r, ctx.appUrl) }));
+  const messages: CollectedRow[][] = [];
+  const cannibalisations = new Map<string, CollectedRow[]>();
+  for (const r of kept) {
+    const same = r.kind === "cannibalisation" ? cannibalisations.get(r.siteId) : undefined;
+    if (same) {
+      same.push(r);
+      continue;
+    }
+    const message = [r];
+    messages.push(message);
+    if (r.kind === "cannibalisation") cannibalisations.set(r.siteId, message);
+  }
+  const out: PendingAlert[] = messages
+    .slice(0, MAX_INDIVIDUAL)
+    .map((m) =>
+      m.length === 1
+        ? { key: m[0]!.dedupKey, kind: "seo", text: alertText(m[0]!, ctx.appUrl) }
+        : { key: overflowKey(m.map((r) => r.id)), kind: "seo", text: cannibalisationsText(m.slice(0, MAX_OVERFLOW_IDS), ctx.appUrl) },
+    );
 
-  const overflow = kept.slice(MAX_INDIVIDUAL);
+  const overflow = messages.slice(MAX_INDIVIDUAL).flat();
   if (overflow.length) {
     const sites = new Set(overflow.map((r) => r.siteId));
     const link = sites.size === 1 ? alertsLink(ctx.appUrl, overflow[0].siteId) : `${trimSlash(ctx.appUrl)}/seo`;

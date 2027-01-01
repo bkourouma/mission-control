@@ -365,6 +365,41 @@ describe("réarmement après un retour constaté (alerte « Page importante non 
   });
 });
 
+describe("aggravation d'une alerte ouverte (escalate)", () => {
+  const SOIR = new Date("2026-11-09T22:00:00Z");
+  const NUIT = new Date("2026-11-10T00:15:00Z");
+
+  it("déjà partie dans un message groupé il y a moins de 12 h : un nouveau message part quand même, les voisines ne repartent pas", async () => {
+    const { collectSeoAlerts } = await import("./collect");
+    const collecte = (now: Date) => collectSeoAlerts({ alertSeo: true } as never, { now, appUrl: "http://app" });
+    const mk = (i: number, over: Partial<AlertCandidate> = {}) => cand(`seo:position_drop:${siteId}:k${i}:mobile:2026-11-09`, { kind: "position_drop", ...over });
+    const all = Array.from({ length: 8 }, (_, i) => mk(i));
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: all, keepKeys: [], now: SOIR });
+    const first = await collecte(SOIR);
+    expect(first).toHaveLength(6);
+    for (const m of first) await t.db.prisma.alertLog.create({ data: { dedupKey: m.key, kind: "seo", text: "x", status: "SENT", attempts: 1, updatedAt: SOIR } });
+    const grouped = first.find((m) => m.key.startsWith("seo:more:"))!;
+    const inGroup = await t.db.prisma.seoAlert.findFirstOrThrow({ where: { id: grouped.key.split(":")[3]!.split(".")[0] } });
+
+    const worse = all.map((c) => (c.dedupKey === inGroup.dedupKey ? { ...c, severity: "critical" as const, escalate: true } : c));
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: worse, keepKeys: [], now: NUIT });
+    expect((await collecte(NUIT)).map((m) => m.key)).toEqual([inGroup.dedupKey]);
+    expect(await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).toMatchObject({ severity: "critical", status: "OPEN", notifiedAt: null, firstSeenAt: NUIT });
+
+    // Même constat au passage suivant : l'alerte est déjà critique, rien n'est réarmé.
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: worse, keepKeys: [], now: new Date(NUIT.getTime() + 600_000) });
+    expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).firstSeenAt).toEqual(NUIT);
+  });
+
+  it("résolue à la main : jamais rouverte par une aggravation", async () => {
+    const c = cand(`seo:position_drop:${siteId}:k:mobile:2026-11-09`, { kind: "position_drop" });
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [c], keepKeys: [], now: SOIR });
+    await t.db.prisma.seoAlert.updateMany({ where: { siteId }, data: { status: "RESOLVED", autoResolved: false, resolvedAt: SOIR } });
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [{ ...c, severity: "critical", escalate: true }], keepKeys: [], now: NUIT });
+    expect(await t.db.prisma.seoAlert.findFirstOrThrow({ where: { siteId } })).toMatchObject({ status: "RESOLVED", severity: "warning" });
+  });
+});
+
 describe("loadOpenAlerts", () => {
   it("renvoie les alertes OPEN et SEEN du site pour les types demandés, détail décodé", async () => {
     await store.reconcileAlerts({ siteId, kinds: ["page_error", "traffic_drop"], candidates: [cand("seo:a"), cand("seo:b"), cand("seo:c"), cand("seo:t", { kind: "traffic_drop" })], keepKeys: [], now: T0 });

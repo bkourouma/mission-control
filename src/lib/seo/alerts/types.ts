@@ -148,7 +148,7 @@ export const ALERT_SWITCH_TEXTS: Record<AlertSwitchKey, { label: string; descrip
   cannibalisation: {
     label: "Cannibalisation possible",
     description:
-      "La page classée par Google n'est plus la page cible d'un mot-clé et la position se dégrade de plus du nombre de places choisi sur deux relevés de suite. Hypothèse à vérifier, pas une certitude.",
+      "Sur deux relevés de suite, Google classe une autre page du site que la page cible d'un mot-clé, ou la place devant elle. Une seule alerte par mot-clé, appareils réunis. Hypothèse à vérifier, pas une certitude.",
   },
   weeklyDigest: { label: "Récapitulatif hebdomadaire", description: "Chaque lundi, après le relevé : répartition des positions, gains et pertes." },
   taskReminders: { label: "Échéances du plan d'actions", description: "Rappel la veille de l'échéance d'une tâche, puis en cas de retard." },
@@ -328,6 +328,17 @@ const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const CANNIBALISATION_REASONS = ["wrong_target_persistent", "page_changed", "intra_serp_co_ranking"] as const;
 export type CannibalisationReason = (typeof CANNIBALISATION_REASONS)[number];
 
+/** Pourquoi une alerte a été résolue automatiquement (affiché dans la carte ; jamais envoyé). */
+export const RESOLVED_CAUSES = ["recovered", "relapse", "unconfirmed", "duplicate", "untracked"] as const;
+export type ResolvedCause = (typeof RESOLVED_CAUSES)[number];
+export const RESOLVED_CAUSE_TEXTS: Record<ResolvedCause, string> = {
+  recovered: "Position rétablie sur deux relevés.",
+  relapse: "La position était revenue, puis une nouvelle baisse a été confirmée : elle a sa propre alerte.",
+  unconfirmed: "Retirée : aucun second relevé ne confirme cette baisse.",
+  duplicate: "Retirée : une autre alerte couvre déjà la même situation.",
+  untracked: "Mot-clé plus suivi, ou plus relevé sur cet appareil.",
+};
+
 /**
  * Format de `SeoAlert.detail` (texte JSON). Tout est facultatif : chaque type d'alerte remplit ce qui le concerne.
  *  - `before` / `after` : la valeur principale avant et après (position 4 → 12, clics 320 → 180, code 200 → 503) ;
@@ -337,7 +348,9 @@ export type CannibalisationReason = (typeof CANNIBALISATION_REASONS)[number];
  *  - `device`, `page`, `keyword` : l'objet concerné ;
  *  - `targetPage`, `url`, `previousUrl`, `reason` : contexte structuré des alertes de cannibalisation ;
  *  - `items` : lignes détaillées d'une alerte groupée (chute groupée, nouveaux mots-clés, pages d'un problème, récapitulatif) ;
- *  - `note` : phrase d'explication courte, sans secret ni donnée personnelle.
+ *  - `note` : phrase d'explication courte, sans secret ni donnée personnelle ;
+ *  - `awaitingConfirmation` : chute brutale vue une seule semaine, le relevé suivant doit la confirmer avant d'agir ;
+ *  - `resolvedCause` : motif de la résolution automatique.
  */
 export const alertDetailSchema = z.strictObject({
   before: detailValue.optional(),
@@ -366,6 +379,8 @@ export const alertDetailSchema = z.strictObject({
     .max(50)
     .optional(),
   note: z.string().max(500).optional(),
+  awaitingConfirmation: z.boolean().optional(),
+  resolvedCause: z.enum(RESOLVED_CAUSES).optional(),
   /**
    * Alerte « Page importante non indexée » seulement. `returnedToIndex` : posé sur une alerte RÉSOLUE automatiquement quand
    * une inspection a vu la page de nouveau indexée (c'est ce qui autorise un nouveau message si l'exclusion revient).
@@ -481,11 +496,12 @@ export function competitorAheadKey(o: { siteId: string; keywordId: string; devic
 }
 
 /**
- * Cannibalisation possible : UNE alerte par changement de page (`changeDate` = lundi de la 1re semaine où la nouvelle page est
- * classée). La situation qui dure garde sa clé ; un autre changement de page est une autre situation.
+ * Cannibalisation possible : UNE alerte par mot-clé, appareils réunis (`changeDate` = lundi de la 1re semaine où la situation est
+ * constatée). Tant qu'elle est ouverte, l'alerte garde sa clé, même si la situation change (voir `alert-episodes.ts`). Les clés
+ * d'avant portent un appareil à la place de « tous ».
  */
-export function cannibalisationKey(o: { siteId: string; keywordId: string; device: AlertRuleDevice; changeDate: string }): string {
-  return `seo:cannibalisation:${o.siteId}:${o.keywordId}:${o.device}:${o.changeDate}`;
+export function cannibalisationKey(o: { siteId: string; keywordId: string; changeDate: string }): string {
+  return `seo:cannibalisation:${o.siteId}:${o.keywordId}:tous:${o.changeDate}`;
 }
 
 /** Nouveaux mots-clés dans le top 10 : UN message par semaine et par site (les requêtes sont dans `detail.items`). */

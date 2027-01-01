@@ -6,7 +6,7 @@
  * ouvertes restent vraies sans changement (`keepKeys`). Tout le reste des alertes ouvertes du même type est résolu
  * automatiquement par `reconcileAlerts` (store.ts). Un évaluateur ne touche jamais à la base en écriture.
  */
-import type { AlertDetail, AlertDetailValue, AlertSeverity, SeoAlertKind, SeoAlertRuleDto, SiteAlertSettings } from "./types";
+import type { AlertDetail, AlertDetailValue, AlertSeverity, AlertStatus, ResolvedCause, SeoAlertKind, SeoAlertRuleDto, SiteAlertSettings } from "./types";
 
 /** Situation vraie maintenant, prête à être enregistrée. `dedupKey` vient des fonctions `*Key` du contrat. */
 export interface AlertCandidate {
@@ -31,6 +31,15 @@ export interface AlertCandidate {
    * réouverture ne renvoie jamais rien.
    */
   reentry?: { title: string; detail: AlertDetail };
+  /** Alertes de baisse : semaine du premier relevé bas et semaine où la baisse a été confirmée (voir `alert-episodes.ts`). */
+  episode?: { start: string; confirmedWeek: string };
+  /**
+   * L'alerte ouverte passe de « à surveiller » à « critique » : même ligne, mais réarmée pour UN nouveau message. Sans effet si elle
+   * est déjà critique.
+   */
+  escalate?: boolean;
+  /** Si l'alerte, résolue automatiquement, se rouvre : réarmée, un nouveau message part (elle avait été close faute de preuve). */
+  rearm?: boolean;
 }
 
 /** Résultat d'un évaluateur. */
@@ -53,6 +62,8 @@ export interface EvaluationResult {
    * nouveau message part. Une résolution pour toute autre raison (verdict inconnu, interrupteur coupé) n'y figure pas.
    */
   returnedKeys?: string[];
+  /** Motif lisible de la résolution automatique, par clé d'alerte ouverte (`detail.resolvedCause`). */
+  resolveCauses?: Record<string, ResolvedCause>;
 }
 
 export const EMPTY_EVALUATION: EvaluationResult = { candidates: [], keepKeys: [] };
@@ -64,6 +75,14 @@ export interface OpenAlertRef {
   subject: string;
   detail: AlertDetail;
   ruleId: string | null;
+  severity?: AlertSeverity;
+}
+
+/** Alerte récente, ouverte ou résolue, telle que la voit le rapprochement des épisodes. */
+export interface RecentAlertRef extends OpenAlertRef {
+  status: AlertStatus;
+  severity: AlertSeverity;
+  autoResolved: boolean;
 }
 
 /** Site évalué (site actif, c'est-à-dire non archivé). */

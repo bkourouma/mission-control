@@ -239,7 +239,7 @@ describe("evaluateRankAlerts", () => {
     await check(site.id, a.id, W0, 4);
     await check(site.id, a.id, W1, 14);
     await confirmDrop(site.id, a.id, 4, 14);
-    const same: OpenAlertRef = { dedupKey: positionDropKey({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W1 }), kind: "position_drop", subject: "chute", detail: { before: 4, after: 14 }, ruleId: null };
+    const same: OpenAlertRef = { dedupKey: positionDropKey({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W1 }), kind: "position_drop", subject: "chute", detail: { before: 4, after: 14, weekStart: W1 }, ruleId: null };
     const r = await ev.evaluateRankAlerts(input(site, { openAlerts: [same] }));
     expect(r.candidates.map((c) => c.dedupKey)).toContain(same.dedupKey);
     expect(r.keepKeys).toEqual([]);

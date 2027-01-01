@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ALERT_KIND_LABELS, ALERT_SEVERITY_LABELS, ALERT_STATUS_LABELS, type AlertSeverity, type AlertStatus, type SeoAlertDto, type SeoAlertKind } from "@/lib/seo/alerts/types";
+import { ALERT_KIND_LABELS, ALERT_SEVERITY_LABELS, ALERT_STATUS_LABELS, RESOLVED_CAUSE_TEXTS, type AlertSeverity, type AlertStatus, type SeoAlertDto, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import { cn } from "@/lib/utils";
 import {
   DEVICE_LABELS,
@@ -34,7 +34,7 @@ const STATUS_TONE: Record<AlertStatus, string> = {
   RESOLVED: "text-ok",
 };
 
-/** Détail déplié : valeur avant → après, position actuelle, appareil, page, mot-clé, lignes détaillées et note. */
+/** Détail déplié : valeur avant → après, position actuelle, appareil, page, mot-clé, lignes détaillées et note (les semaines sont dans la carte). */
 export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detail"> & { kind?: SeoAlertKind }; id: string }) {
   const d = alert.detail;
   const ba = beforeAfterText(d);
@@ -64,26 +64,8 @@ export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detai
           )}
         </p>
       )}
-      {(d.beforeWeek || d.weekStart || d.device || d.keyword || d.page || d.targetPage || d.previousUrl) && (
+      {(d.device || d.keyword || d.page || d.targetPage || d.previousUrl) && (
         <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-          {(d.beforeWeek || d.weekStart) && (
-            <>
-              <dt className="text-xs text-muted-foreground">Semaines comparées</dt>
-              <dd>
-                {d.beforeWeek && d.weekStart ? (
-                  <>
-                    <time dateTime={d.beforeWeek}>{weekDateLabel(d.beforeWeek)}</time>
-                    <span aria-hidden="true"> → </span>
-                    <time dateTime={d.weekStart}>{weekDateLabel(d.weekStart)}</time>
-                  </>
-                ) : d.beforeWeek ? (
-                  <time dateTime={d.beforeWeek}>{weekDateLabel(d.beforeWeek)}</time>
-                ) : (
-                  d.weekStart && <time dateTime={d.weekStart}>{weekDateLabel(d.weekStart)}</time>
-                )}
-              </dd>
-            </>
-          )}
           {d.device && (
             <>
               <dt className="text-xs text-muted-foreground">Appareil</dt>
@@ -174,6 +156,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
   const busy = useRef(false);
   const link = alertObjectLink(alert, siteId);
   const currentText = currentDetailText(alert.detail);
+  const resolvedCause = alert.status === "RESOLVED" && alert.autoResolved && alert.detail.resolvedCause ? RESOLVED_CAUSE_TEXTS[alert.detail.resolvedCause] : null;
   const batchPreview = alert.kind === "position_drop_batch" ? batchKeywordsPreview(alert.detail.items) : null;
 
   async function createTask() {
@@ -203,6 +186,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
         <span className="text-muted-foreground" aria-hidden="true">·</span>
         <span className={cn("font-medium", STATUS_TONE[alert.status])}>{ALERT_STATUS_LABELS[alert.status]}</span>
         {alert.autoResolved && alert.status === "RESOLVED" && <span className="text-muted-foreground">Résolue automatiquement</span>}
+        {resolvedCause && <span className="basis-full text-muted-foreground">{resolvedCause}</span>}
       </div>
       <h3 id={titleId} className="mt-2 break-words text-base font-semibold leading-snug">{alert.title}</h3>
       <p className="mt-1 break-words text-sm text-muted-foreground">{alert.subject}</p>

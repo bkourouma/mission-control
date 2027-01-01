@@ -112,7 +112,7 @@ describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
     expect(c).not.toBeNull();
     expect(c.kind).toBe("cannibalisation");
     expect(c.severity).toBe("warning");
-    expect(c.dedupKey).toBe("seo:cannibalisation:s1:kw-immo:mobile:2026-11-30");
+    expect(c.dedupKey).toBe("seo:cannibalisation:s1:kw-immo:tous:2026-11-30");
     expect(c.detail).toMatchObject({
       targetPage: "/gestion-locative-cote-divoire",
       url: "https://immotopia.com/logiciel-immobilier-cote-divoire",
@@ -141,7 +141,7 @@ describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
       }),
     )!;
     expect(lostToNull).not.toBeNull();
-    expect(lostToNull.severity).toBe("critical");
+    expect(lostToNull.severity).toBe("warning");
     expect(lostToNull.detail).toMatchObject({
       before: 4,
       after: null,
@@ -189,7 +189,7 @@ describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
     expect(c).not.toBeNull();
     expect(c.kind).toBe("cannibalisation");
     expect(c.severity).toBe("warning");
-    expect(c.dedupKey).toBe("seo:cannibalisation:s1:kw-serp:mobile:2026-11-30");
+    expect(c.dedupKey).toBe("seo:cannibalisation:s1:kw-serp:tous:2026-11-30");
     expect(c.detail.reason).toBe("intra_serp_co_ranking");
     expect(c.detail.targetPage).toBe("/cible");
     expect(c.detail.url).toBe("/generique");
@@ -203,12 +203,19 @@ describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
     expect(c.detail.note).toContain("12");
     expect(alertDetailSchema.safeParse(c.detail).success).toBe(true);
 
+    // La même page sous deux adresses (paramètres, slash final) n'est pas un co-classement.
+    const meme: ReleveCannibalisation["ownUrls"] = [
+      [3, "https://exemple.ci/cible/?utm=1"],
+      [12, "/cible"],
+    ];
+    expect(eval1({ ...s, releves: [releve(S[2], 3, "https://exemple.ci/cible", { ownUrls: meme }), releve(S[3], 3, "https://exemple.ci/cible", { ownUrls: meme })] })).toBeNull();
+
     // 1 seul relevé intra-SERP (sans mauvaise cible persistante) -> pas d'alerte.
     expect(eval1({ ...s, releves: [s.releves[0]!] })).toBeNull();
   });
 
   it("cannibalisationStillHolds : maintient sur 1 relevé OK revenu sur cible, résout après 2 relevés OK consécutifs sur la cible", () => {
-    const key = cannibalisationKey({ siteId: "s1", keywordId: "k1", device: "mobile", changeDate: S[2] });
+    const key = cannibalisationKey({ siteId: "s1", keywordId: "k1", changeDate: S[2] });
     const open: OpenAlertRef = { dedupKey: key, kind: "cannibalisation", subject: "casque velo ville", detail: {}, ruleId: null };
 
     // 1 seul relevé OK revenu sur cible (S[4]) -> gardée par hystérésis.
@@ -232,7 +239,7 @@ describe("cannibalisation : alerte (détails, seuils et formats)", () => {
     const c = eval1(serie())!;
     expect(c.kind).toBe("cannibalisation");
     expect(c.severity).toBe("warning");
-    expect(c.dedupKey).toBe("seo:cannibalisation:s1:k1:mobile:2026-11-30");
+    expect(c.dedupKey).toBe("seo:cannibalisation:s1:k1:tous:2026-11-30");
     expect(c.subject).toBe("casque velo ville");
     expect(c.title).toBe("Cannibalisation possible sur « casque velo ville » (mobile) : la page classée n'est plus /casques, position 4 vers 18");
     expect(c.title.length).toBeLessThanOrEqual(140);
@@ -246,11 +253,10 @@ describe("cannibalisation : alerte (détails, seuils et formats)", () => {
     expect(alertDetailSchema.safeParse(c.detail).success).toBe(true);
   });
 
-  it("critique : perte courante au moins 3 × N, ou position courante nulle", () => {
-    expect(eval1(serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 34, AUTRE)] }))!.severity).toBe("critical");
-    expect(eval1(serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 33, AUTRE)] }))!.severity).toBe("warning");
+  it("jamais critique : une hypothèse à vérifier reste « à surveiller », même hors du top 100", () => {
+    expect(eval1(serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 90, AUTRE)] }))!.severity).toBe("warning");
     const sansPosition = eval1(serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], null, AUTRE)] }))!;
-    expect(sansPosition.severity).toBe("critical");
+    expect(sansPosition.severity).toBe("warning");
     expect(sansPosition.detail.after).toBeNull();
     expect(sansPosition.title).toContain("position 4 vers hors du top 100");
   });
@@ -337,12 +343,14 @@ describe("cannibalisation : alerte (détails, seuils et formats)", () => {
     expect(alertDetailSchema.safeParse(c.detail).success).toBe(true);
   });
 
-  it("plusieurs séries : tri par mot-clé puis appareil, séries indépendantes", () => {
+  it("plusieurs séries : une seule alerte par mot-clé, appareils réunis", () => {
     const out = evaluateCannibalisation(
       [serie({ query: "b", keywordId: "kb" }), serie({ query: "a", keywordId: "ka", device: "mobile" }), serie({ query: "a", keywordId: "ka", device: "desktop" }), serie({ query: "c", keywordId: "kc", targetPage: null })],
       CTX,
     );
-    expect(out.map((c) => `${c.subject}:${c.detail.device}`)).toEqual(["a:desktop", "a:mobile", "b:mobile"]);
+    expect(out.map((c) => `${c.subject}:${c.detail.device ?? "tous"}`)).toEqual(["a:tous", "b:mobile"]);
+    // Le titre garde la place pour le mot-clé : aucun appareil nommé quand les deux sont concernés.
+    expect(out[0]!.title).toContain("« a » : la page classée n'est plus /casques");
   });
 });
 

@@ -155,13 +155,17 @@ export interface HandledAlerts {
   attempts: Map<string, number>;
 }
 
-/** Lit les journaux d'e-mail : ce qui est parti, et ce qui ne doit pas être retenté tout de suite. */
-export function summarizeLogs(logs: readonly MailLog[], now: Date, retryDelayMs: number, maxAttempts: number): HandledAlerts {
+/**
+ * Lit les journaux d'e-mail : ce qui est parti, et ce qui ne doit pas être retenté tout de suite. `startedAt` : début de l'épisode de
+ * chaque alerte ; une ligne de débordement plus ancienne parle de l'épisode d'avant (alerte réarmée depuis) et ne compte pas.
+ */
+export function summarizeLogs(logs: readonly MailLog[], now: Date, retryDelayMs: number, maxAttempts: number, startedAt?: ReadonlyMap<string, Date>): HandledAlerts {
   const sent = new Set<string>();
   const blocked = new Set<string>();
   const attempts = new Map<string, number>();
   for (const log of logs) {
-    const ids = log.dedupKey.startsWith(MAIL_MORE_PREFIX) ? mailOverflowIds(log.dedupKey) : log.dedupKey.startsWith(MAIL_BATCH_PREFIX) ? [] : [log.dedupKey.slice(MAIL_PREFIX.length)];
+    const current = (id: string): boolean => !(log.updatedAt < (startedAt?.get(id) ?? log.updatedAt));
+    const ids = log.dedupKey.startsWith(MAIL_MORE_PREFIX) ? mailOverflowIds(log.dedupKey).filter(current) : log.dedupKey.startsWith(MAIL_BATCH_PREFIX) ? [] : [log.dedupKey.slice(MAIL_PREFIX.length)];
     if (!ids.length) continue;
     attempts.set(log.dedupKey, log.attempts);
     if (log.status === "SENT") {
@@ -222,7 +226,11 @@ function formatValue(v: AlertDetailValue | undefined): string {
 function detailLine(detail: AlertDetail): string | null {
   if (detail.before === undefined && detail.after === undefined) return null;
   const unit = detail.unit ? ` ${truncate(detail.unit, 20)}` : "";
-  return truncate(`${formatValue(detail.before)} → ${formatValue(detail.after)}${unit}`, 200);
+  // Une position absente est une information : « 5 → hors du top 100 », jamais « 5 → — place ».
+  const unranked = (v: AlertDetailValue | undefined): boolean => v === null && detail.unit === "place";
+  const before = unranked(detail.before) ? "hors du top 100" : formatValue(detail.before);
+  const after = unranked(detail.after) ? "hors du top 100" : `${formatValue(detail.after)}${unit}`;
+  return truncate(`${before} → ${after}`, 200);
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");

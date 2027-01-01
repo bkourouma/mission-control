@@ -31,7 +31,7 @@ const page = ({ path = "/", links = [], canonical = `${PROD}${path}`, head = "" 
     `<link rel="canonical" href="${canonical}">${head}</head><body><h1>Bienvenue</h1>${links.map((l) => `<a href="${l}">${l}</a>`).join("")}</body></html>`,
 });
 
-/** Site local décrit par chemin : { status, body, headers, delayMs }. robots.txt et sitemap.xml (`urls`) sont ajoutés. */
+/** Site local décrit par chemin : { status, body, headers, delayMs, stream(res) }. robots.txt et sitemap.xml (`urls`) sont ajoutés. */
 async function site(routes, { urls = Object.keys(routes).map((p) => `${PROD}${p}`), headers = {} } = {}) {
   const hits = [];
   const all = {
@@ -46,7 +46,8 @@ async function site(routes, { urls = Object.keys(routes).map((p) => `${PROD}${p}
       res.writeHead(route.status, { "content-type": route.type ?? "text/html", ...headers, ...route.headers });
       res.end(req.method === "HEAD" ? "" : route.body);
     };
-    if (route.delayMs) setTimeout(send, route.delayMs);
+    if (route.stream) route.stream(res);
+    else if (route.delayMs) setTimeout(send, route.delayMs);
     else send();
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -61,7 +62,7 @@ async function judge(base, branch, pages, { secondPass = {}, ...options } = {}) 
   const before = await runSmoke({ baseUrl: base.baseUrl, pages, priorityTargets: targetsToRecheck(after), ...options });
   let comparison = compareSmoke(before, after);
   if (secondPass && needsSecondPass(comparison, 120_000)) {
-    after = await runSmoke({ baseUrl: branch.baseUrl, pages, previous: after, priorityTargets: comparison.uncheckedNew, ...options, ...secondPass });
+    after = await runSmoke({ baseUrl: branch.baseUrl, pages, previous: after, priorityTargets: [...comparison.uncheckedNew, ...comparison.uncheckedKnown], ...options, ...secondPass });
     comparison = compareSmoke(before, after);
   }
   const verdict = computeVerdict({ branches: [{ name: "claude/a", status: "integree" }], steps: { install: ok, build: ok, start: ok }, smoke: after, comparison });
@@ -286,6 +287,22 @@ describe("page indisponible", () => {
     expect(await run(page({ path: "/blog" }), ko)).toBe("NEEDS_FIX");
   });
 
+  it.each([
+    ["interrompu", (res) => setTimeout(() => res.destroy(), 50)],
+    ["sans fin", () => {}],
+  ])("200 sain devenu 200 au corps %s : erreur de la PR", async (_, then) => {
+    const stream = (res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.write("<!doctype html><html><head>");
+      then(res);
+    };
+    const routes = { "/": page(), "/blog": page({ path: "/blog" }) };
+    const r = await judge(await site(routes), await site({ ...routes, "/blog": { stream } }), ["/", "/blog"], { timeoutMs: 500 });
+    expect(r.after.pages[1]).toMatchObject({ status: 200, error: expect.any(String) });
+    expect(r.verdict).toBe("NEEDS_FIX");
+    expect(codes(r.comparison.newIssues)).toEqual(["/blog fetch_error"]);
+  });
+
   it("aucune page lisible sur la branche, même si la référence est dans le même état : FAILED", async () => {
     const away = { status: 307, body: "", headers: { location: "https://app.exemple.test/login" } };
     for (const route of [ko, away]) {
@@ -353,6 +370,12 @@ describe("temps épuisé", () => {
     const issue = { path: "/", code: "internal_link_broken", level: "error", message: "Lien interne cassé : /ancienne (HTTP 404).", target: "/ancienne" };
     const r = compareSmoke({ pages: [], issues: [], targets: [{ ...target, state: "skipped" }] }, { pages: [], issues: [issue], targets: [{ ...target, state: "broken", status: 404 }] });
     expect(r.newIssues).toMatchObject([{ code: "internal_link_broken", level: "warn" }]);
+  });
+
+  it("au second passage, les cibles connues que la référence a vues répondre passent d'abord", () => {
+    const link = (key, state) => ({ role: "link", page: "/", key, state });
+    const r = compareSmoke({ targets: [link("/a", "skipped"), link("/b", "ok"), link("/c", "broken"), link("/d", "ok")] }, { targets: ["/a", "/b", "/c", "/d"].map((key) => link(key, "skipped")) });
+    expect(r.uncheckedKnown).toEqual(["/b", "/d", "/a", "/c"]);
   });
 
   it("second passage seulement s'il reste plus de 60 s ; le délai de grâce des cibles prioritaires est borné", async () => {

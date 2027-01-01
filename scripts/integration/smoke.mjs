@@ -1265,6 +1265,9 @@ export function compareSmoke(base, branch) {
   const known = new Set((base?.targets ?? []).map(targetId));
   const uncheckedNew = [...new Set(skipped.filter((t) => !known.has(targetId(t))).map((t) => t.key))];
   const uncheckedKnown = [...new Set(skipped.map((t) => t.key))].filter((key) => !uncheckedNew.includes(key));
+  // Celles que la référence a vues répondre d'abord : ce sont elles que la PR a pu casser.
+  const okOnBase = new Set((base?.targets ?? []).filter((t) => t.state === "ok").map((t) => t.key));
+  uncheckedKnown.sort((a, b) => okOnBase.has(b) - okOnBase.has(a));
   if (!base) {
     return { hasBaseline: false, newIssues: [...(branch?.issues ?? [])], existingIssues: [], fixedIssues: [], changes: [], uncheckedNew, uncheckedKnown };
   }
@@ -1278,7 +1281,8 @@ export function compareSmoke(base, branch) {
   const isExisting = (i) => {
     if (UNCHECKED_CODES.has(i.code)) return false;
     if (i.code === "http_status") return isSameHttpError(basePages.get(i.path), branchPages.get(i.path));
-    if (i.code === "fetch_error" && isSameHttpError(basePages.get(i.path), branchPages.get(i.path))) return true;
+    // Pas de comparaison des statuts ici : une réponse 200 peut s'interrompre en cours de corps.
+    if (i.code === "fetch_error" && isUnavailable(basePages.get(i.path)) && isUnavailable(branchPages.get(i.path))) return true;
     return baseKeys.has(issueKey(i)) || (previewCodes.has(i.code) && basePages.get(i.path)?.status !== 200);
   };
   const newIssues = branchIssues.filter((i) => !isExisting(i));

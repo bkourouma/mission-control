@@ -131,8 +131,11 @@ const ctx = (siteId: string | null = null, plafondConfirmeUsd: number | null = n
 const evenements = (type?: string) => prisma().autopilotEvent.findMany({ where: type ? { type } : {}, orderBy: { createdAt: "asc" } });
 const recharger = (id: string) => prisma().seoRecommendation.findUniqueOrThrow({ where: { id } });
 
-/** Entrées complètes (tous les champs sont requis) : commit et garde-fous à null sauf ce qui est donné. */
-const ent = (recommandationId: string, over: Record<string, unknown> = {}) => ({ recommandationId, commitAttendu: null, gardeFousAcceptes: null, ...over });
+/** Entrées complètes (tous les champs sont requis) : commit, garde-fous et empreinte à null sauf ce qui est donné. */
+const ent = (recommandationId: string, over: Record<string, unknown> = {}) => ({ recommandationId, commitAttendu: null, gardeFousAcceptes: null, empreinteErreurs: null, ...over });
+
+/** Empreinte annoncée par le refus qui précède la carte. */
+const empreinteAnnoncee = (message: string | undefined) => /empreinteErreurs = "([0-9a-f]{12})"/.exec(message ?? "")?.[1] ?? null;
 
 async function fusionner(recommandationId: string, contexte = ctx(), entrees: Record<string, unknown> = {}) {
   return lancerOutil(outilChat, ent(recommandationId, entrees), contexte);
@@ -440,13 +443,43 @@ describe("fusionner_pr : garde-fous (verdict du vérificateur, preuves source)",
     const codes = ["PREVIEW_MANQUANTE", "VERIFIER_REFUSE", "SOURCE_EVIDENCE"];
     const avant = await evaluerConfirmation(outilChat, ent(reco.id) as never, ctx());
     for (const code of codes) expect(avant.refus?.message).toContain(code);
-    const ev = await evaluerConfirmation(outilChat, ent(reco.id, { commitAttendu: SHA.slice(0, 12), gardeFousAcceptes: codes }) as never, ctx());
+    const ev = await evaluerConfirmation(outilChat, ent(reco.id, { commitAttendu: SHA.slice(0, 12), gardeFousAcceptes: codes, empreinteErreurs: empreinteAnnoncee(avant.refus?.message) }) as never, ctx());
     expect(ev.confirmer).toBe(true);
     expect(ev.resume).toMatch(/site d'essai/);
     expect(ev.resume).toMatch(/REFUS/);
     expect(ev.resume).toMatch(/preuves/);
     expect(ev.resume).toMatch(/Restent en ligne : .*anoni/); // l'autre erreur de la page, que l'accord laisserait passer
     expect(ev.resume.length).toBeLessThanOrEqual(400);
+  });
+
+  it("erreur apparue après la carte sous le même garde-fou : refus, puis nouvelle carte qui la nomme", async () => {
+    const site = await mkSite();
+    const pageUrl = `https://${site.domain}/`;
+    const audit = await prisma().siteAudit.create({ data: { siteId: site.id, status: "SUCCESS", trigger: "MANUAL", startedAt: NOW, finishedAt: NOW } });
+    const page = await prisma().auditPage.create({ data: { auditId: audit.id, url: pageUrl, statusCode: 200 } });
+    const erreur = (checkId: string) => prisma().auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId, severity: "ERROR" } });
+    await erreur("title-missing");
+    const reco = await mkReco(site.id, { source: "AUDIT", sourceRef: "title-missing", pageUrl });
+    const gh = installerGithub();
+    const annonce = async () => {
+      const refus = (await evaluerConfirmation(outilChat, ent(reco.id) as never, ctx())).refus;
+      return { commitAttendu: C12, gardeFousAcceptes: ["PREVIEW_MANQUANTE"], empreinteErreurs: empreinteAnnoncee(refus?.message) };
+    };
+    const acceptees = await annonce();
+    expect((await evaluerConfirmation(outilChat, ent(reco.id, acceptees) as never, ctx())).confirmer).toBe(true);
+
+    await erreur("canonical-to-noindex");
+    const r = await fusionner(reco.id, ctx(null, 0), acceptees);
+    expect(r.ok).toBe(false);
+    expect(r.texteModele).toMatch(/redemandez/);
+    expect(gh.mergePullRequest).not.toHaveBeenCalled();
+    // L'ancien accord n'ouvre plus de carte ; la nouvelle carte nomme l'erreur apparue, et son accord suffit.
+    expect((await evaluerConfirmation(outilChat, ent(reco.id, acceptees) as never, ctx())).refus?.code).toBe("ENTREES_INVALIDES");
+    const nouvelles = await annonce();
+    const carte = await evaluerConfirmation(outilChat, ent(reco.id, nouvelles) as never, ctx());
+    expect(carte.confirmer).toBe(true);
+    expect(carte.resume).toMatch(/anoni/);
+    expect((await fusionner(reco.id, ctx(null, 0), nouvelles)).ok).toBe(true);
   });
 
   it("cas normal : commitAttendu facultatif, mais refus s'il ne correspond pas au commit courant", async () => {

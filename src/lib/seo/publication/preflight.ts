@@ -284,6 +284,9 @@ function statusVerdict(status: number): "ok" | "broken" | "unverifiable" {
   return status === 0 || status >= 400 ? "unverifiable" : "ok";
 }
 
+/** Écart toléré entre les minuteries et l'horloge : une sonde bornée par le délai global peut être coupée juste avant lui. */
+const DEADLINE_SKEW_MS = 25;
+
 /** File d'attente commune : au plus `max` tâches en cours à la fois, servies dans l'ordre d'arrivée. */
 function createLimiter(max: number): <T>(task: () => Promise<T>) => Promise<T> {
   let running = 0;
@@ -478,7 +481,7 @@ export async function runPagePreflight(
   }
 
   const remainingMs = (): number => Math.max(1, deadline - Date.now());
-  const isAborted = (): boolean => controller.signal.aborted || Date.now() >= deadline;
+  const isAborted = (): boolean => globalTimedOut || controller.signal.aborted || Date.now() >= deadline;
 
   // Cache de fetchers gardés par hôte (uniquement si aucun fetcher n'est injecté).
   const mainTimeoutMs = Math.min(PREFLIGHT_MAIN_TIMEOUT_MS, timeoutMs);
@@ -503,8 +506,14 @@ export async function runPagePreflight(
     raceWithAbort(
       limit(() => {
         if (isAborted()) return Promise.reject(new FetchGuardError("TIMEOUT", timeoutMessage));
-        const budgetMs = Math.min(requestedMs ?? probeTimeoutMs, remainingMs());
-        return withTimeout(run(budgetMs), budgetMs);
+        const ownMs = requestedMs ?? probeTimeoutMs;
+        const leftMs = remainingMs();
+        const budgetMs = Math.min(ownMs, leftMs);
+        return withTimeout(run(budgetMs), budgetMs).catch((err: unknown) => {
+          // Budget fixé par le délai global : c'est lui qui vient d'expirer, même si sa propre minuterie n'est pas encore tombée.
+          if (leftMs <= ownMs && isTimeoutError(err) && remainingMs() <= DEADLINE_SKEW_MS) globalTimedOut = true;
+          throw err;
+        });
       }),
       controller.signal,
       timeoutMessage,
@@ -1010,7 +1019,7 @@ export async function runPagePreflight(
         maxSitemaps: 20,
         maxDepth: 3,
       });
-      const timedOut = globalTimedOut || isAborted();
+      const timedOut = isAborted();
       if (loaded.truncated || timedOut) truncated = true;
 
       const found = loaded.sitemaps.filter((s) => s.found);
@@ -1318,7 +1327,7 @@ export async function runPagePreflight(
         internalLinksCheck,
         hreflangCheck,
       ],
-      { truncated, publicUrl },
+      { truncated: truncated || globalTimedOut, publicUrl },
     );
   } finally {
     clearTimeout(timer);

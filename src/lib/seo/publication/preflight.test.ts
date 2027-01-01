@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FetchRequest, FetchResponse, FollowResult, GuardedFetcher } from "@/lib/seo/audit/crawl-types";
 import { FetchGuardError } from "@/lib/seo/audit/fetch-guard";
 import {
@@ -853,6 +853,47 @@ describe("runPagePreflight — timeout global", () => {
       inconclusive: true,
       details: { timedOut: true },
     });
+  });
+
+  it("sonde bornée par le délai global et coupée 1 ms avant lui : compte comme délai dépassé (sitemap, canonique, hreflang, liens)", async () => {
+    const never = () => new Promise<MockSpec>(() => {});
+    const xml = { "content-type": "application/xml" };
+    const index = `<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://exemple.test/enfant.xml</loc></sitemap></sitemapindex>`;
+    const cases: Array<{ id: PreflightCheckId; page: Parameters<typeof htmlPage>[0]; slow: string; sitemapUrls?: string[]; details: Record<string, unknown> }> = [
+      { id: "sitemap", page: {}, slow: "https://exemple.test/enfant.xml", details: { timedOut: true } },
+      { id: "canonical", page: { canonical: "https://exemple.test/autre" }, slow: "https://exemple.test/autre", sitemapUrls: [], details: { reason: "timeout" } },
+      { id: "hreflang", page: { hreflangs: [{ lang: "en", href: "https://exemple.test/en" }] }, slow: "https://exemple.test/en", sitemapUrls: [], details: { timedOut: true } },
+      { id: "internal_links", page: { links: ["/lent"] }, slow: "https://exemple.test/lent", sitemapUrls: [], details: { timedOut: true } },
+    ];
+    for (const { id, page, slow, sitemapUrls, details } of cases) {
+      // Seules les minuteries sont simulées ; l'horloge est réglée à la main, en avance de 1 ms sur elles.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const start = 1_800_000_000_000;
+      let clock = start;
+      const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+      try {
+        const { fetcher } = createMockFetcher({
+          "https://exemple.test/guide": () => {
+            clock = start + 1;
+            return { status: 200, body: htmlPage(page) };
+          },
+          "https://exemple.test/robots.txt": { status: 404, body: "" },
+          "https://exemple.test/sitemap.xml": { status: 200, headers: xml, body: index },
+          [slow]: never,
+        });
+        const running = runPagePreflight(SITE, "https://exemple.test/guide", { fetcher, timeoutMs: 80, now: FIXED_NOW, ...(sitemapUrls ? { sitemapUrls } : {}) });
+        await vi.advanceTimersByTimeAsync(78);
+        clock = start + 79; // le délai global (80 ms) n'est pas encore atteint, ni pour l'horloge ni pour sa minuterie
+        await vi.advanceTimersByTimeAsync(1);
+        const report = await running;
+        expect(checkOf(report, id), id).toMatchObject({ status: "warn", inconclusive: true, details });
+        expect(report.truncated, id).toBe(true);
+        expect(report.passed, id).toBe(true);
+      } finally {
+        spy.mockRestore();
+        vi.useRealTimers();
+      }
+    }
   });
 
   it("cible canonique ou hreflang trop lente ou refusée : avertissement à revérifier", async () => {

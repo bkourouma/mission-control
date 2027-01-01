@@ -24,6 +24,10 @@ import { capabilityExtentBlock } from "../operations/capacites";
 import { verificationKnowledgeProblem } from "../operations/connaissances";
 import { evidenceApprovalGate } from "../operations/preuves";
 import { editorialPullRequestProblem } from "../operations/editorial-plan";
+import {
+  evaluateRecommendationPublicationGate,
+  formatPublicationBlockersMessage,
+} from "../publication/recommendation-gate";
 import { loadEffectivePolicy } from "./politique";
 import { createGithubPort, type AutopilotGithub, type AutopilotStepDeps } from "./ports";
 import {
@@ -610,6 +614,14 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     await journalBlock(run, cand, { merge: false, rule: "VERIFIER_REQUIRED", message: editorialProblem, attention: null }, `${editorialProblem} (PR n°${prNumber})`);
     return false;
   }
+  if (rec.pageUrl) {
+    const publicationGate = await evaluateRecommendationPublicationGate(rec);
+    if (publicationGate?.blocked) {
+      const message = formatPublicationBlockersMessage(publicationGate, prNumber);
+      await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message, attention: null }, message);
+      return false;
+    }
+  }
   let protectedViolations: string[];
   try {
     protectedViolations = findProtectedPathViolations(flattenPaths(live.files), policy.protectedPaths);
@@ -947,6 +959,12 @@ export async function assessRecommendationMerge(recommendationId: string, deps: 
   if (extent) return refuse("BLOQUE", `${extent} : fusion refusée.`);
   const editorial = await editorialPullRequestProblem(rec, info.repo, live, now, { github: { token: mergeToken(run.env) } });
   if (editorial) return refuse("BLOQUE", `${editorial} Fusion refusée.`);
+  if (rec.pageUrl) {
+    const publicationGate = await evaluateRecommendationPublicationGate(rec);
+    if (publicationGate?.blocked) {
+      return refuse("BLOQUE", formatPublicationBlockersMessage(publicationGate, prNumber));
+    }
+  }
   if (await hasMergeInFlight(info.siteId, now, rec.id)) return refuse("BLOQUE", "Une autre fusion de ce site n'est pas encore en ligne et contrôlée : attendez qu'elle le soit.");
   const health = await run.github.getDefaultBranchHealth(info.repo);
   if (!(await noPendingRollbackOrDeploy(info.siteId)) || !health.healthy) {

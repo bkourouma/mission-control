@@ -69,7 +69,7 @@ async function mkAnnotation(siteId: string, numero: number, mergedAt: Date, page
   });
 }
 
-async function mkReco(siteId: string, numero: number, pageUrl: string | null, state: { mergedAt: Date; deployState?: string; deployFinishedAt?: Date }, depot = "acme/site") {
+async function mkReco(siteId: string, numero: number, pageUrl: string | null, state: { mergedAt: Date; deployState?: string; deployFinishedAt?: Date; rollbackState?: string }, depot = "acme/site") {
   return db.prisma.seoRecommendation.create({
     data: {
       siteId, source: "AGENT", fingerprint: uid(), title: "Améliorer la page", pageUrl, prNumber: numero, prState: "MERGED", status: "DONE",
@@ -168,8 +168,8 @@ describe("référence d'une mise en ligne", () => {
     await activate(ago(10));
     const site = await mkSite();
     await mkKeyword(site.id, "a", { page: "/a" });
-    const attente = await mkReco(site.id, 6, "/a", { mergedAt: ago(1), deployState: "RUNNING" });
-    await mkAnnotation(site.id, 6, ago(1), ["/a"]);
+    const attente = await mkReco(site.id, 6, "/a", { mergedAt: ago(0.5), deployState: "RUNNING" });
+    await mkAnnotation(site.id, 6, ago(0.5), ["/a"]);
     await mkReco(site.id, 7, "/a", { mergedAt: ago(1), deployState: "FAILED" });
     expect((await checkups.runReleaseCheckupsTick(NOW)).created).toBe(0);
     await db.prisma.autopilotRecState.update({ where: { recommendationId: attente.id }, data: { deployState: "TIMEOUT" } });
@@ -192,5 +192,45 @@ describe("référence d'une mise en ligne", () => {
     await mkAnnotation(site.id, 11, ago(1), [], ["/blog/[slug]", "(not set)"]);
     await mkAnnotation(site.id, 12, ago(1), ["/autre"]);
     expect(await checkups.runReleaseCheckupsTick(NOW)).toEqual({ created: 0, evaluated: 0, errors: 0 });
+  });
+});
+
+describe("retour arrière et déploiement bloqué", () => {
+  async function ready() {
+    await activate(ago(5));
+    const site = await mkSite();
+    const k = await mkKeyword(site.id, "mot", { page: "/tarifs" });
+    await mkCheck(k.id, site.id, ago(6), { position: 8 });
+    return site;
+  }
+
+  it("PR annulée avant la détection : jamais suivie ; retour seulement ouvert : suivie", async () => {
+    const site = await ready();
+    await mkAnnotation(site.id, 1, ago(3), ["/tarifs"]);
+    await mkReco(site.id, 1, "/tarifs", { mergedAt: ago(3), rollbackState: "MERGED" });
+    await mkReco(site.id, 2, "/tarifs", { mergedAt: ago(3), rollbackState: "PR_OPEN" });
+    expect((await checkups.runReleaseCheckupsTick(NOW)).created).toBe(1);
+    expect((await baselines()).map((b) => b.row.prNumber)).toEqual([2]);
+  });
+
+  it("annulation pendant le suivi : la vue la dit annulée, sans relevé payant", async () => {
+    const site = await ready();
+    const reco = await mkReco(site.id, 1, "/tarifs", { mergedAt: ago(3) });
+    expect((await checkups.runReleaseCheckupsTick(NOW)).created).toBe(1);
+    const view = await import("./view");
+    expect((await view.loadReleaseCheckups(site.id))[0]).toMatchObject({ cancelled: false });
+    await db.prisma.autopilotRecState.update({ where: { recommendationId: reco.id }, data: { rollbackState: "DONE" } });
+    expect((await view.loadReleaseCheckups(site.id))[0]).toMatchObject({ cancelled: true, refreshableKeywordIds: [] });
+  });
+
+  it("déploiement resté en attente ou en cours : on attend 24 h, puis la date de fusion fait foi", async () => {
+    const site = await ready();
+    await mkReco(site.id, 1, "/tarifs", { mergedAt: ago(0.5), deployState: "WAITING" });
+    await mkReco(site.id, 2, "/tarifs", { mergedAt: ago(2), deployState: "RUNNING" });
+    expect((await checkups.runReleaseCheckupsTick(NOW)).created).toBe(1);
+    const [{ row }] = await baselines();
+    expect(row.prNumber).toBe(2);
+    expect(row.releasedAt).toEqual(ago(2));
+    expect((await checkups.runReleaseCheckupsTick(new Date(NOW.getTime() + DAY))).created).toBe(1);
   });
 });

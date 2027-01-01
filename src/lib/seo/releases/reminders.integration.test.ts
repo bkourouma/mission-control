@@ -64,7 +64,7 @@ const site = (name = "Alpha", over: Record<string, unknown> = {}) => seedSite(t,
 const journal = (dedupKey: string, status: "SENT" | "FAILED", attempts = 1) =>
   t.db.prisma.alertLog.create({ data: { dedupKey, kind: "seo", text: "x", status, attempts, updatedAt: hoursAgo(0.5) } });
 const row = (id: string) => t.db.prisma.seoReleaseCheckup.findUniqueOrThrow({ where: { id } });
-const keys = async (over: { now?: Date; since?: Date } = {}) => (await rem.collectReleaseCheckupReminders({ ...ctx, ...over })).map((a) => a.key);
+const keys = async (over: { now?: Date; since?: Date; enabledSince?: Date } = {}) => (await rem.collectReleaseCheckupReminders({ ...ctx, ...over })).map((a) => a.key);
 
 describe("collectReleaseCheckupReminders", () => {
   it("rappelle J+7 puis J+28, avec un texte sobre et non causal", async () => {
@@ -158,5 +158,60 @@ describe("collectReleaseCheckupReminders", () => {
     const on = await collectSeoAlerts({ alertSeo: true } as AlertSettings, ctx);
     expect(on.map((a) => a.key)).toContain(`seo:release:${c.id}:7`);
     expect(await collectSeoAlerts({ alertSeo: false } as AlertSettings, ctx)).toEqual([]);
+  });
+});
+
+describe("fenêtre des rappels et annulation", () => {
+  const engine = { since: hoursAgo(12), enabledSince: hoursAgo(24 * 30) };
+
+  it("point évalué pendant une panne de plus de 12 h : rappelé jusqu'à 7 jours, une seule fois, jamais avant l'activation", async () => {
+    const s = await site();
+    const c = await checkup(s.id, { evaluated7At: hoursAgo(24 * 3) });
+    await checkup(s.id, { evaluated7At: hoursAgo(24 * 8) });
+    expect(await keys(engine)).toEqual([`seo:release:${c.id}:7`]);
+    expect(await keys({ since: hoursAgo(12), enabledSince: hoursAgo(24 * 2) })).toEqual([]);
+    const viaEngine = await collectSeoAlerts({ alertSeo: true, enabledSince: engine.enabledSince } as AlertSettings, { now: NOW, appUrl: ctx.appUrl, since: engine.since });
+    expect(viaEngine.map((a) => a.key)).toContain(`seo:release:${c.id}:7`);
+    await journal(`seo:release:${c.id}:7`, "SENT");
+    expect(await keys(engine)).toEqual([]);
+  });
+
+  it("les plafonds tiennent sur la fenêtre élargie (3 par site, 5 par passage)", async () => {
+    for (const name of ["Un", "Deux"]) {
+      const s = await site(name);
+      for (let i = 0; i < 5; i++) await checkup(s.id, { evaluated7At: hoursAgo(24 * 3) });
+    }
+    expect(await keys(engine)).toHaveLength(5);
+  });
+
+  it("premier démarrage : une PR fusionnée avant l'activation du suivi ne donne aucun rappel", async () => {
+    const s = await site();
+    await t.db.prisma.seoReleaseActivation.deleteMany();
+    await t.db.prisma.seoChartAnnotation.create({
+      data: { siteId: s.id, date: "2027-01-05", type: "deploy", source: "autopilot", label: "PR n°1 : Ancienne", ref: "pr:a/b#1", detail: JSON.stringify({ mergedAt: "2027-01-05T00:00:00.000Z", pages: ["/x"] }) },
+    });
+    const { runReleaseCheckupsTick } = await import("@/lib/seo/releases/checkups");
+    expect(await runReleaseCheckupsTick(NOW)).toEqual({ created: 0, evaluated: 0, errors: 0 });
+    expect(await keys(engine)).toEqual([]);
+  });
+
+  it("mise en ligne annulée après l'évaluation : plus de rappel", async () => {
+    const s = await site();
+    const c = await checkup(s.id);
+    await t.db.prisma.seoRecommendation.create({
+      data: { siteId: s.id, source: "AGENT", fingerprint: "f-annulee", title: "x", kind: "CODE", status: "ROLLED_BACK", prNumber: c.prNumber, prUrl: `https://github.com/a/b/pull/${c.prNumber}` },
+    });
+    expect(await keys(engine)).toEqual([]);
+  });
+});
+
+describe("données insuffisantes : le motif est dit", () => {
+  it("une référence existe : il manque un relevé assez récent", () => {
+    const d = data([[point(12), null]]);
+    expect(rem.releaseSummary("INSUFFICIENT", d.baseline, null)).toBe("Données insuffisantes : aucun relevé assez récent.");
+  });
+  it("aucune entrée n'a de référence : aucune position avant la mise en ligne", () => {
+    const d = data([[null, point(3)], [null, null]]);
+    expect(rem.releaseSummary("INSUFFICIENT", d.baseline, d.result)).toBe("Données insuffisantes : aucune position de référence avant la mise en ligne.");
   });
 });

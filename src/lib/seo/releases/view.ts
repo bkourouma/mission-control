@@ -1,6 +1,7 @@
 /** Vue « mises en ligne » d'un site, construite à partir des seules lignes stockées. Ne lève jamais. */
 import type { SeoReleaseCheckup } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+import { loadCancelledReleases } from "./detect";
 import type { HorizonStatus, ReleaseBaseline, ReleaseCheckupView, ReleaseHorizon, ReleaseHorizonView, ReleaseResult, ReleaseRowView } from "./types";
 
 const entryKey = (e: { keywordId: string; device: string; locationCode: number }) => `${e.keywordId} ${e.device} ${e.locationCode}`;
@@ -11,7 +12,7 @@ function horizon(row: SeoReleaseCheckup, days: ReleaseHorizon, result: ReleaseRe
   return { days, status: status as HorizonStatus, dueAt: dueAt.toISOString(), evaluatedAt: evaluatedAt?.toISOString() ?? null, gsc: result?.gsc ?? null };
 }
 
-function toView(row: SeoReleaseCheckup, tracked: Set<string>): ReleaseCheckupView {
+function toView(row: SeoReleaseCheckup, tracked: Set<string>, cancelled: boolean): ReleaseCheckupView {
   const baseline = JSON.parse(row.baseline) as ReleaseBaseline;
   const result7 = row.result7 ? (JSON.parse(row.result7) as ReleaseResult) : null;
   const result28 = row.result28 ? (JSON.parse(row.result28) as ReleaseResult) : null;
@@ -35,7 +36,8 @@ function toView(row: SeoReleaseCheckup, tracked: Set<string>): ReleaseCheckupVie
     releasedAt: row.releasedAt.toISOString(),
     horizons: { 7: horizon(row, 7, result7), 28: horizon(row, 28, result28) },
     rows,
-    refreshableKeywordIds: [...new Set(baseline.entries.map((e) => e.keywordId).filter((id) => tracked.has(id)))],
+    cancelled,
+    refreshableKeywordIds: cancelled ? [] : [...new Set(baseline.entries.map((e) => e.keywordId).filter((id) => tracked.has(id)))],
   };
 }
 
@@ -45,10 +47,11 @@ export async function loadReleaseCheckups(siteId: string, limit = 10): Promise<R
     if (rows.length === 0) return [];
     const keywords = await prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, select: { id: true } });
     const tracked = new Set(keywords.map((k) => k.id));
+    const cancelled = await loadCancelledReleases(rows);
     return rows.flatMap((row) => {
       // Une ligne illisible ne masque pas les autres.
       try {
-        return [toView(row, tracked)];
+        return [toView(row, tracked, cancelled.has(`${row.siteId} ${row.ref}`))];
       } catch (err) {
         console.error(`[mises en ligne] ligne illisible ${row.id}`, err);
         return [];

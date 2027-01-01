@@ -5,9 +5,11 @@
  *
  * La collecte n'écrit PAS `notified7At` / `notified28At` à l'envoi (un envoi échoué serait perdu) : elle commence par les
  * synchroniser avec le journal AlertLog en statut SENT.
- * Garde-fous contre l'avalanche : seules les évaluations récentes (au plus `MAX_AGE_DAYS` jours, et jamais avant `since`)
- * sont rappelées, au plus `MAX_PER_SITE` par site et `MAX_PER_CALL` au total par appel, les plus anciennes d'abord. Le plafond
+ * Garde-fous contre l'avalanche : seules les évaluations récentes (au plus `MAX_AGE_DAYS` jours, et jamais avant l'activation
+ * des alertes) sont rappelées, au plus `MAX_PER_SITE` par site et `MAX_PER_CALL` au total par appel, les plus anciennes d'abord. Le plafond
  * s'applique APRÈS avoir écarté les clés déjà envoyées ou abandonnées par le moteur.
+ * La fenêtre est plus large que les 12 h du moteur : un point évalué pendant une panne WhatsApp reste rappelé jusqu'à
+ * `MAX_AGE_DAYS` jours. Une mise en ligne annulée depuis n'est plus rappelée.
  * Aucune formulation causale : une variation est un repère temporel.
  */
 import { prisma } from "@/lib/db";
@@ -16,6 +18,7 @@ import type { PendingAlert } from "@/lib/alerts/rules";
 import { truncate } from "@/lib/email/text";
 import { DEFAULT_SITE_ALERT_SETTINGS } from "@/lib/seo/alerts/types";
 import { CORRELATION_NOTICE } from "@/lib/seo/annotations/types";
+import { loadCancelledReleases } from "@/lib/seo/releases/detect";
 import { RELEASE_HORIZONS, type ReleaseBaseline, type ReleaseHorizon, type ReleasePoint, type ReleaseResult } from "@/lib/seo/releases/types";
 
 export const MAX_PER_SITE = 3;
@@ -82,8 +85,12 @@ const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : 
 
 /** Résumé des positions : référence à la mise en ligne comparée au relevé de l'échéance. */
 export function releaseSummary(status: string, baselineRaw: string, resultRaw: string | null): string {
-  if (status === "INSUFFICIENT") return "Données insuffisantes : aucun relevé assez récent.";
   const baseline = parseJson<ReleaseBaseline>(baselineRaw);
+  if (status === "INSUFFICIENT") {
+    return (baseline?.entries ?? []).some((e) => e.point)
+      ? "Données insuffisantes : aucun relevé assez récent."
+      : "Données insuffisantes : aucune position de référence avant la mise en ligne.";
+  }
   const result = parseJson<ReleaseResult>(resultRaw);
   const before = new Map((baseline?.entries ?? []).map((e) => [`${e.keywordId}|${e.device}|${e.locationCode}`, e.point]));
   let up = 0;
@@ -105,18 +112,23 @@ export function releaseSummary(status: string, baselineRaw: string, resultRaw: s
   return `${parts.join(" ; ")}.`;
 }
 
-/** `since` : début de la fenêtre du moteur d'alertes ; une évaluation antérieure n'est pas rappelée. */
-export async function collectReleaseCheckupReminders(ctx: { now: Date; appUrl: string; since?: Date }): Promise<PendingAlert[]> {
+/**
+ * `enabledSince` : activation des alertes ; une évaluation antérieure n'est pas rappelée. À défaut, la fenêtre du moteur (`since`)
+ * s'applique.
+ */
+export async function collectReleaseCheckupReminders(ctx: { now: Date; appUrl: string; since?: Date; enabledSince?: Date | null }): Promise<PendingAlert[]> {
   await syncNotified(ctx.now);
 
-  const floor = new Date(Math.max(ctx.since?.getTime() ?? 0, ctx.now.getTime() - MAX_AGE_DAYS * DAY_MS));
+  const lower = ctx.enabledSince ?? ctx.since;
+  const floor = new Date(Math.max(lower?.getTime() ?? 0, ctx.now.getTime() - MAX_AGE_DAYS * DAY_MS));
   const rows = await prisma.seoReleaseCheckup.findMany({
     where: { site: { archivedAt: null }, OR: unnotified(floor) },
     include: { site: { select: { name: true, alertSettings: { select: { enabled: true } } } } },
   });
 
+  const cancelled = await loadCancelledReleases(rows);
   const candidates = rows
-    .filter((r) => (r.site.alertSettings ?? DEFAULT_SITE_ALERT_SETTINGS).enabled)
+    .filter((r) => (r.site.alertSettings ?? DEFAULT_SITE_ALERT_SETTINGS).enabled && !cancelled.has(`${r.siteId} ${r.ref}`))
     .flatMap((row) =>
       RELEASE_HORIZONS.flatMap((horizon) => {
         const f = FIELDS[horizon];

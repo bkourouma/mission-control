@@ -15,7 +15,7 @@ function PointCell({ point }: { point: ReleasePoint }) {
     <>
       <span className="tabular-nums">{positionLabel(point)}</span>
       {point.suspect ? <span className="text-xs text-muted-foreground"> (à confirmer)</span> : null}
-      <time dateTime={point.checkedAt} title={date.full} className="block text-xs whitespace-nowrap text-muted-foreground">
+      <time dateTime={point.checkedAt} title={date.full} className="block text-xs text-muted-foreground sm:whitespace-nowrap">
         relevé le {date.short}
       </time>
     </>
@@ -29,10 +29,14 @@ function AfterCell({ release, row, days }: { release: ReleaseCheckupView; row: R
   return (
     <>
       <PointCell point={point} />
-      {variation ? <span className="block text-xs whitespace-nowrap">{variation}</span> : null}
+      {variation ? <span className="block text-xs sm:whitespace-nowrap">{variation}</span> : null}
     </>
   );
 }
+
+/** Sur téléphone, chaque ligne devient un bloc : la colonne est nommée dans la cellule (l'en-tête n'est plus visible). */
+const CELL = "px-3 py-1 sm:py-2";
+const CellLabel = ({ children }: { children: string }) => <span className="block text-xs font-medium text-muted-foreground sm:hidden">{children}</span>;
 
 function GscLine({ label, window }: { label: string; window: GscWindow }) {
   return (
@@ -63,22 +67,27 @@ function Release({ siteId, release, readOnly }: { siteId: string; release: Relea
           Mise en ligne le <time dateTime={release.releasedAt}>{releaseDateLabel(release.releasedAt)}</time>
           {release.pages.length > 0 ? ` · ${release.pages.length > 1 ? "Pages" : "Page"} : ${release.pages.join(", ")}` : ""}
         </p>
-        <ul className="mt-1 text-xs text-muted-foreground">
-          {RELEASE_HORIZONS.map((days) => (
-            <li key={days}>
-              J+{days} : {horizonStatusLabel(release.horizons[days])}
-            </li>
-          ))}
-        </ul>
+        {release.cancelled ? (
+          <p className="mt-1 text-xs font-medium text-urgent">Mise en ligne annulée : plus de rappel. Les chiffres ci-dessous ne mesurent pas son effet après l&apos;annulation.</p>
+        ) : (
+          <ul className="mt-1 text-xs text-muted-foreground">
+            {RELEASE_HORIZONS.map((days) => (
+              <li key={days}>
+                J+{days} : {horizonStatusLabel(release.horizons[days])}
+                {release.horizons[days].status === "INSUFFICIENT" && release.rows.every((r) => !r.before) ? " (aucune position de référence avant la mise en ligne)" : ""}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {release.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucun mot-clé suivi n&apos;est rattaché à cette mise en ligne.</p>
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
-          <table className="w-full min-w-[32rem] text-left text-sm">
+        <div className="rounded-md border border-border sm:overflow-x-auto">
+          <table className="block w-full text-left text-sm sm:table sm:min-w-[32rem]">
             <caption className="sr-only">Positions avant et après : {release.title}</caption>
-            <thead className="text-xs text-muted-foreground">
+            <thead className="sr-only text-xs text-muted-foreground sm:not-sr-only sm:table-header-group">
               <tr>
                 <th scope="col" className="px-3 py-2 font-medium">Mot-clé</th>
                 <th scope="col" className="px-3 py-2 font-medium">Appareil</th>
@@ -88,17 +97,21 @@ function Release({ siteId, release, readOnly }: { siteId: string; release: Relea
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-border border-t border-border">
+            <tbody className="block divide-y divide-border sm:table-row-group sm:border-t sm:border-border">
               {release.rows.map((row, index) => (
-                <tr key={`${row.keywordId}:${row.device}:${index}`} className="align-top">
-                  <th scope="row" className="px-3 py-2 font-normal break-words">
+                <tr key={`${row.keywordId}:${row.device}:${index}`} className="grid grid-cols-3 py-1 align-top sm:table-row sm:py-0">
+                  <th scope="row" className={`col-span-3 font-medium break-words sm:font-normal ${CELL}`}>
                     {row.query}
                     {row.removed ? <span className="block text-xs text-muted-foreground">retiré du suivi</span> : null}
                   </th>
-                  <td className="px-3 py-2">{RANK_DEVICE_LABELS[row.device]}</td>
-                  <td className="px-3 py-2">{row.before ? <PointCell point={row.before} /> : <span className="text-xs text-muted-foreground">pas de relevé</span>}</td>
+                  <td className={`col-span-3 text-muted-foreground sm:text-foreground ${CELL}`}>{RANK_DEVICE_LABELS[row.device]}</td>
+                  <td className={CELL}>
+                    <CellLabel>Avant</CellLabel>
+                    {row.before ? <PointCell point={row.before} /> : <span className="text-xs text-muted-foreground">pas de relevé</span>}
+                  </td>
                   {RELEASE_HORIZONS.map((days) => (
-                    <td key={days} className="px-3 py-2">
+                    <td key={days} className={CELL}>
+                      <CellLabel>{`J+${days}`}</CellLabel>
                       <AfterCell release={release} row={row} days={days} />
                     </td>
                   ))}
@@ -140,6 +153,9 @@ export function ReleasesPanel({ siteId, releases, readOnly = false }: { siteId: 
   return (
     <section aria-label="Mises en ligne" className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4">
       <SectionHeader as="h2" title="Mises en ligne" description="Positions relevées à la mise en ligne puis à J+7 et J+28, sans dépense. « +3 places » signifie 3 places plus haut dans Google." />
+      <p className="text-xs text-muted-foreground">
+        Ici, chaque page mise en ligne est suivie dans vos positions et dans Search Console ; « Ce qui a marché », dans le plan d&apos;actions, mesure Search Console recommandation par recommandation.
+      </p>
       <p className="text-xs text-muted-foreground">{CORRELATION_NOTICE}</p>
       {sorted.length === 0 ? (
         <EmptyState

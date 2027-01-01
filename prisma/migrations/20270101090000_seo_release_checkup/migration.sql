@@ -50,4 +50,3 @@ CREATE INDEX "SeoReleaseCheckup_status28_due28At_idx" ON "SeoReleaseCheckup"("st
 
 -- CreateIndex
 CREATE UNIQUE INDEX "SeoReleaseCheckup_siteId_ref_key" ON "SeoReleaseCheckup"("siteId", "ref");
-

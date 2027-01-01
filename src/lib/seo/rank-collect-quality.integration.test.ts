@@ -393,7 +393,7 @@ describe("relevé à la demande", () => {
     expect(sent).toBe(1);
     expect(await get("k1")).toMatchObject({ status: "OK", position: 3, url: "https://exemple.com/p", confirmStatus: "NONE" });
     const { runs } = await state.loadRelevesState({ siteId: "s", prisma: db.prisma, now: clock, env: ENV });
-    expect(runs[0]).toMatchObject({ status: "success", items: [{ state: "done", message: "Chute à confirmer, la position de la semaine est conservée." }] });
+    expect(runs[0]).toMatchObject({ status: "success", items: [{ state: "done", message: "Chute à vérifier au prochain relevé hebdomadaire ; la position de la semaine est conservée." }] });
     await pass(f, at(630));
     expect(confirmations(f)).toHaveLength(0);
   });

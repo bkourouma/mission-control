@@ -540,7 +540,9 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
 
   const out: string[] = [];
   const n = measured;
-  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)}`;
+  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${
+    excluded > 0 ? plural(n, "son mot-clé mesuré", `ses ${n} mots-clés mesurés`) : plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)
+  }`;
   const prev = view.visibility.previous;
   if (prev !== null) {
     const delta = round1(visibility - prev);

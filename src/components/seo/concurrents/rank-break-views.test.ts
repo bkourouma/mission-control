@@ -39,3 +39,17 @@ describe.each(Object.entries(screens))("onglet %s", (_, screen) => {
     expect(screen("2026-12-21", "2026-12-28")).not.toContain("non mesuré");
   });
 });
+
+describe("semaine entièrement non mesurée", () => {
+  it("Découverte : dit pourquoi, sans « aucun domaine »", () => {
+    const h = html(createElement(DiscoveryView, { siteId: "s", state: parseConcurrentsParams({}), report: { ...discovery("2026-12-21", "2026-12-28", 2), keywordCount: 0 } }));
+    expect(h).toContain("Aucune position mesurée cette semaine");
+    expect(h).not.toContain("Les plus présents");
+  });
+
+  it("Variations : dit pourquoi, sans compteurs à zéro", () => {
+    const h = html(createElement(VariationsView, { report: { ...variations("2026-12-21", "2026-12-28", 2), comparedKeywords: 0 } }));
+    expect(h).toContain("Aucun mot-clé mesuré aux deux dates");
+    expect(h).not.toContain("Gagnés");
+  });
+});

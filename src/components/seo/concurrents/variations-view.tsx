@@ -28,6 +28,8 @@ export function VariationsView({ report }: { report: VariationsReport }) {
   const [filter, setFilter] = useState<VariationFilter>("all");
   const rows = useMemo(() => filterVariations(report.rows, filter), [report.rows, filter]);
   const total = report.rows.length;
+  // Rien à comparer faute de mesure : des compteurs à zéro diraient « aucun changement ».
+  const unmeasured = report.comparedKeywords === 0 && !!report.excludedCount;
 
   return (
     <div className="space-y-4">
@@ -44,46 +46,52 @@ export function VariationsView({ report }: { report: VariationsReport }) {
         <RankMethodBreakNotice show={straddlesRankBreak(report.referenceWeek, report.latestWeek)} />
       </div>
 
-      <div role="group" aria-label="Filtrer les mots-clés par type de variation" className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          aria-pressed={filter === "all"}
-          onClick={() => setFilter("all")}
-          className={cn(
-            "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
-            filter === "all" ? "border-foreground/40 bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
-          )}
-        >
-          Tous <span className="tabular-nums">{formatCount(total)}</span>
-        </button>
-        {PILLS.map((p) => {
-          const active = filter === p.id;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setFilter(active ? "all" : p.id)}
-              className={cn(
-                "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
-                active ? "border-foreground/40 bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <span aria-hidden className={PILL_TONE[p.id]}>
-                {p.sign}
-              </span>
-              {VARIATION_KIND_LABELS[p.id]} <span className="tabular-nums">{formatCount(report.counts[p.id])}</span>
-            </button>
-          );
-        })}
-      </div>
+      {unmeasured ? (
+        <InlineNote>{"Aucun mot-clé mesuré aux deux dates : aucune variation n'est calculée. Elle reviendra dès que les relevés liront les résultats assez loin."}</InlineNote>
+      ) : (
+        <>
+        <div role="group" aria-label="Filtrer les mots-clés par type de variation" className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            aria-pressed={filter === "all"}
+            onClick={() => setFilter("all")}
+            className={cn(
+              "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+              filter === "all" ? "border-foreground/40 bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Tous <span className="tabular-nums">{formatCount(total)}</span>
+          </button>
+          {PILLS.map((p) => {
+            const active = filter === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilter(active ? "all" : p.id)}
+                className={cn(
+                  "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+                  active ? "border-foreground/40 bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span aria-hidden className={PILL_TONE[p.id]}>
+                  {p.sign}
+                </span>
+                {VARIATION_KIND_LABELS[p.id]} <span className="tabular-nums">{formatCount(report.counts[p.id])}</span>
+              </button>
+            );
+          })}
+        </div>
 
-      <section aria-labelledby="var-table" className="space-y-3">
-        <h2 id="var-table" className="sr-only">
-          Détail des mots-clés
-        </h2>
-        <VariationsTable rows={rows} depth={report.depth} fileName={`variations-${report.domain}`} />
-      </section>
+        <section aria-labelledby="var-table" className="space-y-3">
+          <h2 id="var-table" className="sr-only">
+            Détail des mots-clés
+          </h2>
+          <VariationsTable rows={rows} depth={report.depth} fileName={`variations-${report.domain}`} />
+        </section>
+        </>
+      )}
     </div>
   );
 }

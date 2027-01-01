@@ -5,8 +5,11 @@ import {
   PREFLIGHT_CONCURRENCY,
   PREFLIGHT_MAX_HREFLANG_TARGETS,
   PREFLIGHT_MAX_INTERNAL_LINKS,
+  PREFLIGHT_TOTAL_CONCURRENCY,
+  hasXRobotsNoindex,
   runPagePreflight,
   validatePreflightTargetUrl,
+  type PreflightOptions,
 } from "./preflight";
 import type { PreflightCheckId, PreflightReport } from "./types";
 
@@ -192,7 +195,8 @@ describe("runPagePreflight — cas nominal et statut HTTP", () => {
     expect(checkOf(report, "sitemap").status).toBe("pass");
     expect(checkOf(report, "internal_links").status).toBe("pass");
     expect(checkOf(report, "hreflang").status).toBe("skipped");
-    expect(report.summary).toEqual({ errors: 0, warnings: 0, passed: 6 });
+    expect(report.inconclusive).toBe(false);
+    expect(report.summary).toEqual({ errors: 0, warnings: 0, passed: 7 });
   });
 
   it.each([404, 500])("échoue sur HTTP %i et ignore les contrôles HTML", async (status) => {
@@ -380,7 +384,7 @@ describe("runPagePreflight — indexabilité (noindex meta, X-Robots-Tag, canoni
 });
 
 describe("runPagePreflight — sitemap", () => {
-  it("échoue par défaut si absente du sitemap, passe en warn si allowNewPageNotYetInSitemap, et charge sitemap.xml via loadSitemaps", async () => {
+  it("avertit sans jamais bloquer si la page est absente du sitemap, et charge sitemap.xml via loadSitemaps", async () => {
     const { fetcher } = createMockFetcher({
       "https://exemple.test/nouvelle": { status: 200, body: htmlPage({ canonical: "https://exemple.test/nouvelle" }) },
       "https://exemple.test/robots.txt": {
@@ -395,16 +399,14 @@ describe("runPagePreflight — sitemap", () => {
       },
     });
 
-    const rErr = await runPagePreflight(SITE, "https://exemple.test/nouvelle", { fetcher });
-    expect(rErr.passed).toBe(false);
-    expect(checkOf(rErr, "sitemap").status).toBe("error");
-
-    const rWarn = await runPagePreflight(SITE, "https://exemple.test/nouvelle", {
-      fetcher,
-      allowNewPageNotYetInSitemap: true,
-    });
+    const rWarn = await runPagePreflight(SITE, "https://exemple.test/nouvelle", { fetcher });
     expect(rWarn.passed).toBe(true);
     expect(checkOf(rWarn, "sitemap").status).toBe("warn");
+    expect(checkOf(rWarn, "sitemap").inconclusive).toBeUndefined();
+
+    const rInjected = await runPagePreflight(SITE, "https://exemple.test/nouvelle", { fetcher, sitemapUrls: [] });
+    expect(rInjected.passed).toBe(true);
+    expect(checkOf(rInjected, "sitemap").status).toBe("warn");
 
     const fPresent = createMockFetcher({
       "https://exemple.test/existante": { status: 200, body: htmlPage({ canonical: "https://exemple.test/existante" }) },
@@ -419,10 +421,59 @@ describe("runPagePreflight — sitemap", () => {
     expect(rOk.passed).toBe(true);
     expect(checkOf(rOk, "sitemap").status).toBe("pass");
   });
+
+  const TARGET = "https://exemple.test/p";
+  const xml = (root: "urlset" | "sitemapindex", locs: string[]): MockSpec => ({
+    status: 200,
+    headers: { "content-type": "application/xml" },
+    body: `<?xml version="1.0"?><${root}>${locs
+      .map((u) => (root === "urlset" ? `<url><loc>${u}</loc></url>` : `<sitemap><loc>${u}</loc></sitemap>`))
+      .join("")}</${root}>`,
+  });
+  const indexOf = (children: number, over: Record<string, MockSpec>) => {
+    const urls = Array.from({ length: children }, (_, i) => `https://exemple.test/s${i}.xml`);
+    return createMockFetcher(
+      {
+        [TARGET]: { status: 200, body: htmlPage({ canonical: TARGET }) },
+        "https://exemple.test/robots.txt": {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+          body: "Sitemap: https://exemple.test/index.xml",
+        },
+        "https://exemple.test/index.xml": xml("sitemapindex", urls),
+        ...over,
+      },
+      async () => xml("urlset", ["https://exemple.test/autre"]),
+    ).fetcher;
+  };
+
+  it("sitemap lu en partie (enfant en erreur, ou index au-delà du plafond) : à revérifier, jamais « absente »", async () => {
+    const childDown = await runPagePreflight(SITE, TARGET, {
+      fetcher: indexOf(4, { "https://exemple.test/s3.xml": { status: 503 } }),
+    });
+    const tooMany = await runPagePreflight(SITE, TARGET, {
+      fetcher: indexOf(25, { "https://exemple.test/s21.xml": xml("urlset", [TARGET]) }),
+    });
+    for (const report of [childDown, tooMany]) {
+      expect(report.passed).toBe(true);
+      expect(checkOf(report, "sitemap")).toMatchObject({ status: "warn", inconclusive: true });
+      expect(checkOf(report, "sitemap").message).not.toMatch(/ne figure pas/);
+    }
+  });
+
+  it("un enfant en erreur n'empêche pas de trouver la page dans un autre", async () => {
+    const report = await runPagePreflight(SITE, TARGET, {
+      fetcher: indexOf(4, {
+        "https://exemple.test/s1.xml": { status: 503 },
+        "https://exemple.test/s2.xml": xml("urlset", [TARGET]),
+      }),
+    });
+    expect(checkOf(report, "sitemap").status).toBe("pass");
+  });
 });
 
 describe("runPagePreflight — liens internes sortants", () => {
-  it("détecte les liens internes cassés (404, 500, erreur réseau) et applique le fallback HEAD -> GET sur 405/501", async () => {
+  it("détecte les liens internes cassés (404, 500), et confirme par GET toute réponse HEAD en erreur", async () => {
     const { fetcher, calls } = createMockFetcher({
       "https://exemple.test/guide": {
         status: 200,
@@ -436,7 +487,10 @@ describe("runPagePreflight — liens internes sortants", () => {
       "HEAD https://exemple.test/fallback-501": { status: 501 },
       "GET https://exemple.test/fallback-501": { status: 200 },
       "HEAD https://exemple.test/introuvable": { status: 404 },
+      "GET https://exemple.test/introuvable": { status: 404 },
       "HEAD https://exemple.test/serveur": { status: 500 },
+      "GET https://exemple.test/serveur": { status: 500 },
+      "GET https://exemple.test/panne": { error: new FetchGuardError("CONNECT", "connexion refusée") },
       "HEAD https://exemple.test/panne": { error: new FetchGuardError("CONNECT", "connexion refusée") },
     });
 
@@ -451,14 +505,89 @@ describe("runPagePreflight — liens internes sortants", () => {
     const broken = linksCheck.details?.broken as Array<{ url: string; status: number | null }>;
     expect(broken.map((b) => b.url).sort()).toEqual([
       "https://exemple.test/introuvable",
-      "https://exemple.test/panne",
       "https://exemple.test/serveur",
+    ]);
+    // Une erreur réseau n'est pas la preuve d'un lien cassé.
+    expect(linksCheck.details?.unverified).toEqual([
+      { url: "https://exemple.test/panne", status: null, reason: "connexion impossible" },
     ]);
     // Fallback GET bien exécuté sur 405 et 501 mais pas sur /ok
     expect(calls).toContainEqual({ url: "https://exemple.test/fallback-405", method: "HEAD" });
     expect(calls).toContainEqual({ url: "https://exemple.test/fallback-405", method: "GET" });
     expect(calls).toContainEqual({ url: "https://exemple.test/fallback-501", method: "GET" });
     expect(calls).not.toContainEqual({ url: "https://exemple.test/ok", method: "GET" });
+  });
+
+  const withLink = (href: string, head: MockSpec, get: MockSpec = head, opts: PreflightOptions = {}) => {
+    const url = new URL(href, "https://exemple.test").href;
+    const { fetcher } = createMockFetcher({
+      "https://exemple.test/guide": { status: 200, body: htmlPage({ links: [href] }) },
+      [`HEAD ${url}`]: head,
+      [`GET ${url}`]: get,
+    });
+    return runPagePreflight(SITE, "https://exemple.test/guide", {
+      fetcher,
+      sitemapUrls: ["https://exemple.test/guide"],
+      ...opts,
+    });
+  };
+
+  it.each([403, 404, 429, 500])("lien sain malgré un HEAD refusé en %i : le GET fait foi", async (status) => {
+    const report = await withLink("/a", { status }, { status: 200 });
+    expect(checkOf(report, "internal_links").status).toBe("pass");
+  });
+
+  it.each([401, 403, 429, 503])("lien en %i même en GET : non vérifiable, jamais cassé", async (status) => {
+    const report = await withLink("/espace-client", { status });
+    expect(report.passed).toBe(true);
+    expect(checkOf(report, "internal_links")).toMatchObject({
+      status: "warn",
+      inconclusive: true,
+      details: { unverified: [{ url: "https://exemple.test/espace-client", status }] },
+    });
+  });
+
+  it.each([404, 410, 500, 502])("lien en %i confirmé par GET : cassé", async (status) => {
+    const report = await withLink("/a", { status });
+    expect(report.passed).toBe(false);
+    expect(report.inconclusive).toBe(false);
+    expect(checkOf(report, "internal_links")).toMatchObject({
+      status: "error",
+      details: { broken: [{ url: "https://exemple.test/a", status }] },
+    });
+  });
+
+  it("ignore les adresses techniques /cdn-cgi/ de Cloudflare", async () => {
+    const report = await withLink("/cdn-cgi/l/email-protection", { status: 404 });
+    expect(checkOf(report, "internal_links")).toMatchObject({ status: "pass", details: { checked: 0 } });
+  });
+
+  it("un seul lien lent ne consomme que son propre délai et donne un avertissement", async () => {
+    const report = await withLink("/lent", { status: 200, delayMs: 400 }, undefined, { probeTimeoutMs: 40 });
+    expect(report.passed).toBe(true);
+    expect(checkOf(report, "internal_links")).toMatchObject({
+      status: "warn",
+      inconclusive: true,
+      details: { timedOut: true, truncated: true },
+    });
+    expect(checkOf(report, "internal_links").message).toMatch(/revérifier/);
+  });
+
+  it("borne les requêtes simultanées tous contrôles confondus", async () => {
+    const links = Array.from({ length: 20 }, (_, i) => `/page-${i}`);
+    const hreflangs = ["en", "es", "de", "it", "pt"].map((lang) => ({ lang, href: `https://exemple.test/${lang}` }));
+    const { fetcher, maxInFlight } = createMockFetcher(
+      {
+        "https://exemple.test/guide": {
+          status: 200,
+          body: htmlPage({ links, hreflangs, canonical: "https://exemple.test/autre" }),
+        },
+      },
+      async () => ({ status: 200, delayMs: 5 }),
+    );
+    await runPagePreflight(SITE, "https://exemple.test/guide", { fetcher });
+    expect(maxInFlight()).toBeLessThanOrEqual(PREFLIGHT_TOTAL_CONCURRENCY);
+    expect(PREFLIGHT_TOTAL_CONCURRENCY).toBe(4);
   });
 
   it("plafonne à 50 liens internes (truncated: true) avec concurrence bornée à 3", async () => {
@@ -486,7 +615,7 @@ describe("runPagePreflight — liens internes sortants", () => {
     });
     const headCalls = calls.filter((c) => c.method === "HEAD");
     expect(headCalls).toHaveLength(PREFLIGHT_MAX_INTERNAL_LINKS);
-    expect(maxInFlight()).toBeLessThanOrEqual(PREFLIGHT_CONCURRENCY);
+    expect(maxInFlight()).toBeLessThanOrEqual(PREFLIGHT_CONCURRENCY + 1); // liens, et robots.txt en parallèle
   });
 });
 
@@ -524,7 +653,7 @@ describe("runPagePreflight — hreflang", () => {
 
     expect(report.passed).toBe(true);
     expect(checkOf(report, "hreflang").status).toBe("pass");
-    expect(report.summary).toEqual({ errors: 0, warnings: 0, passed: 7 });
+    expect(report.summary).toEqual({ errors: 0, warnings: 0, passed: 8 });
   });
 
   it("détecte code invalide, doublon de langue, cible 404, cible noindex et lien retour manquant", async () => {
@@ -660,9 +789,11 @@ describe("runPagePreflight — timeout global", () => {
 
     expect(elapsed).toBeLessThan(1500);
     expect(report.passed).toBe(false);
+    expect(report.inconclusive).toBe(true);
     expect(report.httpStatus).toBeNull();
     expect(checkOf(report, "http_status")).toMatchObject({
       status: "error",
+      inconclusive: true,
       details: { timedOut: true },
     });
     expect(checkOf(report, "canonical").status).toBe("skipped");
@@ -686,15 +817,16 @@ describe("runPagePreflight — timeout global", () => {
     const elapsed = Date.now() - started;
 
     expect(elapsed).toBeLessThan(1500);
-    expect(report.passed).toBe(false);
+    expect(report.passed).toBe(true);
     expect(checkOf(report, "http_status").status).toBe("pass");
     expect(checkOf(report, "internal_links")).toMatchObject({
-      status: "error",
+      status: "warn",
+      inconclusive: true,
       details: { timedOut: true },
     });
   });
 
-  it("remonte error + timedOut + truncated si un sitemap enfant expire après lecture d'un sitemap_index.xml", async () => {
+  it("avertit (timedOut, truncated) sans bloquer si un sitemap enfant expire après lecture d'un sitemap_index.xml", async () => {
     const { fetcher } = createMockFetcher({
       "https://exemple.test/guide": { status: 200, body: htmlPage() },
       "https://exemple.test/robots.txt": { status: 404, headers: { "content-type": "text/plain" }, body: "" },
@@ -710,16 +842,192 @@ describe("runPagePreflight — timeout global", () => {
     const report = await runPagePreflight(SITE, "https://exemple.test/guide", {
       fetcher,
       timeoutMs: 80,
-      allowNewPageNotYetInSitemap: true,
     });
     const elapsed = Date.now() - started;
 
     expect(elapsed).toBeLessThan(1500);
-    expect(report.passed).toBe(false);
+    expect(report.passed).toBe(true);
     expect(report.truncated).toBe(true);
     expect(checkOf(report, "sitemap")).toMatchObject({
-      status: "error",
-      details: { timedOut: true, truncated: true },
+      status: "warn",
+      inconclusive: true,
+      details: { timedOut: true },
     });
+  });
+
+  it("cible canonique ou hreflang trop lente ou refusée : avertissement à revérifier", async () => {
+    for (const slow of [{ status: 200, delayMs: 400 }, { status: 503 }, { error: new FetchGuardError("CONNECT", "x") }]) {
+      const { fetcher } = createMockFetcher({
+        "https://exemple.test/guide": {
+          status: 200,
+          body: htmlPage({
+            canonical: "https://exemple.test/reference",
+            hreflangs: [{ lang: "en", href: "https://exemple.test/en" }],
+          }),
+        },
+        "https://exemple.test/reference": slow,
+        "https://exemple.test/en": slow,
+      });
+      const report = await runPagePreflight(SITE, "https://exemple.test/guide", {
+        fetcher,
+        probeTimeoutMs: 40,
+        sitemapUrls: ["https://exemple.test/guide"],
+      });
+      expect(report.passed).toBe(true);
+      expect(checkOf(report, "canonical")).toMatchObject({ status: "warn", inconclusive: true });
+      expect(checkOf(report, "hreflang")).toMatchObject({ status: "warn", inconclusive: true });
+    }
+  });
+});
+
+describe("runPagePreflight — site injoignable ou page cassée", () => {
+  const PAGE = "https://exemple.test/p";
+  const HOME = "https://exemple.test/";
+  const run = (routes: Record<string, MockSpec | MockHandler>, url = PAGE) =>
+    runPagePreflight(SITE, url, { fetcher: createMockFetcher(routes).fetcher, retryDelayMs: 1, sitemapUrls: [url] });
+
+  it("5xx passager : la seconde lecture suffit", async () => {
+    let n = 0;
+    const report = await run({ [PAGE]: () => (n++ === 0 ? { status: 502 } : { status: 200, body: htmlPage({ canonical: PAGE }) }) });
+    expect(report.passed).toBe(true);
+    expect(n).toBe(2);
+  });
+
+  it.each([
+    ["page en 503", { [PAGE]: { status: 503 }, [HOME]: { status: 200 } }],
+    ["tout le site en 500", { [PAGE]: { status: 500 }, [HOME]: { status: 500 } }],
+    ["connexion refusée", { [PAGE]: { error: new FetchGuardError("CONNECT", "x") } }],
+    ["accès refusé au robot", { [PAGE]: { status: 403 } }],
+  ])("%s : non conclu, à retenter", async (_label, routes) => {
+    const report = await run(routes);
+    expect(report).toMatchObject({ passed: false, inconclusive: true });
+    expect(checkOf(report, "http_status")).toMatchObject({ status: "error", inconclusive: true });
+  });
+
+  it.each([
+    ["404", { [PAGE]: { status: 404 } }],
+    ["500 alors que l'accueil répond", { [PAGE]: { status: 500 }, [HOME]: { status: 200 } }],
+    ["certificat invalide", { [PAGE]: { error: new FetchGuardError("TLS", "x") } }],
+  ])("%s : page cassée, pas de nouvelle tentative", async (_label, routes) => {
+    expect(await run(routes)).toMatchObject({ passed: false, inconclusive: false });
+  });
+});
+
+describe("runPagePreflight — préversion (publicUrl)", () => {
+  const PREVIEW = "http://localhost:3000/nouvelle";
+  const PROD = "https://exemple.test/nouvelle";
+  const LOCAL: PreflightOptions = {
+    domainAliases: ["localhost"],
+    allowNonStandardPort: true,
+    allowPrivateAddress: true,
+    publicUrl: PROD,
+  };
+
+  it("compare canonique, sitemap et hreflang à l'adresse de production, sans rien lire en production", async () => {
+    const { fetcher, calls } = createMockFetcher({
+      [PREVIEW]: {
+        status: 200,
+        body: htmlPage({
+          canonical: PROD,
+          links: ["https://exemple.test/autre-nouvelle"],
+          hreflangs: [
+            { lang: "fr", href: PROD },
+            { lang: "en", href: "https://exemple.test/en/new" },
+          ],
+        }),
+      },
+      "http://localhost:3000/autre-nouvelle": { status: 200 },
+      "http://localhost:3000/en/new": { status: 200, body: htmlPage({ hreflangs: [{ lang: "fr", href: PROD }] }) },
+      "http://localhost:3000/robots.txt": {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+        body: "Sitemap: https://exemple.test/sitemap.xml",
+      },
+      "http://localhost:3000/sitemap.xml": {
+        status: 200,
+        headers: { "content-type": "application/xml" },
+        body: `<urlset><url><loc>${PROD}</loc></url></urlset>`,
+      },
+    });
+    const report = await runPagePreflight(SITE, PREVIEW, { ...LOCAL, fetcher });
+    expect(report).toMatchObject({ url: PREVIEW, publicUrl: PROD, passed: true, summary: { errors: 0, warnings: 0, passed: 8 } });
+    expect(calls.every((c) => c.url.startsWith("http://localhost:3000/"))).toBe(true);
+  });
+
+  it("signale une canonique restée sur l'adresse de préversion, et refuse une adresse publique hors domaine", async () => {
+    const { fetcher } = createMockFetcher({ [PREVIEW]: { status: 200, body: htmlPage({ canonical: PREVIEW }) } });
+    const report = await runPagePreflight(SITE, PREVIEW, { ...LOCAL, fetcher, sitemapUrls: [PROD] });
+    expect(checkOf(report, "canonical")).toMatchObject({ status: "warn", details: { reason: "preview_origin" } });
+
+    const foreign = await runPagePreflight(SITE, PREVIEW, { ...LOCAL, fetcher, publicUrl: "https://autre.org/nouvelle" });
+    expect(foreign).toMatchObject({ passed: false, inconclusive: false });
+  });
+});
+
+describe("runPagePreflight — comparaison d'adresses, robots.txt et redirections", () => {
+  const PAGE = "https://exemple.test/p";
+
+  it("ignore www et les paramètres de suivi, mais pas un vrai paramètre", async () => {
+    const { fetcher } = createMockFetcher({}, async (req) =>
+      req.url.endsWith("/robots.txt") ? { status: 404 } : { status: 200, body: htmlPage({ canonical: PAGE }) },
+    );
+    const run = (url: string) => runPagePreflight(SITE, url, { fetcher, sitemapUrls: ["https://www.exemple.test/p/"] });
+    for (const url of [`${PAGE}?utm_source=x&gclid=1&fbclid=2`, "https://www.exemple.test/p"]) {
+      const report = await run(url);
+      expect(checkOf(report, "canonical").status, url).toBe("pass");
+      expect(checkOf(report, "sitemap").status, url).toBe("pass");
+    }
+    const other = await run(`${PAGE}?page=2`);
+    expect(checkOf(other, "canonical").status).toBe("warn");
+    expect(checkOf(other, "sitemap").status).toBe("warn");
+  });
+
+  it("Disallow de robots.txt visant la page : error ; visant une autre page ou un autre robot : pass ; illisible : à revérifier", async () => {
+    const run = async (robots: MockSpec) => {
+      const { fetcher } = createMockFetcher({
+        [PAGE]: { status: 200, body: htmlPage({ canonical: PAGE }) },
+        "https://exemple.test/robots.txt": { headers: { "content-type": "text/plain" }, ...robots },
+      });
+      return runPagePreflight(SITE, PAGE, { fetcher, sitemapUrls: [PAGE] });
+    };
+    const blocked = await run({ body: "User-agent: *\nDisallow: /p" });
+    expect(blocked.passed).toBe(false);
+    expect(checkOf(blocked, "robots_txt").status).toBe("error");
+    for (const body of ["User-agent: *\nDisallow: /q", "User-agent: GPTBot\nDisallow: /"]) {
+      expect(checkOf(await run({ body }), "robots_txt").status, body).toBe("pass");
+    }
+    const down = await run({ status: 503 });
+    expect(down.passed).toBe(true);
+    expect(checkOf(down, "robots_txt")).toMatchObject({ status: "warn", inconclusive: true });
+  });
+
+  it("redirection vers une autre page du site : avertissement ; http vers https ou www : aucun", async () => {
+    const run = async (from: string, finalUrl: string) => {
+      const { fetcher } = createMockFetcher({
+        [from]: { status: 200, chain: [{ url: from, status: 301 }], finalUrl, body: htmlPage({ canonical: finalUrl }) },
+      });
+      return checkOf(await runPagePreflight(SITE, from, { fetcher, sitemapUrls: [finalUrl] }), "http_status");
+    };
+    expect(await run(PAGE, "https://exemple.test/")).toMatchObject({ status: "warn", details: { reason: "redirected_elsewhere" } });
+    expect((await run("http://exemple.test/p", "https://www.exemple.test/p/")).status).toBe("pass");
+  });
+
+  it("X-Robots-Tag : en-têtes fusionnés et unavailable_after dépassé", async () => {
+    const now = new Date("2027-01-01T00:00:00Z");
+    const cases: Array<[string, boolean]> = [
+      ["bingbot: noindex", false],
+      ["bingbot: noindex, nofollow", false],
+      ["bingbot: nofollow, noindex", true], // deux en-têtes fusionnés : le noindex peut viser tous les robots
+      ["googlebot: noindex", true],
+      ["bingbot: noindex, googlebot: nofollow", false],
+      ["max-snippet: 20, noarchive", false],
+      ["unavailable_after: 2020-01-01", true],
+      ["unavailable_after: 25 Jun 2010 15:00:00 PST", true],
+      ["unavailable_after: Friday, 25-Jun-10 15:00:00 UTC", true],
+      ["unavailable_after: 2030-01-01", false],
+      ["bingbot: unavailable_after: 2020-01-01", false],
+      ["unavailable_after: pas une date", false],
+    ];
+    for (const [value, expected] of cases) expect(hasXRobotsNoindex(value, now), value).toBe(expected);
   });
 });

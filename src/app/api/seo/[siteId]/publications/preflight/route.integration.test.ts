@@ -223,15 +223,15 @@ describe("POST /api/seo/[siteId]/publications/preflight", () => {
         siteId: site.id,
         status: "SUCCESS",
         trigger: "MANUAL",
-        startedAt: new Date("2026-12-30T10:00:00.000Z"),
-        finishedAt: new Date("2026-12-30T10:05:00.000Z"),
+        startedAt: new Date(),
+        finishedAt: new Date(), // récent : au-delà de 14 jours, un constat d'audit ne bloque plus
       },
     });
     const page = await db.prisma.auditPage.create({
       data: { auditId: audit.id, url: "https://cliniquepro.cloud/guides/dossier", statusCode: 200 },
     });
     await db.prisma.auditIssue.create({
-      data: { auditId: audit.id, pageId: page.id, checkId: "canonical-to-noindex", severity: "ERROR" },
+      data: { auditId: audit.id, pageId: page.id, checkId: "title-missing", severity: "ERROR" },
     });
 
     const spendBefore = await db.prisma.dataForSeoSpend.count();
@@ -244,20 +244,20 @@ describe("POST /api/seo/[siteId]/publications/preflight", () => {
     expect(data.preflight.httpStatus).toBe(200);
     expect(data.blockers?.blocked).toBe(true);
     expect(data.blockers?.blockers).toEqual([
-      expect.objectContaining({ source: "audit_issue", code: "canonical-to-noindex" }),
+      expect.objectContaining({ source: "audit_issue", code: "title-missing" }),
     ]);
 
     // Avec fixesCheckIds -> débloqué et déplacé dans resolvedByPr
     const resFix = await post(site.id, {
       url: targetUrl,
       includeBlockers: true,
-      fixesCheckIds: ["canonical-to-noindex"],
+      fixesCheckIds: ["title-missing"],
     });
     expect(resFix.status).toBe(200);
     const dataFix = (await resFix.json()) as { preflight: PreflightReport; blockers: PublicationBlockersReport | null };
     expect(dataFix.blockers?.blocked).toBe(false);
     expect(dataFix.blockers?.resolvedByPr).toEqual([
-      expect.objectContaining({ source: "audit_issue", code: "canonical-to-noindex", ignoredByFix: true }),
+      expect.objectContaining({ source: "audit_issue", code: "title-missing", ignoredByFix: true }),
     ]);
 
     // Avec includeBlockers: false -> blockers est null

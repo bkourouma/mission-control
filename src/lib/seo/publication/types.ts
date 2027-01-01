@@ -8,6 +8,7 @@ export const PREFLIGHT_CHECK_IDS = [
   "http_status",
   "noindex_meta",
   "noindex_header",
+  "robots_txt",
   "canonical",
   "sitemap",
   "internal_links",
@@ -24,6 +25,11 @@ export interface PreflightCheckResult {
   /** Phrase écrite par le serveur ; toute donnée externe vit dans `details`, bornée. */
   message: string;
   details?: Record<string, unknown>;
+  /**
+   * Présent (vrai) quand le contrôle n'a pas pu conclure : délai dépassé, site injoignable, accès refusé à notre robot, lecture
+   * partielle. Le constat est « à revérifier », jamais une preuve que la page est cassée.
+   */
+  inconclusive?: true;
 }
 
 export interface PreflightSummary {
@@ -33,11 +39,21 @@ export interface PreflightSummary {
 }
 
 export interface PreflightReport {
+  /** Adresse réellement lue (préversion ou production). */
   url: string;
+  /** Adresse de production attendue ; présente seulement si le contrôle a porté sur une préversion. */
+  publicUrl?: string;
   /** Instant ISO 8601 de la vérification. */
   checkedAt: string;
   /** Vrai si aucun contrôle n'est en statut « error ». */
   passed: boolean;
+  /**
+   * Vrai si `passed` est faux UNIQUEMENT parce que la page n'a pas pu être lue (site injoignable, 5xx passager). Trois états :
+   *  - `passed` : rien de bloquant ;
+   *  - `!passed && inconclusive` : à retenter plus tard, ce n'est ni un feu vert ni une page cassée ;
+   *  - `!passed && !inconclusive` : défaut constaté.
+   */
+  inconclusive: boolean;
   httpStatus: number | null;
   checks: PreflightCheckResult[];
   summary: PreflightSummary;
@@ -62,10 +78,28 @@ export interface BlockerItem {
   message: string;
   pageUrl?: string;
   ignoredByFix?: boolean;
+  /** Le contrôle n'a pas pu conclure (voir `PreflightCheckResult.inconclusive`). */
+  inconclusive?: true;
+  /** Date du constat (ISO 8601) : fin de l'audit, ou relevé d'originalité. */
+  observedAt?: string;
+}
+
+/** Audit sur lequel reposent les constats `audit_issue` et `structured_issue`. */
+export interface BlockersAuditInfo {
+  /** Fin de l'audit (ISO 8601) ; à défaut, son début. */
+  date: string;
+  ageDays: number;
+  /** Audit trop ancien : ses constats ne bloquent plus, ils sont classés en avertissements. */
+  stale: boolean;
 }
 
 export interface PublicationBlockersReport {
+  /** Vrai dès qu'il reste un élément dans `blockers`, y compris non conclu : ne jamais fusionner quand `blocked` est vrai. */
   blocked: boolean;
+  /** Vrai si tous les blocages sont non conclus (site injoignable) : retenter plus tard au lieu de refuser la pull request. */
+  inconclusive?: boolean;
+  /** Dernier audit exploitable du site ; absent s'il n'y en a pas. */
+  audit?: BlockersAuditInfo;
   blockers: BlockerItem[];
   warnings: BlockerItem[];
   resolvedByPr: BlockerItem[];

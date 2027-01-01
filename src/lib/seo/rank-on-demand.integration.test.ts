@@ -133,7 +133,7 @@ describe("requestOnDemandRanks : cas nominal", () => {
       { keywordId: "k2", query: "agence web" },
       { keywordId: "k3", query: "mot trois" },
     ]);
-    expect(res.message).toBe("3 relevé(s) lancé(s) (≈ 0,020 $). Résultat dans quelques minutes.");
+    expect(res.message).toBe("3 relevé(s) lancé(s) (≈ 0,02 $). Résultat dans quelques minutes.");
     expect(res.budget).toMatchObject({ month: "2026-10", capUsd: 50, paused: false });
 
     expect(fake.calls.taskPost).toBe(1);
@@ -529,7 +529,7 @@ describe("requestOnDemandRanks : plusieurs appareils", () => {
     expect(res.accepted.map((a) => [a.keywordId, a.device])).toEqual([
       ["k1", "desktop"], ["k1", "mobile"], ["k2", "desktop"], ["k2", "mobile"], ["k3", "desktop"], ["k3", "mobile"],
     ]);
-    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,040 $.");
+    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,04 $.");
     expect(fake.calls).toEqual({ taskPost: 0, tasksReady: 0, taskGet: 0 });
     expect(await markers()).toHaveLength(0);
     expect(await events()).toHaveLength(0);

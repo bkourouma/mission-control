@@ -1,20 +1,14 @@
 import { estimateSerpTasksCost } from "@/lib/dataforseo/config";
-import { formatUsdNumber } from "@/lib/format-usd";
+import { formatUsd } from "@/lib/format-usd";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import type { KeywordOption, RefusalReason, ReleveRun, RelevesState, WeeklyStatus } from "@/lib/seo/rank-releve-types";
 
 /** Fonctions pures de l'écran « Relever maintenant » et de l'état des relevés (aucun accès réseau ni DOM). */
 
-const NBSP = " ";
-
-/** Montant en dollars, format français : au moins 2 décimales, jusqu'à 3, 4 sous 0,01 $ (0,0066 $ ; 0,018 $ ; 42,31 $ ; 50,00 $). */
-export function formatUsd(value: number): string {
-  const v = Number.isFinite(value) ? value : 0;
-  return `${formatUsdNumber(v, 2)}${NBSP}$`;
-}
+export { formatUsd };
 
 /** Comme `formatUsd`, mais sans « ,00 » pour un montant rond (plafond : « 50 $ »). */
-export function formatUsdCompact(value: number): string {
+export function formatUsdCompact(value: number | null | undefined): string {
   const text = formatUsd(value);
   return Number.isInteger(value) ? text.replace(",00", "") : text;
 }

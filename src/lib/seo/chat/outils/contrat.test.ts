@@ -194,7 +194,7 @@ describe("outil d'écriture d'exemple", () => {
     expect(fauxLanceur.lancer).not.toHaveBeenCalled();
     const attente = attentePourModele(lancerActionExemple.nom, evaluation);
     expect(attente).toContain("n'a PAS été exécuté");
-    expect(attente).toContain("0,120 $");
+    expect(attente).toContain("0,12 $");
 
     // Étape 2 : l'utilisateur confirme ; le serveur exécute le JSON stocké, jamais des entrées régénérées.
     const stocke = analyse.json;
@@ -421,11 +421,11 @@ describe("lancerOutil", () => {
   it("plafond dépassé : signalé sans masquer le résultat", async () => {
     const resultat = await lancerOutil(outilQuiRenvoie({ lignes: 3 }, 0.3), {}, contexte({ plafondConfirmeUsd: 0.12 }), { tag: TAG });
     expect(resultat).toMatchObject({ ok: true, coutReelUsd: 0.3, plafondDepasse: true });
-    expect(resultat.alerte).toContain("0,300 $");
-    expect(resultat.alerte).toContain("0,120 $");
+    expect(resultat.alerte).toContain("0,30 $");
+    expect(resultat.alerte).toContain("0,12 $");
     expect(resultat.texteModele).toContain('{"lignes":3}');
     const note = resultat.texteModele.slice(resultat.texteModele.indexOf(FIN) + FIN.length);
-    expect(note).toContain("Note du serveur : Le coût réel (0,300 $) dépasse le plafond accepté");
+    expect(note).toContain("Note du serveur : Le coût réel (0,30 $) dépasse le plafond accepté");
 
     const sansPlafond = await lancerOutil(outilQuiRenvoie({}, 0.01), {}, contexte());
     expect(sansPlafond).toMatchObject({ plafondDepasse: true });

@@ -75,8 +75,34 @@ async function seed() {
   ]);
   await seedSite("r2", ["intrus"], [["intrus", "2026-09-21", 1], ["intrus", "2026-08-31", 1]]);
   await seedSite("r3", ["sans-releve"], []);
+  // Rupture de méthode du 28/12/2026 : relevés de part et d'autre, puis seulement après.
+  await seedSite("r5", ["k1"], [["k1", "2026-12-21", 9], ["k1", "2026-12-28", 4], ["k1", "2027-01-04", 3], ["k1", "2027-01-11", 2]]);
   await db.prisma.site.create({ data: { id: "r4", name: "r4", domain: "r4.com", scopeValue: "r4.com" } });
 }
+
+describe("rupture de méthode du 28/12/2026", () => {
+  const notes = async (period: { start: string; end: string }) => {
+    const now = new Date("2027-01-20T09:00:00");
+    const out: Array<string | null> = [];
+    for (const block of [
+      { type: "metric", measure: "avg_position", compare: true },
+      { type: "line", measures: ["avg_position"], compare: true },
+      { type: "table", measures: ["avg_position", "improved"], dimension: "keyword", limit: 10, sortDir: "asc" },
+    ]) {
+      const b = await ranks.resolveRanksBlock({ id: "b1", source: "ranks", period: "report", ...block } as unknown as DataBlock, { siteId: "r5", period, now });
+      out.push("note" in b ? b.note : null);
+    }
+    return out;
+  };
+
+  it("périodes à cheval : note sous les variations", async () => {
+    for (const note of await notes({ start: "2026-12-28", end: "2027-01-03" })) expect(note).toContain("deux méthodes différentes");
+  });
+
+  it("après la rupture : aucune note", async () => {
+    for (const note of await notes({ start: "2027-01-11", end: "2027-01-17" })) expect(note ?? "").not.toContain("méthodes");
+  });
+});
 
 describe("nombre", () => {
   it("dernier relevé de la période, comparé au dernier relevé de la période précédente", async () => {

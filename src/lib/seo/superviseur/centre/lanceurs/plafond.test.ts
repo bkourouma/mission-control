@@ -21,8 +21,8 @@ describe("depassePlafond (fail-closed)", () => {
 
 describe("formatUsd", () => {
   it("formate en français et n'affiche jamais NaN", () => {
-    expect(formatUsd(0.12)).toBe("0,120 $");
-    expect(formatUsd(Number.NaN)).toBe("montant invalide");
-    expect(formatUsd(null)).toBe("montant invalide");
+    expect(formatUsd(0.12)).toBe("0,12 $");
+    expect(formatUsd(Number.NaN)).toBe("montant inconnu");
+    expect(formatUsd(null)).toBe("montant inconnu");
   });
 });

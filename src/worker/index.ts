@@ -276,6 +276,7 @@ async function rankTick() {
     const r = await collectRanks({ client });
     if (r.ingested) log(`🔎 ${r.ingested} relevé(s) de position enregistré(s)`);
     if (r.posted) log(`📤 ${r.posted} relevé(s) de position demandé(s) à DataForSEO (semaine du ${r.weekStart})`);
+    if (r.confirmationsPosted) log(`🔁 ${r.confirmationsPosted} confirmation(s) de position (:cf) demandée(s) à DataForSEO`);
     if (r.uncertain) log(`⚠ ${r.uncertain} relevé(s) de position à la création incertaine : retrouvés au prochain passage`);
     if (r.failed) log(`✗ ${r.failed} relevé(s) de position refusé(s) par DataForSEO`);
     if (r.state === "paused") log("⏸ Relevés de position en pause : plafond mensuel DataForSEO atteint");

@@ -673,4 +673,86 @@ describe("fraîcheur et autre appareil (affichage honnête des positions)", () =
     expect(row).toMatchObject({ checkedAt: MOBILE_AT.toISOString(), ageDays: 2, stale: false });
     expect(row?.otherDevice).toMatchObject({ device: "desktop", checked: true });
   });
+
+  it("exclut les lignes status = ERREUR des requêtes Positions/Bloc et expose status/confirmStatus pour SUSPECT", async () => {
+    const site = await addSite("Qualite");
+    await db.prisma.seoKeyword.createMany({
+      data: [
+        { id: "q-ok", siteId: site.id, seoSiteId: site.id, siteDomain: "qualite.com", query: "mot ok", status: "TRACKED" },
+        { id: "q-err", siteId: site.id, seoSiteId: site.id, siteDomain: "qualite.com", query: "mot erreur", status: "TRACKED" },
+        { id: "q-sus", siteId: site.id, seoSiteId: site.id, siteDomain: "qualite.com", query: "mot suspect", status: "TRACKED" },
+      ],
+    });
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        { siteId: site.id, keywordId: "q-ok", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: 2, url: "https://qualite.com/ok", status: "OK", confirmStatus: "NONE" },
+        { siteId: site.id, keywordId: "q-err", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: null, url: null, status: "ERREUR", statusReason: "empty_serp", confirmStatus: "PENDING" },
+        { siteId: site.id, keywordId: "q-sus", device: "mobile", locationCode: 2384, languageCode: "fr", weekStart: LAST_WEEK, position: null, url: null, status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING" },
+      ],
+    });
+
+    const ctx = (await q.loadRankContext(site.id, new URLSearchParams(), NOW))!;
+    const ds = await q.loadRankDataset(ctx);
+    expect(ds.points.map((p) => p.keywordId).sort()).toEqual(["q-ok", "q-sus"]);
+    expect(ds.points.find((p) => p.keywordId === "q-sus")).toMatchObject({ status: "SUSPECT", confirmStatus: "PENDING" });
+
+    const overview = await q.loadOverviewView(ctx);
+    expect(overview.rows.find((r) => r.keywordId === "q-err")).toMatchObject({ checked: false, position: null });
+    expect(overview.rows.find((r) => r.keywordId === "q-sus")).toMatchObject({ checked: true, position: null, status: "SUSPECT", confirmStatus: "PENDING" });
+    expect(overview.rows.find((r) => r.keywordId === "q-ok")).toMatchObject({ checked: true, position: 2, status: "OK", confirmStatus: "NONE" });
+
+    const block = (await q.loadSiteRankBlocks([site.id], NOW)).get(site.id)!;
+    // q-err est exclu : 2 relevés retenus (q-ok et q-sus), position observée moyenne = 2
+    expect(block).toMatchObject({ checkedKeywords: 2, observedAveragePosition: 2 });
+  });
+
+  it("loadCannibalizationView exploite ownUrls lu en base (double classement intra-SERP sur une seule semaine)", async () => {
+    const site = await addSite("IntraSerp");
+    await db.prisma.seoKeyword.createMany({
+      data: [
+        { id: "c-multi", siteId: site.id, seoSiteId: site.id, siteDomain: "intraserp.com", query: "gestion locative", status: "TRACKED", page: "/gestion-locative" },
+        { id: "c-seul", siteId: site.id, seoSiteId: site.id, siteDomain: "intraserp.com", query: "syndic", status: "TRACKED", page: "/syndic" },
+      ],
+    });
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        {
+          siteId: site.id,
+          keywordId: "c-multi",
+          device: "mobile",
+          locationCode: 2384,
+          languageCode: "fr",
+          weekStart: LAST_WEEK,
+          position: 3,
+          url: "https://intraserp.com/logiciel-immobilier",
+          ownUrls: JSON.stringify([
+            [3, "https://intraserp.com/logiciel-immobilier"],
+            [12, "https://intraserp.com/gestion-locative"],
+          ]),
+        },
+        {
+          siteId: site.id,
+          keywordId: "c-seul",
+          device: "mobile",
+          locationCode: 2384,
+          languageCode: "fr",
+          weekStart: LAST_WEEK,
+          position: 2,
+          url: "https://intraserp.com/syndic",
+          ownUrls: JSON.stringify([[2, "https://intraserp.com/syndic"]]),
+        },
+      ],
+    });
+
+    const ctx = (await q.loadRankContext(site.id, new URLSearchParams(), NOW))!;
+    const view = await q.loadCannibalizationView(ctx);
+    expect(view.rankedKeywords).toBe(2);
+    expect(view.healthPct).toBe(50);
+    expect(view.cannibalized).toHaveLength(1);
+    expect(view.cannibalized[0]).toMatchObject({ keywordId: "c-multi", query: "gestion locative", position: 3, targetPage: "/gestion-locative" });
+    expect(view.cannibalized[0]!.urls.map((u) => [u.url, u.bestPosition, u.current])).toEqual([
+      ["https://intraserp.com/logiciel-immobilier", 3, true],
+      ["https://intraserp.com/gestion-locative", 12, false],
+    ]);
+  });
 });

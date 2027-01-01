@@ -318,6 +318,10 @@ describe("serp.getTask et analyse", () => {
       features: [],
       featureDomains: {},
       totalResults: 0,
+      statusCode: 40102,
+      resolvedOrganicCount: 0,
+      gotoCount: 0,
+      gotoRatio: 0,
     });
   });
 
@@ -370,11 +374,41 @@ describe("serp.getTask et analyse", () => {
     const parsed = await client.serp.getTask("goto-1");
     expect(parsed.organic[0]).toMatchObject({ rank: 2, domain: "immotopia.cloud", url: null });
     expect(parsed.organic[1]).toMatchObject({ rank: 4, domain: "cliniquepro.ci", url: "https://cliniquepro.ci/blog" });
+    expect(parsed.resolvedOrganicCount).toBe(2);
+    expect(parsed.gotoCount).toBe(1);
+    expect(parsed.gotoRatio).toBeCloseTo(0.5, 6);
     expect(findOwnRank(parsed, "immotopia.cloud")).toEqual({ rank: 2, url: null });
     expect(toRankResults(parsed)).toEqual([
       [2, "immotopia.cloud"],
       [4, "cliniquepro.ci", "https://cliniquepro.ci/blog"],
     ]);
+  });
+
+  it("compteurs qualité : resolvedOrganicCount exclut les noms sans TLD et google.com, gotoRatio mesure les /goto non résolus", async () => {
+    const t = mockTransport(() =>
+      envelope([
+        {
+          id: "quality-1",
+          status_code: 20000,
+          result: [
+            {
+              items: [
+                { type: "organic", rank_group: 1, domain: "immotopia.cloud", url: "https://immotopia.cloud/syndic", title: "ImmoTopia" },
+                { type: "organic", rank_group: 2, domain: "google.com", url: "https://www.google.com/goto?url=CAES1", website_name: "ZenAPI", title: "ZenAPI" },
+                { type: "organic", rank_group: 3, domain: "google.com", url: "https://www.google.com/goto?url=CAES2", breadcrumb: "https://blocimo.ci › app", title: "Blocimo" },
+                { type: "organic", rank_group: 4, domain: "google.com", url: "https://www.google.com/goto?url=CAES3", title: "Inconnu" },
+              ],
+            },
+          ],
+        },
+      ]),
+    );
+    const { client } = makeClient(t);
+    const parsed = await client.serp.getTask("quality-1");
+    // Item 1 (immotopia.cloud) et item 3 (blocimo.ci via breadcrumb) ont un domaine TLD valide ; item 2 ("ZenAPI" sans TLD) et item 4 ("") non.
+    expect(parsed.resolvedOrganicCount).toBe(2);
+    expect(parsed.gotoCount).toBe(3);
+    expect(parsed.gotoRatio).toBeCloseTo(0.75, 6);
   });
 });
 

@@ -110,6 +110,46 @@ describe("weeklyIndicators", () => {
     expect(weeklyIndicators(ds)[0].checked).toBe(1);
     expect(weeklyIndicators(makeDataset({ keywords: [{ id: "a" }], points: [] }))).toEqual([]);
   });
+
+  it("exclut les relevés status = ERREUR des moyennes, visibilité, variations et séries, et expose status/confirmStatus sur OverviewRow", () => {
+    const base = makeDataset({
+      keywords: [{ id: "a", volume: 1000 }, { id: "b", volume: 1000 }],
+      points: [
+        ["a", "2026-10-12", 2],
+        ["b", "2026-10-12", 4],
+        ["a", "2026-10-19", 2],
+        ["b", "2026-10-19", null],
+      ],
+    });
+    const withError = {
+      ...base,
+      points: base.points.map((p) =>
+        p.keywordId === "b" && p.weekStart === "2026-10-19"
+          ? { ...p, status: "ERREUR" as const, confirmStatus: "PENDING" as const }
+          : { ...p, status: "OK" as const, confirmStatus: "NONE" as const },
+      ),
+    };
+    const weekly = weeklyIndicators(withError);
+    // Semaine du 19 : seul « a » (pos 2) compte, le relevé ERREUR de « b » est exclu !
+    expect(weekly[1]).toMatchObject({ week: "2026-10-19", checked: 1, ranked: 1, observedAveragePosition: 2 });
+
+    const landscape = buildLandscapeView(withError);
+    // « b » retombe sur son dernier relevé OK dans la période (10-12, pos 4) -> aucun faux unrankedCount dû à ERREUR !
+    expect(landscape.unrankedCount).toBe(0);
+    expect(landscape.observedAveragePosition).toBe(3);
+
+    const withSuspect = {
+      ...base,
+      points: base.points.map((p) =>
+        p.keywordId === "b" && p.weekStart === "2026-10-19"
+          ? { ...p, status: "SUSPECT" as const, confirmStatus: "PENDING" as const }
+          : { ...p, status: "OK" as const, confirmStatus: "NONE" as const },
+      ),
+    };
+    const overview = buildOverviewView(withSuspect, new Map(), { proposals: [] });
+    expect(overview.rows.find((r) => r.keywordId === "b")).toMatchObject({ status: "SUSPECT", confirmStatus: "PENDING" });
+    expect(overview.rows.find((r) => r.keywordId === "a")).toMatchObject({ status: "OK", confirmStatus: "NONE" });
+  });
 });
 
 describe("buildLandscapeView", () => {
@@ -347,6 +387,42 @@ describe("buildCannibalizationView", () => {
     );
     expect(v.cannibalized).toEqual([]);
     expect(v.healthPct).toBe(100);
+  });
+
+  it("détecte le double classement intra-SERP via ownUrls (même sur une seule semaine, sans alternance temporelle)", () => {
+    const base = makeDataset({
+      keywords: [
+        { id: "co", volume: 500, target: "/cible" },
+        { id: "ok", volume: 300, target: "/seule" },
+      ],
+      points: [
+        ["co", "2026-10-19", 3, "https://exemple.com/generique"],
+        ["ok", "2026-10-19", 2, "https://exemple.com/seule"],
+      ],
+    });
+    base.points[0] = {
+      ...base.points[0],
+      ownUrls: [
+        [3, "/generique"],
+        [12, "/cible"],
+      ],
+    };
+    base.points[1] = {
+      ...base.points[1],
+      ownUrls: [
+        [2, "https://www.exemple.com/seule/"], // même URL normalisée que p.url -> pas de fausse cannibalisation
+      ],
+    };
+    const v = buildCannibalizationView(base);
+    expect(v.rankedKeywords).toBe(2);
+    expect(v.healthPct).toBe(50);
+    expect(v.cannibalized).toHaveLength(1);
+    const co = v.cannibalized[0];
+    expect(co).toMatchObject({ keywordId: "co", position: 3, targetPage: "/cible" });
+    expect(co.urls.map((u) => [u.url, u.bestPosition, u.weeks, u.current])).toEqual([
+      ["https://exemple.com/generique", 3, 1, true],
+      ["/cible", 12, 1, false],
+    ]);
   });
 });
 

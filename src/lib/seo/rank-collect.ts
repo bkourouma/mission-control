@@ -1,16 +1,24 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { DataForSeoApiError, DataForSeoCapReachedError } from "@/lib/dataforseo/errors";
-import { isDataForSeoConfigured, type EnvLike } from "@/lib/dataforseo/config";
-import { languageCodeFor } from "@/lib/dataforseo/locations";
+import { estimateSerpTasksCost, isDataForSeoConfigured, roundUsd, type EnvLike } from "@/lib/dataforseo/config";
+import { languageCodeFor, seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { getSpendStatus, monthKey } from "@/lib/dataforseo/spend";
 import { createPrismaSpendLedger, type PrismaLike } from "@/lib/dataforseo/spend-prisma";
 import type { DataForSeoClient, SerpTaskInput } from "@/lib/dataforseo/client";
+import { shiftDays } from "@/lib/seo/period";
 import {
   baseRankTag,
   buildRankData,
+  buildRankTag,
+  classifySerpCheck,
+  CONFIRM_BUDGET_RESERVE_USD,
+  CONFIRM_MIN_DELAY_MS,
   expandCombinations,
+  maxConfirmPerSiteWeek,
   parseRankTag,
   rankKeyString,
+  SUSPECT_RECENT_WINDOW_DAYS,
+  type BurstContext,
   type PlanKeyword,
   type PlanSite,
   type PlannedTask,
@@ -20,28 +28,42 @@ import { enregistrerChangementPageMeilleurEffort } from "@/lib/seo/ranked-page-c
 import { creerCacheTop10, enregistrerTop10MeilleurEffort, preparerTop10 } from "@/lib/seo/serp-historique/enregistrement";
 import { loadOpenWeeklyFailures, pruneRankEvents, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
-import { ON_DEMAND_TAG_SUFFIX, type FailureSource } from "@/lib/seo/rank-releve-types";
-import { RANK_DEPTH, weekStartOf, type IsoDay, type SpendStatus } from "@/lib/seo/rank-types";
+import { CONFIRM_TAG_SUFFIX, ON_DEMAND_TAG_SUFFIX, RANK_EVENT_RETENTION_DAYS, type FailureSource } from "@/lib/seo/rank-releve-types";
+import { parseTags, RANK_DEPTH, weekStartOf, type IsoDay, type RankDevice, type SpendStatus } from "@/lib/seo/rank-types";
 
-export { baseRankTag, buildRankTag, parseRankTag } from "@/lib/seo/rank-collect-logic";
+export {
+  baseRankTag,
+  buildRankTag,
+  classifySerpCheck,
+  CONFIRM_BUDGET_RESERVE_USD,
+  CONFIRM_MAX_PER_SITE_WEEK,
+  CONFIRM_MIN_DELAY_MS,
+  CONFIRM_SITE_WEEK_RATIO,
+  maxConfirmPerSiteWeek,
+  ownUrlsInScope,
+  parseRankTag,
+} from "@/lib/seo/rank-collect-logic";
 export type { RankKey } from "@/lib/seo/rank-collect-logic";
 
 /**
  * Collecte hebdomadaire des positions (DataForSEO, file standard, top 100, ordinateur + mobile).
  *
- * Protocole sans migration : l'état des tâches en cours est un MARQUEUR dans `DataForSeoSpend` (service « serp_pending »,
- * coût 0, `taskId` = étiquette du relevé). Un marqueur est écrit AVANT l'envoi d'un paquet et retiré quand le relevé est
- * écrit (ou la tâche refusée). Tant qu'un marqueur ou un relevé existe pour une combinaison, elle n'est pas replanifiée :
- * une tâche postée (donc facturée) n'est ni perdue ni payée deux fois. `SeoRankCheck` ne contient jamais de ligne « en attente ».
+ * Protocole : l'état des tâches en cours est un MARQUEUR dans `DataForSeoSpend` (service « serp_pending », coût 0, `taskId` = étiquette
+ * du relevé). Un marqueur est écrit AVANT l'envoi d'un paquet et retiré dans la même transaction Prisma que l'écriture de `SeoRankCheck`
+ * (ou au refus). Les relevés `SUSPECT` ou `ERREUR` éligibles sont persistés atomiquement avec `confirmStatus = "PENDING"` puis confirmés
+ * une seule fois via `:cf` sous les 5 garde-fous de `scheduleConfirmations`.
  */
 
 /** Service des marqueurs « tâche en cours » dans DataForSeoSpend. */
 export const PENDING_SERVICE = "serp_pending";
-/** Un marqueur plus vieux est considéré perdu : la combinaison redevient planifiable. */
+/** Service des traces de tentatives `:cf` envoyées dans DataForSeoSpend (coût 0, empêche toute 2e confirmation même après redémarrage). */
+export const CONFIRM_SENT_SERVICE = "serp_confirm_sent";
+/** Un marqueur plus vieux est considéré perdu : la combinaison redevient planifiable (ou la confirmation passe EXPIRED). */
 export const PENDING_MAX_AGE_MS = 24 * 3_600_000;
 /** Après un refus individuel de DataForSEO, la combinaison n'est pas redemandée avant ce délai (dans ce processus). */
 export const COOLDOWN_MS = 6 * 3_600_000;
 export const DEFAULT_MAX_TASKS = 2000;
+const DEFAULT_PRIORITY_TAG = "prioritaire";
 const POST_BATCH = 100;
 const INGEST_MAX = 1000;
 const INGEST_CONCURRENCY = 5;
@@ -74,6 +96,10 @@ export interface CollectReport {
   /** Mots-clés suivis dont le pays est inconnu (aucun lieu : non relevés). */
   skippedNoLocation: number;
   capReached: boolean;
+  /** Confirmations `:cf` envoyées pendant ce passage. */
+  confirmationsPosted?: number;
+  /** Confirmations `:cf` passées `UNCONFIRMED_CAP` faute de quota hebdo site ou de réserve budgétaire (5 USD). */
+  confirmationsCapped?: number;
   /** Message français, sans identifiant. */
   error?: string;
 }
@@ -96,6 +122,7 @@ const LIST_READ_MESSAGE = "La liste des relevés prêts n'a pas pu être lue che
 const SEND_INTERRUPTED_MESSAGE = "L'envoi des relevés a été interrompu : leur création est incertaine, ils seront retrouvés au prochain passage.";
 const EXPIRED_MESSAGE = "Le relevé n'est pas revenu de DataForSEO au bout de 24 h ; il sera redemandé.";
 const EXPIRED_ON_DEMAND_MESSAGE = "Le relevé à la demande n'est pas revenu de DataForSEO au bout de 24 h.";
+const EXPIRED_CONFIRM_MESSAGE = "La confirmation du relevé n'est pas revenue de DataForSEO au bout de 24 h.";
 const DEDUPE_WEEKLY_MS = 6 * 3_600_000;
 const DEDUPE_ON_DEMAND_MS = 15 * 60_000;
 
@@ -113,14 +140,14 @@ async function logFailure(
   }
 }
 
-async function deleteMarkers(db: PrismaClient, tags: string[]): Promise<void> {
+async function deleteMarkers(db: PrismaClient, tags: string[], service: string = PENDING_SERVICE): Promise<void> {
   for (const part of chunk(tags, IN_CHUNK)) {
-    if (part.length > 0) await db.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: { in: part } } });
+    if (part.length > 0) await db.dataForSeoSpend.deleteMany({ where: { service, taskId: { in: part } } });
   }
 }
 
 // ─────────────────────────────────────────────────────────────
-// 2. Ingestion
+// 2. Ingestion (transaction atomique & écriture non destructive)
 // ─────────────────────────────────────────────────────────────
 
 async function ingest(db: PrismaClient, client: DataForSeoClient, report: CollectReport, now: Date): Promise<void> {
@@ -145,8 +172,13 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     const rows = await db.seoRankCheck.findMany({ where: { taskId: { in: part } }, select: { taskId: true } });
     for (const row of rows) if (row.taskId) known.add(row.taskId);
   }
-  // Tâche à la demande déjà écrite (arrêt entre l'écriture et le retrait du marqueur) : le marqueur n'a plus d'objet.
-  await deleteMarkers(db, [...ours.values()].filter((t) => known.has(t.id) && t.tag.endsWith(ON_DEMAND_TAG_SUFFIX)).map((t) => t.tag));
+  // Tâche à la demande ou de confirmation déjà écrite (arrêt entre l'écriture et le retrait du marqueur) : le marqueur n'a plus d'objet.
+  await deleteMarkers(
+    db,
+    [...ours.values()]
+      .filter((t) => known.has(t.id) && (t.tag.endsWith(ON_DEMAND_TAG_SUFFIX) || t.tag.endsWith(CONFIRM_TAG_SUFFIX)))
+      .map((t) => t.tag),
+  );
   // Une seule tâche par combinaison et par tour (les doublons éventuels passent au tour suivant).
   const seenTags = new Set<string>();
   const todo: Array<{ id: string; tag: string }> = [];
@@ -185,6 +217,28 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       },
     });
     for (const row of rows) keywords.set(row.id, row);
+  }
+
+  const priorityTagCache = new Map<string, Promise<string>>();
+  function getPriorityTag(siteId: string): Promise<string> {
+    let p = priorityTagCache.get(siteId);
+    if (!p) {
+      p = db.seoSiteAlertSettings
+        .findUnique({ where: { siteId }, select: { priorityTag: true } })
+        .then((row) => row?.priorityTag?.trim().toLowerCase() || DEFAULT_PRIORITY_TAG)
+        .catch(() => DEFAULT_PRIORITY_TAG);
+      priorityTagCache.set(siteId, p);
+    }
+    return p;
+  }
+
+  // Les lectures réseau `getTask` sont parallèles (INGEST_CONCURRENCY), les écritures SQLite atomiques sont sérialisées :
+  // évite toute contention SQLite et garantit la cohérence de la détection d'effet « salve » dans le même lot.
+  let writeChain: Promise<unknown> = Promise.resolve();
+  function serializeWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const run = writeChain.then(fn, fn);
+    writeChain = run.catch(() => undefined);
+    return run;
   }
 
   const cacheTop10 = creerCacheTop10();
@@ -230,17 +284,161 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       const place = site ? resolveKeywordPlace(keyword, site) : null;
       const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || (site ? languageCodeFor(site.language) : "fr"));
       const { languageCode, ...rest } = buildRankData(parsed, rankSite, task.id, fallbackLanguage);
+      const priorityTag = site ? await getPriorityTag(site.id) : DEFAULT_PRIORITY_TAG;
+      const isPriority = parseTags(keyword.tags).includes(priorityTag);
+
       // Top 10 Google : la position précédente est lue AVANT que l'écriture ci-dessous ne remplace la ligne de la semaine (jamais bloquant).
       const planTop10 = await preparerTop10(db, { cache: cacheTop10, site, keywordId: key.keywordId, tags: keyword.tags, device: key.device, locationCode: key.locationCode });
-      await db.seoRankCheck.upsert({
-        where: { keywordId_device_locationCode_weekStart: { keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart } },
-        create: { siteId: site?.id ?? null, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart, languageCode, ...rest },
-        update: { siteId: site?.id ?? null, languageCode, ...rest },
-      });
-      // Changement de page classée (URL différente du relevé précédent) : daté ici, jamais bloquant (l'enveloppe ne lève pas).
-      if (site) await enregistrerChangementPageMeilleurEffort(db, { siteId: site.id, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode });
+
+      const { written, cls } = await serializeWrite(() =>
+        db.$transaction(async (tx) => {
+          const existing = await tx.seoRankCheck.findUnique({
+            where: {
+              keywordId_device_locationCode_weekStart: {
+                keywordId: key.keywordId,
+                device: key.device,
+                locationCode: key.locationCode,
+                weekStart: key.weekStart,
+              },
+            },
+            select: { id: true, status: true, position: true, checkedAt: true, weekStart: true, confirmStatus: true },
+          });
+
+          let previousOk: { position: number | null; checkedAt: Date | null; weekStart: IsoDay } | null = null;
+          if (!key.confirm && existing && existing.status === "OK" && existing.position !== null) {
+            previousOk = { position: existing.position, checkedAt: existing.checkedAt, weekStart: existing.weekStart };
+          } else {
+            const prev = await tx.seoRankCheck.findFirst({
+              where: {
+                keywordId: key.keywordId,
+                device: key.device,
+                locationCode: key.locationCode,
+                weekStart: { lt: key.weekStart },
+                status: "OK",
+              },
+              orderBy: { weekStart: "desc" },
+              select: { position: true, checkedAt: true, weekStart: true },
+            });
+            if (prev) previousOk = prev;
+          }
+
+          let burst: BurstContext | null = null;
+          let siblingOkNullIds: number[] = [];
+          if (!key.confirm && rest.position === null && site) {
+            const minPrevWeek = shiftDays(key.weekStart, -SUSPECT_RECENT_WINDOW_DAYS);
+            const prevWeekAgg = await tx.seoRankCheck.aggregate({
+              where: {
+                siteId: site.id,
+                device: key.device,
+                weekStart: { lt: key.weekStart, gte: minPrevWeek },
+                status: "OK",
+                position: { not: null },
+              },
+              _max: { weekStart: true },
+            });
+            const prevWeek = prevWeekAgg._max.weekStart;
+            if (prevWeek) {
+              const prevRanked = await tx.seoRankCheck.findMany({
+                where: {
+                  siteId: site.id,
+                  device: key.device,
+                  weekStart: prevWeek,
+                  status: "OK",
+                  position: { not: null },
+                },
+                select: { keywordId: true },
+              });
+              const prevRankedIds = [...new Set(prevRanked.map((r) => r.keywordId))];
+              if (prevRankedIds.length > 0 && prevRankedIds.includes(key.keywordId)) {
+                const currentNulls = await tx.seoRankCheck.findMany({
+                  where: {
+                    siteId: site.id,
+                    device: key.device,
+                    weekStart: key.weekStart,
+                    keywordId: { in: prevRankedIds },
+                    position: null,
+                  },
+                  select: { id: true, keywordId: true, status: true, confirmStatus: true },
+                });
+                const nullKeywordIds = new Set(currentNulls.map((r) => r.keywordId));
+                nullKeywordIds.add(key.keywordId);
+                burst = {
+                  droppedToNullCount: nullKeywordIds.size,
+                  previousRankedCount: prevRankedIds.length,
+                };
+                siblingOkNullIds = currentNulls
+                  .filter((r) => r.keywordId !== key.keywordId && r.status === "OK" && r.confirmStatus === "NONE")
+                  .map((r) => r.id);
+              }
+            }
+          }
+
+          const classification = classifySerpCheck({
+            parsed,
+            position: rest.position,
+            url: rest.url,
+            previousOk,
+            now,
+            isPriority,
+            burst,
+            isConfirmation: key.confirm === true,
+          });
+
+          // Non-écrasement : une ingestion classée ERREUR ou SUSPECT ne remplace JAMAIS une ligne déjà OK de la même semaine.
+          const preserveExistingOk = existing !== null && existing.status === "OK" && classification.status !== "OK";
+          let didWrite = false;
+          if (!preserveExistingOk) {
+            const payload = {
+              siteId: site?.id ?? null,
+              languageCode,
+              ...rest,
+              status: classification.status,
+              statusReason: classification.statusReason,
+              organicCount: classification.organicCount,
+              confirmStatus: classification.confirmStatus,
+              confirmedAt: classification.confirmedAt,
+            };
+            await tx.seoRankCheck.upsert({
+              where: {
+                keywordId_device_locationCode_weekStart: {
+                  keywordId: key.keywordId,
+                  device: key.device,
+                  locationCode: key.locationCode,
+                  weekStart: key.weekStart,
+                },
+              },
+              create: {
+                keywordId: key.keywordId,
+                device: key.device,
+                locationCode: key.locationCode,
+                weekStart: key.weekStart,
+                ...payload,
+              },
+              update: payload,
+            });
+            didWrite = true;
+            if (!key.confirm && classification.statusReason === "burst_drop" && siblingOkNullIds.length > 0) {
+              await tx.seoRankCheck.updateMany({
+                where: { id: { in: siblingOkNullIds }, status: "OK", confirmStatus: "NONE" },
+                data: { status: "SUSPECT", statusReason: "burst_drop", confirmStatus: "PENDING" },
+              });
+            }
+          }
+
+          // Retrait du marqueur dans la même transaction que l'écriture (et que `confirmStatus = PENDING`).
+          await tx.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: task.tag } });
+          return { written: didWrite, cls: classification };
+        }),
+      );
+
+      // Changement de page classée (URL différente du relevé précédent) : daté ici pour les relevés OK seulement, jamais bloquant.
+      if (site && written && cls.status === "OK") {
+        await enregistrerChangementPageMeilleurEffort(db, { siteId: site.id, keywordId: key.keywordId, device: key.device, locationCode: key.locationCode });
+      }
       // Top 10 Google de ce relevé, tiré de la réponse déjà payée : l'enveloppe ne lève jamais.
-      await enregistrerTop10MeilleurEffort(db, planTop10, { parsed, own: { position: rest.position, url: rest.url } });
+      if (written && cls.status !== "ERREUR") {
+        await enregistrerTop10MeilleurEffort(db, planTop10, { parsed, own: { position: rest.position, url: rest.url } });
+      }
       // Questions « Autres questions posées » : bonus gratuit tiré du relevé déjà payé, jamais bloquant (pas pour un relevé orphelin).
       if (site && parsed.paaQuestions && parsed.paaQuestions.length > 0) {
         // Une écriture par question : les relevés bureau et mobile sont ingérés en parallèle et peuvent se heurter sur la
@@ -262,7 +460,6 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
           }
         }
       }
-      await deleteMarkers(db, [task.tag]);
       report.ingested++;
       if (key.onDemand) {
         try {
@@ -281,9 +478,15 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
 // ─────────────────────────────────────────────────────────────
 
 async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
-  // (iii) Journal : purge au-delà de la durée de conservation.
+  // (iii) Journal et traces de confirmation : purge au-delà de la durée de conservation.
   try {
     await pruneRankEvents(db, now);
+    await db.dataForSeoSpend.deleteMany({
+      where: {
+        service: CONFIRM_SENT_SERVICE,
+        createdAt: { lt: new Date(now.getTime() - RANK_EVENT_RETENTION_DAYS * 86_400_000) },
+      },
+    });
   } catch {
     // sans conséquence
   }
@@ -291,7 +494,7 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
   const all = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true, createdAt: true } });
   if (all.length === 0) return;
 
-  // (i) Marqueurs périmés : un échec est journalisé avant de les retirer.
+  // (i) Marqueurs périmés : échec journalisé ; pour `:cf`, la ligne SeoRankCheck passe de PENDING à EXPIRED (jamais CONFIRMED).
   const expiredKeys = all.flatMap((m) => {
     const key = m.taskId && m.createdAt < cutoff ? parseRankTag(m.taskId) : null;
     return key ? [{ tag: m.taskId!, key }] : [];
@@ -303,12 +506,24 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
       for (const r of rows) siteOf.set(r.id, r.seoSiteId);
     }
     for (const e of expiredKeys) {
+      if (e.key.confirm) {
+        await db.seoRankCheck.updateMany({
+          where: {
+            keywordId: e.key.keywordId,
+            device: e.key.device,
+            locationCode: e.key.locationCode,
+            weekStart: e.key.weekStart,
+            confirmStatus: "PENDING",
+          },
+          data: { confirmStatus: "EXPIRED" },
+        });
+      }
       const onDemand = e.key.onDemand === true;
       await logFailure(db, now, {
         siteId: siteOf.get(e.key.keywordId) ?? null,
         tag: e.tag,
         source: "expired",
-        message: onDemand ? EXPIRED_ON_DEMAND_MESSAGE : EXPIRED_MESSAGE,
+        message: e.key.confirm ? EXPIRED_CONFIRM_MESSAGE : onDemand ? EXPIRED_ON_DEMAND_MESSAGE : EXPIRED_MESSAGE,
         onDemand,
       });
     }
@@ -333,9 +548,323 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
     });
     for (const r of rows) done.add(`${r.keywordId}|${r.device}|${r.locationCode}|${r.weekStart}`);
   }
-  // (ii) Un marqueur à la demande n'est jamais retiré parce qu'une ligne de la semaine existe : seule l'ingestion ou l'âge le retire.
-  const stale = valid.filter((v) => !v.key.onDemand && done.has(rankKeyString(v.key))).map((v) => v.tag);
+  // (ii) Un marqueur à la demande (:od) ou de confirmation (:cf) n'est jamais retiré parce qu'une ligne de la semaine existe : seule l'ingestion ou l'âge le retire.
+  const stale = valid.filter((v) => !v.key.onDemand && !v.key.confirm && done.has(rankKeyString(v.key))).map((v) => v.tag);
   await deleteMarkers(db, [...stale, ...malformed]);
+}
+
+// ─────────────────────────────────────────────────────────────
+// 4. Planification des confirmations automatiques bornées (`:cf`)
+// ─────────────────────────────────────────────────────────────
+
+export interface ScheduleConfirmationsOptions {
+  db: PrismaClient;
+  client: DataForSeoClient;
+  now: Date;
+  weekStart: IsoDay;
+  monthlyCapUsd?: number;
+}
+
+export interface ScheduleConfirmationsResult {
+  posted: number;
+  capped: number;
+  expired: number;
+  uncertain: number;
+  failed: number;
+}
+
+/**
+ * Planifie les confirmations `:cf` des relevés `SUSPECT` / `ERREUR` marqués `confirmStatus = "PENDING"` de la semaine courante,
+ * sous les 5 garde-fous stricts :
+ *  1. délai minimal 20 min (`CONFIRM_MIN_DELAY_MS`) après `checkedAt` ;
+ *  2. max 1 `:cf` par `(keywordId, device, locationCode, weekStart)` ;
+ *  3. plafond hebdo par site `min(15, max(1, ceil(0.2 * trackedKeywords)))` → surplus passé `UNCONFIRMED_CAP` ;
+ *  4. réserve budgétaire stricte `5 USD` (`remainingUsd - batchCostUsd >= 5` et `!spend.paused`) → sinon `UNCONFIRMED_CAP` ;
+ *  5. expiration 24 h gérée dans `cleanupMarkers` → `EXPIRED`.
+ */
+export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions): Promise<ScheduleConfirmationsResult> {
+  const { db, client, now, weekStart, monthlyCapUsd } = opts;
+  const result: ScheduleConfirmationsResult = { posted: 0, capped: 0, expired: 0, uncertain: 0, failed: 0 };
+
+  const pendingRows = await db.seoRankCheck.findMany({
+    where: {
+      weekStart,
+      confirmStatus: "PENDING",
+      status: { in: ["SUSPECT", "ERREUR"] },
+      siteId: { not: null },
+    },
+    select: {
+      id: true,
+      siteId: true,
+      keywordId: true,
+      device: true,
+      locationCode: true,
+      languageCode: true,
+      weekStart: true,
+      checkedAt: true,
+      keyword: { select: { id: true, query: true, status: true, locationCode: true, languageCode: true } },
+      site: { select: { id: true, domain: true, country: true, language: true, archivedAt: true } },
+    },
+    orderBy: [{ checkedAt: "asc" }, { id: "asc" }],
+  });
+  if (pendingRows.length === 0) return result;
+
+  const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
+  const [activeMarkers, sentConfirmRows] = await Promise.all([
+    db.dataForSeoSpend.findMany({
+      where: { service: PENDING_SERVICE, createdAt: { gte: cutoff } },
+      select: { taskId: true },
+    }),
+    db.dataForSeoSpend.findMany({
+      where: { service: CONFIRM_SENT_SERVICE, taskId: { endsWith: `:${weekStart}${CONFIRM_TAG_SUFFIX}` } },
+      select: { taskId: true },
+    }),
+  ]);
+
+  const activePendingBaseTags = new Set<string>();
+  const activeConfirmTags = new Set<string>();
+  for (const m of activeMarkers) {
+    if (!m.taskId) continue;
+    activePendingBaseTags.add(baseRankTag(m.taskId));
+    if (m.taskId.endsWith(CONFIRM_TAG_SUFFIX)) activeConfirmTags.add(m.taskId);
+  }
+  const sentConfirmTags = new Set<string>();
+  for (const m of sentConfirmRows) if (m.taskId) sentConfirmTags.add(m.taskId);
+
+  interface ConfirmCandidate {
+    rowId: number;
+    siteId: string;
+    country: string;
+    keywordId: string;
+    query: string;
+    device: RankDevice;
+    locationCode: number;
+    languageCode: string;
+    seDomain?: string;
+    cfTag: string;
+  }
+
+  const due: ConfirmCandidate[] = [];
+  const toExpireIds: number[] = [];
+
+  for (const row of pendingRows) {
+    const device: RankDevice | null = row.device === "desktop" || row.device === "mobile" ? row.device : null;
+    if (!device || !row.site || row.site.archivedAt !== null || !row.keyword || row.keyword.status !== "TRACKED") {
+      toExpireIds.push(row.id);
+      continue;
+    }
+    const baseKey = { keywordId: row.keywordId, device, locationCode: row.locationCode, weekStart: row.weekStart };
+    const cfTag = buildRankTag({ ...baseKey, confirm: true });
+    const baseTag = buildRankTag(baseKey);
+
+    // Garde-fou #2 : jamais plus d'un `:cf` par combinaison et semaine.
+    if (activeConfirmTags.has(cfTag)) continue;
+    if (sentConfirmTags.has(cfTag)) {
+      toExpireIds.push(row.id);
+      continue;
+    }
+    // Une tâche hebdo ou `:od` est déjà en vol sur cette combinaison : on attend son issue.
+    if (activePendingBaseTags.has(baseTag)) continue;
+
+    // Garde-fou #1 : délai minimal 20 min après `checkedAt`.
+    if (now.getTime() - row.checkedAt.getTime() < CONFIRM_MIN_DELAY_MS) continue;
+
+    const place = resolveKeywordPlace(row.keyword, row.site);
+    const languageCode = row.languageCode || place?.languageCode || languageCodeFor(row.site.language);
+    const seDomain = seDomainForLocationCode(row.locationCode, row.site.country);
+    due.push({
+      rowId: row.id,
+      siteId: row.site.id,
+      country: row.site.country,
+      keywordId: row.keywordId,
+      query: row.keyword.query,
+      device,
+      locationCode: row.locationCode,
+      languageCode,
+      ...(seDomain ? { seDomain } : {}),
+      cfTag,
+    });
+  }
+
+  if (toExpireIds.length > 0) {
+    await db.seoRankCheck.updateMany({
+      where: { id: { in: toExpireIds }, confirmStatus: "PENDING" },
+      data: { confirmStatus: "EXPIRED" },
+    });
+    result.expired += toExpireIds.length;
+  }
+  if (due.length === 0) return result;
+
+  const siteIds = [...new Set(due.map((d) => d.siteId))];
+  const [trackedGroups, resolvedConfirms] = await Promise.all([
+    db.seoKeyword.groupBy({
+      by: ["seoSiteId"],
+      where: { seoSiteId: { in: siteIds }, status: "TRACKED" },
+      _count: { _all: true },
+    }),
+    db.seoRankCheck.findMany({
+      where: { siteId: { in: siteIds }, weekStart, confirmStatus: { in: ["CONFIRMED", "EXPIRED"] } },
+      select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true },
+    }),
+  ]);
+
+  const trackedBySite = new Map<string, number>();
+  for (const g of trackedGroups) if (g.seoSiteId) trackedBySite.set(g.seoSiteId, g._count._all);
+
+  const usedBySite = new Map<string, Set<string>>();
+  const markUsed = (siteId: string, cfTag: string) => {
+    const set = usedBySite.get(siteId) ?? new Set<string>();
+    set.add(cfTag);
+    usedBySite.set(siteId, set);
+  };
+  for (const r of resolvedConfirms) {
+    if (!r.siteId || (r.device !== "desktop" && r.device !== "mobile")) continue;
+    markUsed(r.siteId, buildRankTag({ keywordId: r.keywordId, device: r.device, locationCode: r.locationCode, weekStart: r.weekStart, confirm: true }));
+  }
+  const extraCfTags = [...new Set([...activeConfirmTags, ...sentConfirmTags])];
+  const extraKeywordIds = [
+    ...new Set(
+      extraCfTags.flatMap((tag) => {
+        const k = parseRankTag(tag);
+        return k && k.confirm && k.weekStart === weekStart ? [k.keywordId] : [];
+      }),
+    ),
+  ];
+  if (extraKeywordIds.length > 0) {
+    const kwSites = new Map<string, string>();
+    for (const part of chunk(extraKeywordIds, IN_CHUNK)) {
+      const rows = await db.seoKeyword.findMany({ where: { id: { in: part }, seoSiteId: { in: siteIds } }, select: { id: true, seoSiteId: true } });
+      for (const r of rows) if (r.seoSiteId) kwSites.set(r.id, r.seoSiteId);
+    }
+    for (const tag of extraCfTags) {
+      const k = parseRankTag(tag);
+      if (!k || !k.confirm || k.weekStart !== weekStart) continue;
+      const sId = kwSites.get(k.keywordId);
+      if (sId) markUsed(sId, tag);
+    }
+  }
+
+  // Garde-fou #4 : lecture fraîche du plafond mensuel et préservation stricte de 5 USD.
+  const ledger = createPrismaSpendLedger(db as unknown as PrismaLike);
+  const spend = await getSpendStatus({ ledger, capUsd: monthlyCapUsd, now: () => now });
+  const remainingUsd = spend.paused ? 0 : spend.remainingUsd;
+  const unitCostUsd = estimateSerpTasksCost(1, RANK_DEPTH);
+  let plannedCostUsd = 0;
+
+  const toPost: ConfirmCandidate[] = [];
+  const toCapIds: number[] = [];
+
+  for (const item of due) {
+    // Garde-fou #3 : plafond hebdomadaire par site.
+    const siteLimit = maxConfirmPerSiteWeek(trackedBySite.get(item.siteId) ?? 0);
+    const siteUsed = usedBySite.get(item.siteId)?.size ?? 0;
+    if (siteUsed >= siteLimit) {
+      toCapIds.push(item.rowId);
+      continue;
+    }
+    // Garde-fou #4 : réserve budgétaire 5 USD strictement préservée sur le plafond mensuel.
+    const nextCost = roundUsd(plannedCostUsd + unitCostUsd);
+    if (spend.paused || roundUsd(remainingUsd - nextCost) < CONFIRM_BUDGET_RESERVE_USD) {
+      toCapIds.push(item.rowId);
+      continue;
+    }
+    markUsed(item.siteId, item.cfTag);
+    plannedCostUsd = nextCost;
+    toPost.push(item);
+  }
+
+  if (toCapIds.length > 0) {
+    await db.seoRankCheck.updateMany({
+      where: { id: { in: toCapIds }, confirmStatus: "PENDING" },
+      data: { confirmStatus: "UNCONFIRMED_CAP" },
+    });
+    result.capped += toCapIds.length;
+  }
+
+  const month = monthKey(now);
+  for (const batch of chunk(toPost, POST_BATCH)) {
+    const tags = batch.map((b) => b.cfTag);
+    const byTag = new Map(batch.map((b) => [b.cfTag, b]));
+    await db.dataForSeoSpend.createMany({
+      data: [
+        ...tags.map((tag) => ({ month, createdAt: now, service: PENDING_SERVICE, costUsd: 0, taskId: tag })),
+        ...tags.map((tag) => ({ month, createdAt: now, service: CONFIRM_SENT_SERVICE, costUsd: 0, taskId: tag })),
+      ],
+    });
+    const inputs: SerpTaskInput[] = batch.map((b) => ({
+      keyword: b.query,
+      locationCode: b.locationCode,
+      languageCode: b.languageCode,
+      ...(b.seDomain ? { seDomain: b.seDomain } : {}),
+      device: b.device,
+      depth: RANK_DEPTH,
+      tag: b.cfTag,
+    }));
+    let postResult;
+    try {
+      postResult = await client.serp.postTasks(inputs);
+    } catch (err) {
+      if (err instanceof DataForSeoCapReachedError) {
+        await deleteMarkers(db, tags, PENDING_SERVICE);
+        await deleteMarkers(db, tags, CONFIRM_SENT_SERVICE);
+        await db.seoRankCheck.updateMany({
+          where: { id: { in: batch.map((b) => b.rowId) }, confirmStatus: "PENDING" },
+          data: { confirmStatus: "UNCONFIRMED_CAP" },
+        });
+        result.capped += batch.length;
+        break;
+      }
+      if (err instanceof DataForSeoApiError && !err.retryable) {
+        await deleteMarkers(db, tags, PENDING_SERVICE);
+        await db.seoRankCheck.updateMany({
+          where: { id: { in: batch.map((b) => b.rowId) }, confirmStatus: "PENDING" },
+          data: { confirmStatus: "EXPIRED" },
+        });
+        result.failed += batch.length;
+        result.expired += batch.length;
+        break;
+      }
+      // Création incertaine : on conserve les marqueurs (la tâche a pu être créée et facturée).
+      result.uncertain += batch.length;
+      break;
+    }
+
+    const notPostedTags = postResult.notPosted.map((t) => t.tag).filter((t): t is string => Boolean(t));
+    if (notPostedTags.length > 0) {
+      await deleteMarkers(db, notPostedTags, PENDING_SERVICE);
+      await deleteMarkers(db, notPostedTags, CONFIRM_SENT_SERVICE);
+      if (postResult.capReached) {
+        const ids = notPostedTags.map((t) => byTag.get(t)?.rowId).filter((id): id is number => id !== undefined);
+        if (ids.length > 0) {
+          await db.seoRankCheck.updateMany({
+            where: { id: { in: ids }, confirmStatus: "PENDING" },
+            data: { confirmStatus: "UNCONFIRMED_CAP" },
+          });
+          result.capped += ids.length;
+        }
+      }
+    }
+
+    const failedTags = postResult.failed.map((f) => f.task.tag).filter((t): t is string => Boolean(t));
+    if (failedTags.length > 0) {
+      await deleteMarkers(db, failedTags, PENDING_SERVICE);
+      const ids = failedTags.map((t) => byTag.get(t)?.rowId).filter((id): id is number => id !== undefined);
+      if (ids.length > 0) {
+        await db.seoRankCheck.updateMany({
+          where: { id: { in: ids }, confirmStatus: "PENDING" },
+          data: { confirmStatus: "EXPIRED" },
+        });
+        result.expired += ids.length;
+      }
+    }
+
+    result.posted += postResult.posted.length;
+    result.uncertain += postResult.uncertain.length;
+    result.failed += postResult.failed.length;
+    if (postResult.capReached || postResult.interruption) break;
+  }
+
+  return result;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -411,6 +940,8 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
     failed: 0,
     skippedNoLocation: 0,
     capReached: false,
+    confirmationsPosted: 0,
+    confirmationsCapped: 0,
   };
   const client = opts.client;
   if (!client) {
@@ -425,13 +956,17 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
   // 2. Ingestion (gratuite, toujours faite)
   await ingest(db, client, report, now);
 
-  // 3. Nettoyage
+  // 3. Nettoyage (dont expiration 24 h des `:cf` -> EXPIRED)
   await cleanupMarkers(db, now);
 
   // 4. Plafond mensuel
   const ledger = createPrismaSpendLedger(db as unknown as PrismaLike);
   const spend = await getSpendStatus({ ledger, capUsd: opts.monthlyCapUsd, now: () => now });
   if (spend.paused) {
+    // Aucun envoi `:cf` quand le plafond est atteint : les confirmations échues passent proprement `UNCONFIRMED_CAP` sans dépense.
+    const cf = await scheduleConfirmations({ db, client, now, weekStart, monthlyCapUsd: opts.monthlyCapUsd });
+    report.confirmationsPosted = (report.confirmationsPosted ?? 0) + cf.posted;
+    report.confirmationsCapped = (report.confirmationsCapped ?? 0) + cf.capped;
     report.state = "paused";
     report.capReached = true;
     return report;
@@ -498,12 +1033,18 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
       break;
     }
   }
+
+  // 7. Confirmations automatiques bornées (`:cf`) sous les 5 garde-fous stricts
+  const cf = await scheduleConfirmations({ db, client, now, weekStart, monthlyCapUsd: opts.monthlyCapUsd });
+  report.confirmationsPosted = (report.confirmationsPosted ?? 0) + cf.posted;
+  report.confirmationsCapped = (report.confirmationsCapped ?? 0) + cf.capped;
+
   return report;
 }
 
 /**
  * Ingestion des relevés prêts et nettoyage des marqueurs, SANS envoi ni plafond (gratuit) : sert au passage rapide des relevés à
- * la demande. Sans client : rien n'est appelé.
+ * la demande et des confirmations `:cf`. Sans client : rien n'est appelé.
  */
 export async function ingestPending(opts: { client: DataForSeoClient | null; prisma?: PrismaClient; now?: Date }): Promise<{ ingested: number; ingestErrors: number; error?: string }> {
   if (!opts.client) return { ingested: 0, ingestErrors: 0, error: NOT_CONFIGURED_MESSAGE };
@@ -526,13 +1067,16 @@ export async function ingestPending(opts: { client: DataForSeoClient | null; pri
   return { ingested: report.ingested, ingestErrors: report.ingestErrors, ...(report.error ? { error: report.error } : {}) };
 }
 
-/** Nombre de marqueurs « en cours » d'un relevé à la demande (étiquette finissant par `:od`, non périmés). */
+/** Nombre de marqueurs « en cours » d'un relevé à la demande (`:od`) ou d'une confirmation (`:cf`), non périmés. */
 export async function countOnDemandPending(db?: PrismaClient, now: Date = new Date()): Promise<number> {
   const client = db ?? (await defaultPrisma());
   return client.dataForSeoSpend.count({
     where: {
       service: PENDING_SERVICE,
-      taskId: { endsWith: ON_DEMAND_TAG_SUFFIX },
+      OR: [
+        { taskId: { endsWith: ON_DEMAND_TAG_SUFFIX } },
+        { taskId: { endsWith: CONFIRM_TAG_SUFFIX } },
+      ],
       createdAt: { gte: new Date(now.getTime() - PENDING_MAX_AGE_MS) },
     },
   });

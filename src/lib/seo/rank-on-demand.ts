@@ -108,6 +108,8 @@ interface Candidate {
   tag: string;
   /** Étiquette du relevé hebdomadaire de la même clé. */
   weeklyTag: string;
+  /** Étiquette `:cf` (confirmation automatique) de la même clé. */
+  confirmTag: string;
 }
 
 async function deleteMarkerRows(db: PrismaClient, ids: number[]): Promise<void> {
@@ -214,6 +216,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
         key,
         tag: buildRankTag({ ...key, onDemand: true }),
         weeklyTag: buildRankTag(key),
+        confirmTag: buildRankTag({ ...key, confirm: true }),
       });
     }
   }
@@ -222,7 +225,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
   if (candidates.length > 0) {
     const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
     const markers = await db.dataForSeoSpend.findMany({
-      where: { service: PENDING_SERVICE, createdAt: { gte: cutoff }, taskId: { in: candidates.flatMap((c) => [c.tag, c.weeklyTag]) } },
+      where: { service: PENDING_SERVICE, createdAt: { gte: cutoff }, taskId: { in: candidates.flatMap((c) => [c.tag, c.weeklyTag, c.confirmTag]) } },
       select: { taskId: true },
     });
     const pendingTags = new Set(markers.map((m) => m.taskId));
@@ -238,7 +241,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
     const recent = new Set(recentChecks.map((r) => `${r.keywordId}|${r.device}|${r.locationCode}|${r.weekStart}`));
     for (let i = candidates.length - 1; i >= 0; i--) {
       const c = candidates[i]!;
-      if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag)) {
+      if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag) || pendingTags.has(c.confirmTag)) {
         refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending, c.key.device);
         candidates.splice(i, 1);
       } else if (recent.has(keyString(c.key))) {
@@ -313,7 +316,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       markerIds.set(c.tag, row.id);
     }
     const group = await db.dataForSeoSpend.findMany({
-      where: { service: PENDING_SERVICE, createdAt: { gte: new Date(now.getTime() - PENDING_MAX_AGE_MS) }, taskId: { in: accepted.flatMap((c) => [c.tag, c.weeklyTag]) } },
+      where: { service: PENDING_SERVICE, createdAt: { gte: new Date(now.getTime() - PENDING_MAX_AGE_MS) }, taskId: { in: accepted.flatMap((c) => [c.tag, c.weeklyTag, c.confirmTag]) } },
       select: { id: true, taskId: true },
       orderBy: { id: "asc" },
     });

@@ -6,7 +6,7 @@
  * ouvertes restent vraies sans changement (`keepKeys`). Tout le reste des alertes ouvertes du même type est résolu
  * automatiquement par `reconcileAlerts` (store.ts). Un évaluateur ne touche jamais à la base en écriture.
  */
-import type { AlertDetail, AlertSeverity, SeoAlertKind, SeoAlertRuleDto, SiteAlertSettings } from "./types";
+import type { AlertDetail, AlertDetailValue, AlertSeverity, SeoAlertKind, SeoAlertRuleDto, SiteAlertSettings } from "./types";
 
 /** Situation vraie maintenant, prête à être enregistrée. `dedupKey` vient des fonctions `*Key` du contrat. */
 export interface AlertCandidate {
@@ -20,6 +20,11 @@ export interface AlertCandidate {
   severity: AlertSeverity;
   /** Règle personnalisée à l'origine de l'alerte (kind « custom » seulement). */
   ruleId?: string | null;
+  /**
+   * Vrai si le candidat repose sur un relevé `SUSPECT` ou non confirmé (ex. chute brutale sur un seul relevé ou salve
+   * non confirmée sur 2 relevés `OK`). Empêche la réouverture automatique d'une alerte déjà auto-résolue (`store.ts`).
+   */
+  unconfirmed?: boolean;
   /**
    * Titre et détail à utiliser si l'alerte, résolue automatiquement après un retour constaté à la normale (voir
    * `EvaluationResult.returnedKeys`), se rouvre : elle est alors réarmée (un nouveau message part). Sans ce champ, la
@@ -37,6 +42,11 @@ export interface EvaluationResult {
    * passage (ex. une chute de position de la semaine dernière qui n'est pas rattrapée). Elles restent ouvertes, intactes.
    */
   keepKeys: string[];
+  /**
+   * Dernière valeur observée (`detail.current`) pour certaines clés de `keepKeys` : seul `detail.current` (et `lastSeenAt`)
+   * est rafraîchi en base, sans jamais modifier `firstSeenAt`, `title`, `detail.before`, `detail.after` ni `detail.beforeWeek`.
+   */
+  keepCurrent?: Record<string, AlertDetailValue>;
   /**
    * Clés dont la situation a été vue RÉSOLUE par une observation positive pendant ce passage (ex. page vue indexée). Une
    * alerte déjà résolue automatiquement pour une de ces clés est marquée « revenue à la normale » : si elle se rouvre, un
@@ -76,7 +86,7 @@ export interface EvalInput {
 }
 
 /** Types gérés par chaque évaluateur (sert à `reconcileAlerts` : seuls ces types sont résolus automatiquement). */
-export const RANK_EVAL_KINDS = ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"] as const satisfies readonly SeoAlertKind[];
+export const RANK_EVAL_KINDS = ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"] as const satisfies readonly SeoAlertKind[];
 export const GSC_EVAL_KINDS = ["new_keywords", "traffic_drop"] as const satisfies readonly SeoAlertKind[];
 export const AUDIT_EVAL_KINDS = ["new_blocking_issue"] as const satisfies readonly SeoAlertKind[];
 export const ANOMALY_EVAL_KINDS = ["traffic_anomaly"] as const satisfies readonly SeoAlertKind[];

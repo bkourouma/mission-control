@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  BATCH_DROP_MIN_KEYWORDS,
+  BATCH_DROP_MIN_RATIO,
+  BATCH_DROP_RATIO_FLOOR,
+  HYSTERESIS_RECOVERY_READINGS,
   IMPLAUSIBLE_DROP_PLACES,
+  MAX_WEEK_GAP_DAYS,
   assessDecline,
   conditionHolds,
+  currentObservationFor,
   digestStats,
   evaluateCompetitorAhead,
   evaluateCustomRules,
@@ -20,7 +26,7 @@ import {
   type RankRuleContext,
 } from "./rank-rules";
 import type { OpenAlertRef } from "./eval-types";
-import { competitorAheadKey, customAlertKey, digestKey, leaveTop10Key, positionDropKey, type SeoAlertRuleDto } from "./types";
+import { competitorAheadKey, customAlertKey, digestKey, leaveTop10Key, positionDropBatchKey, positionDropKey, type SeoAlertRuleDto } from "./types";
 
 const WEEK = "2026-10-19";
 const PREV = "2026-10-12";
@@ -167,6 +173,75 @@ describe("position_drop", () => {
   it("un mot-clé qui gagne ne déclenche rien", () => {
     expect(evaluatePositionDrop([both({ keywordId: "a", previousPosition: 9, position: 2 })], CTX)).toEqual([]);
   });
+
+  it("salve >= 5 mots-clés (chute > 50 / null) : 1 alerte position_drop_batch (warning) au lieu de N individuelles ; critical seulement si majorité confirmée sur 2 relevés OK", () => {
+    expect(BATCH_DROP_MIN_KEYWORDS).toBe(5);
+    expect(BATCH_DROP_MIN_RATIO).toBe(0.3);
+    expect(BATCH_DROP_RATIO_FLOOR).toBe(3);
+
+    // 5 mots-clés sur 20 Top 10 (25 % < 30 %, mais >= 5 mots-clés) chutent brutalement sur 1 relevé (both_devices) + 1 chute modérée (3 -> 9).
+    const brutal = Array.from({ length: 5 }, (_, i) =>
+      both({ keywordId: `b${i + 1}`, query: `mot brutal ${i + 1}`, previousPosition: i + 1, position: i % 2 === 0 ? null : 70 }),
+    );
+    const modest = both({ keywordId: "m1", query: "mot modere", previousPosition: 3, position: 9 });
+    const stable = Array.from({ length: 14 }, (_, i) => both({ keywordId: `s${i + 1}`, previousPosition: 4, position: 4 }));
+
+    const out = evaluatePositionDrop([...brutal, modest, ...stable], CTX);
+    const batches = out.filter((c) => c.kind === "position_drop_batch");
+    const singles = out.filter((c) => c.kind === "position_drop");
+    expect(batches).toHaveLength(1);
+    expect(singles.map((s) => s.subject)).toEqual(["mot modere"]);
+    expect(batches[0].dedupKey).toBe(positionDropBatchKey({ siteId: "s1", device: "mobile", weekStart: WEEK }));
+    expect(batches[0].severity).toBe("warning");
+    expect(batches[0].unconfirmed).toBe(true);
+    expect(batches[0].detail.device).toBe("mobile");
+    expect(batches[0].detail.weekStart).toBe(WEEK);
+    expect(batches[0].detail.note).toBe(
+      "Chute groupée de 5 mots-clés sur le même relevé — anomalie probable de collecte, d'indexation ou de pénalité globale.",
+    );
+    expect(batches[0].detail.items).toHaveLength(5);
+    expect(batches[0].detail.items?.[0]).toMatchObject({ keywordId: "b1", query: "mot brutal 1", before: 1, after: null });
+
+    // Confirmée sur 2 relevés OK consécutifs (two_readings) pour la majorité (3/5) -> critical, non unconfirmed.
+    const twoOk = Array.from({ length: 5 }, (_, i) =>
+      series(`t${i + 1}`, [null, null, 3, 3], [3, 3, 3, 3], { query: `mot two ${i + 1}` }),
+    );
+    const confirmedOut = evaluatePositionDrop(twoOk, CTX);
+    expect(confirmedOut).toHaveLength(1);
+    expect(confirmedOut[0].kind).toBe("position_drop_batch");
+    expect(confirmedOut[0].severity).toBe("critical");
+    expect(confirmedOut[0].unconfirmed).toBeUndefined();
+
+    // Si les relevés sont SUSPECT (même sur 2 relevés), la salve reste warning.
+    const suspectTwo = twoOk.map((p) => ({ ...p, status: "SUSPECT" as const, history: p.history?.map((h) => ({ ...h, status: "SUSPECT" as const })) }));
+    const suspectOut = evaluatePositionDrop(suspectTwo, CTX);
+    expect(suspectOut).toHaveLength(1);
+    expect(suspectOut[0].severity).toBe("warning");
+    expect(suspectOut[0].unconfirmed).toBe(true);
+  });
+
+  it("salve >= 30 % avec plancher 3 : 3/10 regroupe, 2/2 (plancher) et 3/11 (< 30 %) restent individuels", () => {
+    // 3/10 = 30 % et >= 3 -> 1 alerte groupée.
+    const threeOfTen = [
+      ...Array.from({ length: 3 }, (_, i) => both({ keywordId: `d${i}`, previousPosition: 2, position: null })),
+      ...Array.from({ length: 7 }, (_, i) => both({ keywordId: `ok${i}`, previousPosition: 4, position: 4 })),
+    ];
+    const batch3 = evaluatePositionDrop(threeOfTen, CTX);
+    expect(batch3).toHaveLength(1);
+    expect(batch3[0].kind).toBe("position_drop_batch");
+
+    // 2/2 = 100 % mais < plancher 3 -> 2 alertes individuelles (pas de faux batch sur petit site).
+    const twoOfTwo = [both({ keywordId: "a", previousPosition: 2, position: null }), both({ keywordId: "b", previousPosition: 3, position: 80 })];
+    const small = evaluatePositionDrop(twoOfTwo, CTX);
+    expect(small).toHaveLength(2);
+    expect(small.every((c) => c.kind === "position_drop")).toBe(true);
+
+    // 3/11 = 27,3 % < 30 % et < 5 -> 3 alertes individuelles.
+    const threeOfEleven = [...threeOfTen, both({ keywordId: "ok7", previousPosition: 5, position: 5 })];
+    const underRatio = evaluatePositionDrop(threeOfEleven, CTX);
+    expect(underRatio).toHaveLength(3);
+    expect(underRatio.every((c) => c.kind === "position_drop")).toBe(true);
+  });
 });
 
 describe("baisse confirmée par un second relevé", () => {
@@ -280,6 +355,30 @@ describe("baisse confirmée par un second relevé", () => {
   it("un relevé de l'autre appareil d'une autre semaine ne recoupe rien", () => {
     const p = pair({ keywordId: "a", previousPosition: 1, position: 46, otherDevice: [{ weekStart: PREV, position: 40 }, { weekStart: OLDER, position: 1 }] });
     expect(evaluatePositionDrop([p], CTX)).toEqual([]);
+  });
+
+  it("MAX_WEEK_GAP_DAYS = 14 bloque les comparaisons > 14 jours dans assessDecline", () => {
+    expect(MAX_WEEK_GAP_DAYS).toBe(14);
+    // 21 jours entre 2026-09-28 et 2026-10-19 : refusé même si les deux appareils baissent.
+    const staleGap = pair({
+      keywordId: "gap",
+      weekStart: "2026-10-19",
+      previousWeek: "2026-09-28",
+      hasPrevious: true,
+      previousPosition: 3,
+      position: 40,
+      history: [
+        { weekStart: "2026-10-19", position: 40 },
+        { weekStart: "2026-09-28", position: 3 },
+        { weekStart: "2026-09-21", position: 3 },
+      ],
+      otherDevice: [
+        { weekStart: "2026-10-19", position: 40 },
+        { weekStart: "2026-09-28", position: 3 },
+      ],
+    });
+    expect(assessDecline(staleGap, drop)).toEqual({ status: "none" });
+    expect(evaluatePositionDrop([staleGap], CTX)).toEqual([]);
   });
 });
 
@@ -521,27 +620,141 @@ describe("stillHolds", () => {
     expect(parseOpenKey(leaveTop10Key({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: OLD }), "position_drop")).toBeNull();
   });
 
-  it("position_drop : vraie tant que la position reste au moins N places sous l'ancienne", () => {
+  it("position_drop (hystérésis 2 relevés OK) : maintenue sur 1 relevé rétabli, résolue après 2 relevés OK consécutifs rétablis", () => {
+    expect(HYSTERESIS_RECOVERY_READINGS).toBe(2);
     const key = positionDropKey({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: OLD });
-    const o = open("position_drop", key, { before: 4, after: 9 });
+    const o = open("position_drop", key, { before: 4, after: 9, weekStart: OLD });
+    // Toujours en baisse -> reste ouverte.
     expect(stillHolds(o, [pair({ keywordId: "k1", position: 9 })], ctx)).toBe(true);
     expect(stillHolds(o, [pair({ keywordId: "k1", position: null })], ctx)).toBe(true);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 8 })], ctx)).toBe(false);
+    // 1 seul relevé OK rétabli (10-19 = 8, alors que 10-12 = 9) -> hystérésis : reste ouverte.
+    const oneRecovered = pair({
+      keywordId: "k1",
+      weekStart: "2026-10-19",
+      position: 8,
+      history: [
+        { weekStart: "2026-10-19", position: 8, status: "OK" },
+        { weekStart: "2026-10-12", position: 9, status: "OK" },
+      ],
+    });
+    expect(stillHolds(o, [oneRecovered], ctx)).toBe(true);
+    // 2 relevés consécutifs rétablis mais l'un est SUSPECT -> ne résout pas.
+    const oneSuspect = pair({
+      keywordId: "k1",
+      weekStart: "2026-10-26",
+      position: 6,
+      history: [
+        { weekStart: "2026-10-26", position: 6, status: "OK" },
+        { weekStart: "2026-10-19", position: 8, status: "SUSPECT" },
+        { weekStart: "2026-10-12", position: 9, status: "OK" },
+      ],
+    });
+    expect(stillHolds(o, [oneSuspect], ctx)).toBe(true);
+    // 2 relevés OK consécutifs rétablis depuis la semaine de l'alerte -> auto-résolue !
+    const twoOkRecovered = pair({
+      keywordId: "k1",
+      weekStart: "2026-10-26",
+      position: 6,
+      history: [
+        { weekStart: "2026-10-26", position: 6, status: "OK" },
+        { weekStart: "2026-10-19", position: 8, status: "OK" },
+        { weekStart: "2026-10-12", position: 9, status: "OK" },
+      ],
+    });
+    expect(stillHolds(o, [twoOkRecovered], ctx)).toBe(false);
+    // Autre appareil, mot-clé absent ou détail sans before -> résolue.
     expect(stillHolds(o, [pair({ keywordId: "k1", device: "desktop", position: 20 })], ctx)).toBe(false);
     expect(stillHolds(o, [], ctx)).toBe(false);
     expect(stillHolds(open("position_drop", key, {}), [pair({ keywordId: "k1", position: 50 })], ctx)).toBe(false);
     // Pas de relevé cette semaine pour un mot-clé encore suivi : donnée manquante, l'alerte est gardée.
     expect(stillHolds(o, [], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) })).toBe(true);
     expect(stillHolds(o, [], { ...ctx, pending: new Set([pendingKey("k1", "desktop"), pendingKey("k2", "mobile")]) })).toBe(false);
-    // Relevé présent et condition fausse : résolue, même si le couple figure par erreur dans « pending ».
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 8 })], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) })).toBe(false);
+    // Relevés présents (2 OK rétablis) : résolue, même si le couple figure par erreur dans « pending ».
+    expect(stillHolds(o, [twoOkRecovered], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) })).toBe(false);
   });
 
-  it("leave_top10 : vraie tant que le mot-clé est hors du top 10", () => {
-    const o = open("leave_top10", leaveTop10Key({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: OLD }));
+  it("hystérésis scénario 21/12 → 23/12 → 28/12 : réécriture en place de la semaine d'alerte ne résout pas prématurément", () => {
+    const key = positionDropKey({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: "2026-12-21" });
+    const o = open("position_drop", key, { before: 3, after: 60, beforeWeek: "2026-12-14", weekStart: "2026-12-21" });
+    // 23/12 : la semaine du 21/12 est réécrite en place à 4 (OK). Le relevé du 14/12 (= 3) est ANTÉRIEUR à l'alerte : ne compte pas !
+    const dec23 = pair({
+      keywordId: "k1",
+      weekStart: "2026-12-21",
+      position: 4,
+      history: [
+        { weekStart: "2026-12-21", position: 4, status: "OK" },
+        { weekStart: "2026-12-14", position: 3, status: "OK" },
+      ],
+    });
+    expect(stillHolds(o, [dec23], ctx)).toBe(true);
+    expect(currentObservationFor(o, [dec23])).toBe(4);
+    // 28/12 rechute à 60 -> reste ouverte sans aucune oscillation.
+    const dec28Drop = pair({
+      keywordId: "k1",
+      weekStart: "2026-12-28",
+      position: 60,
+      history: [
+        { weekStart: "2026-12-28", position: 60, status: "OK" },
+        { weekStart: "2026-12-21", position: 4, status: "OK" },
+      ],
+    });
+    expect(stillHolds(o, [dec28Drop], ctx)).toBe(true);
+    // 28/12 confirmé rétabli à 5 (2e relevé OK >= 2026-12-21) -> auto-résolue proprement.
+    const dec28Ok = pair({
+      keywordId: "k1",
+      weekStart: "2026-12-28",
+      position: 5,
+      history: [
+        { weekStart: "2026-12-28", position: 5, status: "OK" },
+        { weekStart: "2026-12-21", position: 4, status: "OK" },
+      ],
+    });
+    expect(stillHolds(o, [dec28Ok], ctx)).toBe(false);
+  });
+
+  it("leave_top10 (hystérésis 2 relevés OK) : maintenue hors top 10 ou après 1 seul retour, résolue après 2 relevés OK consécutifs dans le top 10", () => {
+    const o = open("leave_top10", leaveTop10Key({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: OLD }), { weekStart: OLD });
     expect(stillHolds(o, [pair({ keywordId: "k1", position: 11 })], ctx)).toBe(true);
     expect(stillHolds(o, [pair({ keywordId: "k1", position: null })], ctx)).toBe(true);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 10 })], ctx)).toBe(false);
+    // 1 seul relevé dans le top 10 -> maintenue.
+    expect(
+      stillHolds(
+        o,
+        [pair({ keywordId: "k1", weekStart: "2026-10-19", position: 10, history: [{ weekStart: "2026-10-19", position: 10, status: "OK" }, { weekStart: "2026-10-12", position: 15, status: "OK" }] })],
+        ctx,
+      ),
+    ).toBe(true);
+    // 2 relevés OK consécutifs dans le top 10 -> résolue.
+    expect(
+      stillHolds(
+        o,
+        [pair({ keywordId: "k1", weekStart: "2026-10-26", position: 8, history: [{ weekStart: "2026-10-26", position: 8, status: "OK" }, { weekStart: "2026-10-19", position: 10, status: "OK" }] })],
+        ctx,
+      ),
+    ).toBe(false);
+  });
+
+  it("position_drop_batch : gardée tant que >= 3 mots-clés restent touchés, résolue quand la salve se résorbe sur 2 relevés OK", () => {
+    const key = positionDropBatchKey({ siteId: "s1", device: "mobile", weekStart: OLD });
+    const o = open("position_drop_batch", key, {
+      device: "mobile",
+      weekStart: OLD,
+      items: [
+        { label: "k1", keywordId: "k1", query: "k1", before: 3, after: null },
+        { label: "k2", keywordId: "k2", query: "k2", before: 4, after: null },
+        { label: "k3", keywordId: "k3", query: "k3", before: 5, after: null },
+      ],
+    });
+    // 1 seul relevé rétabli -> hystérésis : la salve reste ouverte.
+    const oneRec = ["k1", "k2", "k3"].map((id) =>
+      pair({ keywordId: id, weekStart: "2026-10-19", position: 4, history: [{ weekStart: "2026-10-19", position: 4, status: "OK" }, { weekStart: "2026-10-12", position: null, status: "OK" }] }),
+    );
+    expect(stillHolds(o, oneRec, ctx)).toBe(true);
+    // 2 relevés OK consécutifs rétablis -> salve résorbée -> résolue.
+    const twoRec = ["k1", "k2", "k3"].map((id) =>
+      pair({ keywordId: id, weekStart: "2026-10-26", position: 4, history: [{ weekStart: "2026-10-26", position: 4, status: "OK" }, { weekStart: "2026-10-19", position: 4, status: "OK" }] }),
+    );
+    expect(stillHolds(o, twoRec, ctx)).toBe(false);
   });
 
   it("competitor_ahead : vraie tant que le concurrent reste devant", () => {

@@ -51,6 +51,8 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
       return `Le dernier audit détecte un nouveau problème bloquant (${subject}) : corrigez-le en priorité.`;
     case "position_drop":
       return `Le mot-clé « ${subject} » a perdu des places dans Google : revoyez le contenu de la page visée.`;
+    case "position_drop_batch":
+      return `Plusieurs mots-clés (${subject}) ont chuté brutalement sur le même relevé : vérifiez d'abord la collecte, l'indexation ou une éventuelle pénalité avant toute modification.`;
     case "leave_top10":
       return `Le mot-clé « ${subject} » est sorti du top 10 : renforcez le contenu de la page visée.`;
     case "competitor_ahead":

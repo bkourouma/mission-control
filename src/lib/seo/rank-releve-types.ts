@@ -22,6 +22,8 @@ export const ON_DEMAND_MAX_KEYWORDS = 10;
 export const ON_DEMAND_MIN_INTERVAL_MS = 60 * 60_000;
 /** Suffixe de l'étiquette d'une tâche à la demande : `acc:<keywordId>:<d|m>:<lieu>:<lundi>:od`. */
 export const ON_DEMAND_TAG_SUFFIX = ":od";
+/** Suffixe de l'étiquette d'une tâche de confirmation automatique bornée : `acc:<keywordId>:<d|m>:<lieu>:<lundi>:cf`. */
+export const CONFIRM_TAG_SUFFIX = ":cf";
 /** Service du journal d'événements dans DataForSeoSpend. */
 export const RANK_EVENT_SERVICE = "serp_event";
 /** Durée de conservation du journal. */

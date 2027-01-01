@@ -67,10 +67,28 @@ export function detailLine(detail: AlertDetail): string | null {
   return truncate(`${formatValue(detail.before)} → ${formatValue(detail.after)}${unit}`, 200);
 }
 
+/** Résumé synthétique d'une chute groupée (3 premiers mots-clés + reste éventuel) pour WhatsApp. */
+export function batchSummaryLine(detail: AlertDetail): string | null {
+  const items = detail.items ?? [];
+  if (items.length === 0) return null;
+  const head = items
+    .slice(0, 3)
+    .map((item) => {
+      const name = truncate(item.query ?? item.label, 40);
+      const before = formatValue(item.before);
+      const after = item.after === null ? "hors top 100" : formatValue(item.after);
+      return `${name} (${before} → ${after})`;
+    })
+    .join(", ");
+  const more = items.length > 3 ? ` +${items.length - 3} autre${items.length - 3 > 1 ? "s" : ""}` : "";
+  return truncate(`${head}${more}`, 220);
+}
+
 interface CollectedRow {
   id: string;
   siteId: string;
   siteName: string;
+  kind?: string;
   dedupKey: string;
   title: string;
   severity: string;
@@ -78,12 +96,19 @@ interface CollectedRow {
   firstSeenAt: Date;
 }
 
-/** Texte d'une alerte individuelle : 2 ou 3 lignes, sans secret. */
-export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title" | "severity" | "detail">, appUrl: string): string {
+/** Texte d'une alerte individuelle : 2 ou 3 lignes (ou synthèse compacte pour une chute groupée), sans secret. */
+export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title" | "severity" | "detail"> & { kind?: string }, appUrl: string): string {
   const icon = SEVERITY_ICON[row.severity as AlertSeverity] ?? SEVERITY_ICON.warning;
   const lines = [`${icon} ${truncate(row.siteName, 60)} — ${truncate(row.title, MAX_TITLE)}`];
-  const detail = detailLine(parseAlertDetail(row.detail));
-  if (detail) lines.push(detail);
+  const parsed = parseAlertDetail(row.detail);
+  if (row.kind === "position_drop_batch") {
+    const summary = batchSummaryLine(parsed);
+    if (summary) lines.push(summary);
+    if (parsed.note) lines.push(truncate(parsed.note, 200));
+  } else {
+    const detail = detailLine(parsed);
+    if (detail) lines.push(detail);
+  }
   lines.push(alertsLink(appUrl, row.siteId));
   return lines.join("\n");
 }
@@ -181,7 +206,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
 
   const kept: CollectedRow[] = rows
     .filter((r) => kindAllowed(r.kind, r.rule ? r.rule.enabled : null, switchesBySite.get(r.siteId) ?? defaults))
-    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, dedupKey: r.dedupKey, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
+    .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, kind: r.kind, dedupKey: r.dedupKey, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
 
   kept.sort(
     (a, b) =>

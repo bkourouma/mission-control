@@ -161,6 +161,73 @@ describe("reconcileAlerts", () => {
     expect(a.lastSeenAt).toEqual(T1);
   });
 
+  it("keepKeys avec keepCurrent : met à jour detail.current et lastSeenAt sans falsifier firstSeenAt, title, before, after ni beforeWeek", async () => {
+    const key = "seo:position_drop:s1:k1:mobile:2026-10-12";
+    await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [
+        cand(key, {
+          kind: "position_drop",
+          title: "Titre initial",
+          detail: { before: 4, after: 18, beforeWeek: "2026-10-05", weekStart: "2026-10-12", unit: "place" },
+        }),
+      ],
+      keepKeys: [],
+      now: T0,
+    });
+    const r = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [],
+      keepKeys: [key],
+      keepCurrent: { [key]: 22 },
+      now: T1,
+    });
+    expect(r).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+    const row = await find(key);
+    expect(row.firstSeenAt).toEqual(T0);
+    expect(row.lastSeenAt).toEqual(T1);
+    expect(row.title).toBe("Titre initial");
+    expect(JSON.parse(row.detail)).toEqual({
+      before: 4,
+      after: 18,
+      current: 22,
+      beforeWeek: "2026-10-05",
+      weekStart: "2026-10-12",
+      unit: "place",
+    });
+  });
+
+  it("anti-oscillation : une alerte auto-résolue ne se rouvre pas sur un candidat SUSPECT / non confirmé", async () => {
+    const key = "seo:position_drop:s1:k1:mobile:2026-12-21";
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [cand(key, { kind: "position_drop" })], keepKeys: [], now: T0 });
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [], keepKeys: [], now: T1 });
+    expect(await find(key)).toMatchObject({ status: "RESOLVED", autoResolved: true });
+
+    // Candidat non confirmé (SUSPECT / chute brutale isolée) : pas de réouverture.
+    const blocked = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [cand(key, { kind: "position_drop", unconfirmed: true })],
+      keepKeys: [],
+      now: T2,
+    });
+    expect(blocked).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+    expect(await find(key)).toMatchObject({ status: "RESOLVED", autoResolved: true });
+
+    // Candidat confirmé (unconfirmed absent/false) : réouverture autorisée.
+    const reopened = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [cand(key, { kind: "position_drop" })],
+      keepKeys: [],
+      now: T2,
+    });
+    expect(reopened).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 1 });
+    expect(await find(key)).toMatchObject({ status: "OPEN", autoResolved: false });
+  });
+
   it("n'ouvre rien pour une clé de keepKeys inconnue et ne rouvre pas une résolue", async () => {
     await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [cand("seo:a")], keepKeys: [], now: T0 });
     await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [], keepKeys: [], now: T1 });

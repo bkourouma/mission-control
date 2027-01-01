@@ -768,9 +768,17 @@ model SeoRankCheck {
   source         String     @default("dataforseo") // « dataforseo » | « serper » (historique repris)
   taskId         String? // identifiant de tâche DataForSEO
   results        String     @default("[]") // JSON compact : [[rang, domaine, url?], …] (voir RankResult)
+  status         String     @default("OK") // « OK » | « ERREUR » | « SUSPECT »
+  statusReason   String? // « empty_serp » | « degraded_serp » | « goto_unresolved » | « no_results_40102 » | « sudden_drop » | « burst_drop » | « confirmed_null »
+  organicCount   Int? // nombre de résultats organiques résolus avec domaine TLD valide (hors google.com)
+  ownUrls        String     @default("[]") // JSON compact : [[rang, url], …] (max 5 URLs propres du domaine dans le top 100, jamais google.com/goto)
+  confirmStatus  String     @default("NONE") // « NONE » | « PENDING » | « CONFIRMED » | « UNCONFIRMED_CAP » | « EXPIRED »
+  confirmedAt    DateTime?
 
   @@unique([keywordId, device, locationCode, weekStart])
   @@index([siteId, weekStart, device])
+  @@index([siteId, status, weekStart, device])
+  @@index([siteId, confirmStatus, weekStart])
   // Index COUVRANT (précédent : GscRow) : les agrégats par site / appareil / semaine (visibilité, position moyenne,
   // répartition) se lisent dans l'index seul, sans toucher à la table ni au gros JSON `results`.
   @@index([siteId, device, weekStart, keywordId, position])

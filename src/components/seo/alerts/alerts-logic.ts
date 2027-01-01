@@ -274,10 +274,37 @@ export function beforeAfterText(d: { before?: AlertDetailValue; after?: AlertDet
   return { before: formatDetailValue(d.before, d.unit), after: formatDetailValue(d.after, d.unit) };
 }
 
+/** Texte de la dernière position observée (`detail.current`) lorsqu'elle diffère de `detail.after` ; null sinon. */
+export function currentDetailText(d: { after?: AlertDetailValue; current?: AlertDetailValue; unit?: string }): string | null {
+  if (d.current === undefined || d.current === d.after) return null;
+  if (d.current === null && d.unit === "place") return "Hors top 100";
+  return formatDetailValue(d.current, d.unit);
+}
+
+/** Aperçu compact des premiers mots-clés d'une alerte groupée (`position_drop_batch`), ou null s'il n'y en a aucun. */
+export function batchKeywordsPreview(items: SeoAlertDto["detail"]["items"], max = 5): string | null {
+  if (!items || items.length === 0) return null;
+  const shown = items.slice(0, max).map((i) => i.query ?? i.label);
+  const rest = items.length - shown.length;
+  return rest > 0 ? `${shown.join(", ")} +${rest} autre${rest > 1 ? "s" : ""}` : shown.join(", ");
+}
+
 /** Y a-t-il quelque chose à déplier pour cette alerte ? */
 export function hasDetail(alert: Pick<SeoAlertDto, "detail">): boolean {
   const d = alert.detail;
-  return beforeAfterText(d) !== null || !!d.beforeWeek || !!d.weekStart || !!d.device || !!d.page || !!d.keyword || !!d.note || (d.items?.length ?? 0) > 0;
+  return (
+    beforeAfterText(d) !== null ||
+    d.current !== undefined ||
+    !!d.beforeWeek ||
+    !!d.weekStart ||
+    !!d.device ||
+    !!d.page ||
+    !!d.targetPage ||
+    !!d.url ||
+    !!d.keyword ||
+    !!d.note ||
+    (d.items?.length ?? 0) > 0
+  );
 }
 
 export const DEVICE_LABELS = { desktop: "Ordinateur", mobile: "Mobile" } as const;

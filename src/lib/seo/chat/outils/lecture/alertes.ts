@@ -3,7 +3,7 @@
  * worker). Lecture seule, Prisma injecté. Les textes de message envoyés par WhatsApp (`AlertLog.text`) ne sont JAMAIS lus.
  */
 import { z } from "zod";
-import { DEFAULT_SITE_ALERT_SETTINGS } from "@/lib/seo/alerts/types";
+import { appearedAtOf, DEFAULT_SITE_ALERT_SETTINGS } from "@/lib/seo/alerts/types";
 import { definirOutil, reussite } from "../contrat";
 import { extrait, filtreSite, indexSites, iso, listeBornee, schemaJours, schemaLimite, schemaSiteIdFacultatif, siteDePortee, valeurBornee } from "./communs";
 
@@ -61,7 +61,7 @@ export const lireAlertesSeo = definirOutil({
     const [alertes, total, groupes, regles, sites, lignesRegles, lignesReglages] = await Promise.all([
       ctx.prisma.seoAlert.findMany({
         where: { id: { in: ids } },
-        select: { id: true, siteId: true, kind: true, severity: true, status: true, title: true, subject: true, firstSeenAt: true, lastSeenAt: true, resolvedAt: true },
+        select: { id: true, siteId: true, kind: true, severity: true, status: true, title: true, subject: true, detail: true, firstSeenAt: true, lastSeenAt: true, resolvedAt: true },
       }),
       ctx.prisma.seoAlert.count({ where }),
       ctx.prisma.seoAlert.groupBy({ by: ["kind", "severity"], where, _count: { _all: true } }),
@@ -87,7 +87,7 @@ export const lireAlertesSeo = definirOutil({
         statut: a.status,
         titre: extrait(a.title, 100),
         sujet: extrait(a.subject, 60),
-        premierConstat: iso(a.firstSeenAt),
+        premierConstat: iso(appearedAtOf(a)),
         dernierConstat: iso(lastSeenOf(a)),
         ...(a.resolvedAt ? { resolueLe: iso(a.resolvedAt) } : {}),
       })),

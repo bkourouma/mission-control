@@ -676,7 +676,7 @@ export const CLASSEMENT = {
     role: "Alertes SEO (type, gravité, statut)",
     portee: site(),
     volumineux: false,
-    champsExclus: { dedupKey: R_DEDUP },
+    champsExclus: { dedupKey: R_DEDUP, firstSeenAt: "repart à chaque nouveau message : la date d'apparition affichée est `premierConstat` de lire_alertes_seo" },
     champsLongs: ["detail"],
     tri: desc("lastSeenAt"),
   },

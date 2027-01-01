@@ -85,6 +85,7 @@ function rationaleOf(d: AlertDetail): string {
   const unite = d.unit ? ` ${d.unit}` : "";
   const texte = (v: unknown, autre: unknown) => {
     if (v === null && d.unit === "place" && typeof autre === "number") return "hors du top 100";
+    if (d.unit === "place" && typeof v === "number") return `${v}${v === 1 ? "re" : "e"} place`;
     return valeur(v) === "" ? "" : `${valeur(v)}${unite}`;
   };
   const avant = texte(d.before, d.after);

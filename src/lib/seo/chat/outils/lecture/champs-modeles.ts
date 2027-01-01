@@ -997,7 +997,6 @@ export const CHAMPS_MODELES = {
       detail: "texte",
       severity: "texte",
       status: "texte",
-      firstSeenAt: "date",
       lastSeenAt: "date",
       resolvedAt: "date?",
       notifiedAt: "date?",

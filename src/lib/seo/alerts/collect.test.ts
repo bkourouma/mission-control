@@ -35,13 +35,14 @@ beforeEach(async () => {
 });
 
 let seq = 0;
+/** Type par défaut : une alerte qui part tout de suite. Les alertes de position, qui savent attendre, ont leurs propres tests plus bas. */
 async function alert(siteId: string, over: Record<string, unknown> = {}) {
   seq += 1;
   return t.db.prisma.seoAlert.create({
     data: {
       siteId,
-      kind: "position_drop",
-      dedupKey: `seo:position_drop:${siteId}:k${seq}:desktop:2026-10-19`,
+      kind: "traffic_drop",
+      dedupKey: `seo:${over.kind ?? "traffic_drop"}:${siteId}:k${seq}:desktop:2026-10-19`,
       subject: `mot ${seq}`,
       title: `Le mot ${seq} perd des places`,
       detail: JSON.stringify({ before: 4, after: 12, unit: "place" }),
@@ -141,26 +142,27 @@ describe("collectSeoAlerts", () => {
     expect(restantes).toBe(0);
   });
 
-  it("cannibalisations d'un site : un seul message, marqué envoyé d'un bloc ; une seule part comme les autres alertes", async () => {
+  it("cannibalisations d'un site : un seul message, marqué envoyé d'un bloc ; une seule part comme les autres alertes de son site", async () => {
     const site = await seedSite(t, { name: "Mon Site" });
     const seule = await seedSite(t, { name: "Autre Site" });
     for (let i = 0; i < 6; i++) await alert(site.id, { kind: "cannibalisation", subject: `mot ${i}`, dedupKey: `seo:cannibalisation:${site.id}:c${i}:tous:2026-10-12`, firstSeenAt: hoursAgo(2) });
     await alert(site.id, { severity: "critical" });
+    await alert(seule.id);
     const une = await alert(seule.id, { kind: "cannibalisation", dedupKey: `seo:cannibalisation:${seule.id}:c:tous:2026-10-12` });
     const out = await run();
-    expect(out).toHaveLength(3);
+    expect(out).toHaveLength(4);
     const groupe = out.find((m) => m.key.startsWith("seo:more:"))!;
     expect(groupe.text).toContain("Mon Site — Cannibalisation possible sur 6 mots-clés");
     expect(groupe.text).toContain("« mot 0 », « mot 1 », « mot 2 » et 3 autres");
     expect(out.map((m) => m.key)).toContain(une.dedupKey);
     await log(groupe.key, "SENT");
-    expect(await run()).toHaveLength(2);
+    expect(await run()).toHaveLength(3);
     expect(await t.db.prisma.seoAlert.count({ where: { siteId: site.id, notifiedAt: { not: null } } })).toBe(6);
   });
 
   it("position absente : « 4 → hors du top 100 », jamais « — place »", async () => {
     const site = await seedSite(t);
-    await alert(site.id, { detail: JSON.stringify({ before: 4, after: null, unit: "place" }) });
+    await alert(site.id, { kind: "position_drop", severity: "critical", detail: JSON.stringify({ before: 4, after: null, unit: "place" }) });
     expect((await run())[0].text).toContain("4 → hors du top 100\n");
   });
 
@@ -244,8 +246,8 @@ describe("collectSeoAlerts", () => {
     await t.db.prisma.seoAlert.createMany({
       data: Array.from({ length: 5 + 120 }, (_, i) => ({
         siteId: site.id,
-        kind: "position_drop",
-        dedupKey: `seo:position_drop:${site.id}:bulk${i}:desktop:2026-10-19`,
+        kind: "traffic_drop",
+        dedupKey: `seo:traffic_drop:${site.id}:bulk${i}:desktop:2026-10-19`,
         subject: `mot ${i}`,
         title: `Alerte ${i}`,
         detail: "{}",
@@ -349,10 +351,9 @@ describe("collectSeoAlerts", () => {
 describe("collectSeoAlerts : hausses du trafic jamais envoyées, rien d'autre ne change", () => {
   const kinds = [
     ["page_error", "critical"],
-    ["position_drop", "warning"],
-    ["position_drop", "info"],
+    ["position_drop", "critical"],
     ["position_drop_batch", "warning"],
-    ["leave_top10", "warning"],
+    ["leave_top10", "critical"],
     ["new_keywords", "info"],
     ["traffic_drop", "warning"],
     ["traffic_drop", "critical"],
@@ -384,6 +385,96 @@ describe("collectSeoAlerts : hausses du trafic jamais envoyées, rien d'autre ne
     for (let i = 0; i < 5; i++) others.push(await alert(site.id, { firstSeenAt: hoursAgo(4 - i * 0.5) }));
     const out = await run();
     expect(out.map((p) => p.key)).toEqual(others.map((o) => o.dedupKey));
+  });
+});
+
+describe("collectSeoAlerts : alertes de position « à surveiller »", () => {
+  const PLUS_TARD = new Date("2026-10-26T00:20:00Z");
+  const drop = (siteId: string, over: Record<string, unknown> = {}) => alert(siteId, { kind: "position_drop", ...over });
+  const at = (now: Date) => collect(settings, { now, appUrl: APP });
+  const digest = (siteId: string, now: Date, title = "Récapitulatif de la semaine du 26 octobre 2026 : 3 mots-clés dans le top 10, 1 gain, 0 perte") =>
+    alert(siteId, { kind: "digest", dedupKey: `seo:digest:${siteId}:2026-10-26`, severity: "info", title, detail: "{}", firstSeenAt: now });
+
+  it("seule : elle attend, puis part avec le récapitulatif du lundi, même plus de 12 h après", async () => {
+    const site = await seedSite(t);
+    const a = await drop(site.id);
+    expect(await run()).toEqual([]);
+    await digest(site.id, PLUS_TARD);
+    expect((await at(PLUS_TARD)).map((p) => p.key)).toEqual([a.dedupKey, `seo:digest:${site.id}:2026-10-26`]);
+  });
+
+  it("elle part aussi avec toute autre alerte de son site, mais pas avec celle d'un autre site", async () => {
+    const site = await seedSite(t, { name: "A" });
+    const autre = await seedSite(t, { name: "B", domain: "b.com", scopeValue: "b.com" });
+    const a = await drop(site.id);
+    const b = await alert(autre.id);
+    expect((await run()).map((p) => p.key)).toEqual([b.dedupKey]);
+    const urgent = await alert(site.id, { severity: "critical" });
+    expect((await run()).map((p) => p.key)).toEqual([urgent.dedupKey, a.dedupKey, b.dedupKey]);
+  });
+
+  it("sans récapitulatif (interrupteur coupé), elle part tout de suite ; sinon au plus tard au bout de 7 jours", async () => {
+    const site = await seedSite(t);
+    const a = await drop(site.id);
+    expect(await at(new Date(a.firstSeenAt.getTime() + 6.9 * 86_400_000))).toEqual([]);
+    expect((await at(new Date(a.firstSeenAt.getTime() + 7.1 * 86_400_000))).map((p) => p.key)).toEqual([a.dedupKey]);
+    await t.db.prisma.seoSiteAlertSettings.create({ data: { siteId: site.id, weeklyDigest: false } });
+    expect((await run()).map((p) => p.key)).toEqual([a.dedupKey]);
+  });
+
+  it("critique : elle part tout de suite, même pour aggraver une alerte déjà annoncée", async () => {
+    const site = await seedSite(t, { name: "Mon Site" });
+    const a = await drop(site.id, { severity: "critical", subject: "syndic", title: "« syndic » perd 26 places sur mobile", detail: JSON.stringify({ before: 4, after: 30, unit: "place", device: "mobile", announcedAt: "2026-10-19T08:00:00.000Z" }) });
+    const out = await run();
+    expect(out.map((p) => p.key)).toEqual([a.dedupKey]);
+    // Le message dit que la baisse s'aggrave, sans répéter l'annonce.
+    expect(out[0].text).toBe(`🔴 Mon Site — La baisse de « syndic » s'aggrave et devient critique : mobile 4 → 30\nhttp://app.local/seo/${site.id}/alertes`);
+  });
+
+  it("critique jamais annoncée : le message d'annonce habituel", async () => {
+    const site = await seedSite(t);
+    const a = await drop(site.id, { severity: "critical" });
+    const [p] = await run();
+    expect(p.text).toContain(a.title);
+    expect(p.text).not.toContain("s'aggrave");
+  });
+
+  it("chute groupée aggravée : le nombre de mots-clés, pas la liste déjà envoyée", async () => {
+    const site = await seedSite(t);
+    const items = ["a", "b", "c"].map((q) => ({ label: q, query: q, before: 3, after: null }));
+    await alert(site.id, { kind: "position_drop_batch", severity: "critical", detail: JSON.stringify({ device: "mobile", items, announcedAt: "2026-10-19T08:00:00.000Z" }) });
+    const [p] = await run();
+    expect(p.text).toContain("La chute groupée de 3 mots-clés sur mobile s'aggrave et devient critique");
+    expect(p.text).not.toContain("a (3");
+  });
+
+  it("revenue près de son niveau avant l'envoi : rien à annoncer ; elle reste ouverte à l'écran", async () => {
+    const site = await seedSite(t);
+    const a = await drop(site.id, { detail: JSON.stringify({ before: 4, after: 12, current: 5, unit: "place" }) });
+    await digest(site.id, PLUS_TARD);
+    expect((await at(PLUS_TARD)).map((p) => p.key)).toEqual([`seo:digest:${site.id}:2026-10-26`]);
+    expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("OPEN");
+  });
+
+  it("échec d'envoi après 3 essais : elle ne repart pas pendant toute son attente", async () => {
+    const site = await seedSite(t);
+    const a = await drop(site.id);
+    await log(a.dedupKey, "FAILED", { attempts: 3, updatedAt: hoursAgo(1) });
+    await digest(site.id, PLUS_TARD);
+    expect((await at(PLUS_TARD)).map((p) => p.key)).toEqual([`seo:digest:${site.id}:2026-10-26`]);
+  });
+
+  it("récapitulatifs de plusieurs sites : une seule ligne avec les chiffres de chacun, tous marqués envoyés", async () => {
+    const a = await seedSite(t, { name: "A" });
+    const b = await seedSite(t, { name: "B", domain: "b.com", scopeValue: "b.com" });
+    await digest(a.id, NOW);
+    await digest(b.id, NOW, "Récapitulatif de la semaine du 26 octobre 2026 : 0 mot-clé dans le top 10, 0 gain, 2 pertes");
+    const out = await run();
+    expect(out).toHaveLength(1);
+    expect(out[0].text.split("\n")[0]).toBe("ℹ️ Récapitulatif de la semaine pour 2 sites : A (3 mots-clés dans le top 10, 1 gain, 0 perte) ; B (0 mot-clé dans le top 10, 0 gain, 2 pertes)");
+    await log(out[0].key, "SENT");
+    expect(await run()).toEqual([]);
+    expect(await t.db.prisma.seoAlert.count({ where: { notifiedAt: null } })).toBe(0);
   });
 });
 

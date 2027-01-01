@@ -164,7 +164,8 @@ describe("dates", () => {
 describe("avant / après", () => {
   it("formate nombres, unités et textes", () => {
     expect(nbsp(formatDetailValue(320, "clic"))).toBe("320 clics");
-    expect(nbsp(formatDetailValue(1, "place"))).toBe("1 place");
+    expect(nbsp(formatDetailValue(1, "place"))).toBe("1re place"); // un rang, pas une quantité
+    expect(nbsp(formatDetailValue(8, "place"))).toBe("8e place");
     expect(nbsp(formatDetailValue(44, "%"))).toBe("44 %");
     expect(formatDetailValue("503")).toBe("503");
     expect(formatDetailValue(null)).toBe("—");
@@ -179,7 +180,7 @@ describe("avant / après", () => {
     expect(beforeAfterText({ before: 5, after: null, unit: "place" })?.after).toBe("Hors top 100");
     expect(currentDetailText({ after: 12 })).toBeNull();
     expect(currentDetailText({ after: 12, current: 12 })).toBeNull();
-    expect(nbsp(currentDetailText({ after: 12, current: 18, unit: "place" }) ?? "")).toBe("18 places");
+    expect(nbsp(currentDetailText({ after: 12, current: 18, unit: "place" }) ?? "")).toBe("18e place");
     expect(currentDetailText({ after: 12, current: null, unit: "place" })).toBe("Hors top 100");
   });
   it("batchKeywordsPreview", () => {

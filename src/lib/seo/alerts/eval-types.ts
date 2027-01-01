@@ -83,6 +83,8 @@ export interface RecentAlertRef extends OpenAlertRef {
   status: AlertStatus;
   severity: AlertSeverity;
   autoResolved: boolean;
+  /** Un message WhatsApp l'a-t-il annoncée ? Absent = oui (on ne rafraîchit alors pas son contenu). */
+  notified?: boolean;
 }
 
 /** Site évalué (site actif, c'est-à-dire non archivé). */

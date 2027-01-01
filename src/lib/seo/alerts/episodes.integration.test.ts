@@ -14,7 +14,7 @@ let store: typeof import("./store");
 let collect: typeof import("./collect");
 
 const LOC = 2384;
-const WEEKS = ["2026-10-19", "2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"];
+const WEEKS = ["2026-10-19", "2026-10-26", "2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04"];
 
 beforeAll(async () => {
   t = await openTestDb("mc-alerts-episodes-");
@@ -58,6 +58,8 @@ const ONLY_DROPS: Partial<SiteAlertSettings> = { leaveTop10: false, competitorAh
 async function passe(site: Site, week: number, over: Partial<SiteAlertSettings> = ONLY_DROPS, day = 0): Promise<string[]> {
   const now = new Date(Date.parse(`${WEEKS[week]}T08:00:00Z`) + day * 86_400_000);
   const settings = { ...DEFAULT_SITE_ALERT_SETTINGS, ...over };
+  // Sans récapitulatif hebdomadaire, une alerte « à surveiller » n'attend pas : chaque passage montre ce qui part.
+  await t.db.prisma.seoSiteAlertSettings.upsert({ where: { siteId: site.id }, create: { siteId: site.id, weeklyDigest: false }, update: {} });
   const openAlerts = await store.loadOpenAlerts(site.id, ev.RANK_EVAL_KINDS as readonly SeoAlertKind[]);
   const r = await ev.evaluateRankAlerts({ site: { id: site.id, name: site.name, domain: site.domain }, settings, rules: [], openAlerts, now });
   await store.reconcileAlerts({ siteId: site.id, kinds: ev.RANK_EVAL_KINDS, ...r, now });
@@ -69,14 +71,14 @@ async function passe(site: Site, week: number, over: Partial<SiteAlertSettings> 
 }
 
 /** Rejoue une série : ordinateur et mobile, semaine par semaine. Renvoie le nombre de messages de chaque passage. */
-async function rejoue(desktop: R[], mobile: R[] = []) {
+async function rejoue(desktop: R[], mobile: R[] = [], over: Partial<SiteAlertSettings> = ONLY_DROPS) {
   const site = await seedSite(t);
   const k = await keyword(site, "logiciel syndic");
   const messages: number[] = [];
   for (let w = 0; w < Math.max(desktop.length, mobile.length); w++) {
     await check(site, k.id, "desktop", w, desktop[w]);
     await check(site, k.id, "mobile", w, mobile[w]);
-    messages.push((await passe(site, w)).length);
+    messages.push((await passe(site, w, over)).length);
   }
   return { site, k, messages, alertes: await alertes(site) };
 }
@@ -87,7 +89,7 @@ const resoudre = (id: string, at: string) => t.db.prisma.seoAlert.update({ where
 describe("baisse : une seule alerte, aggravée en place", () => {
   it("3, 3, 3 puis absent sur les deux appareils : à surveiller, puis critique la semaine suivante, un seul nouveau message", async () => {
     const { site, messages } = await rejoue([3, 3, 3, null], [3, 3, 3, null]);
-    expect(messages).toEqual([0, 0, 0, 2]); // un message par appareil
+    expect(messages).toEqual([0, 0, 0, 1]); // une ligne pour les deux appareils
     const first = await alertes(site);
     expect(first.map((a) => a.severity)).toEqual(["warning", "warning"]);
     expect(first.every((a) => a.detail.awaitingConfirmation)).toBe(true);
@@ -96,7 +98,7 @@ describe("baisse : une seule alerte, aggravée en place", () => {
 
     const k = await t.db.prisma.seoKeyword.findFirstOrThrow();
     for (const d of ["desktop", "mobile"]) await check(site, k.id, d, 4, null);
-    expect(await passe(site, 4)).toHaveLength(2);
+    expect(await passe(site, 4)).toHaveLength(1);
     expect(await passe(site, 4, ONLY_DROPS, 2)).toHaveLength(0); // même semaine, deux jours plus tard
     const second = await alertes(site);
     expect(second.map((a) => a.id)).toEqual(first.map((a) => a.id)); // mêmes alertes
@@ -151,7 +153,7 @@ describe("baisse : une seule alerte, aggravée en place", () => {
     for (const d of ["desktop", "mobile"]) await check(site, k.id, d, 5, 15);
     expect(await passe(site, 5)).toHaveLength(0);
     const dup = (await alertes(site)).find((x) => x.title === "doublon")!;
-    expect(dup).toMatchObject({ status: "RESOLVED", autoResolved: true, detail: { resolvedCause: "duplicate" } });
+    expect(dup).toMatchObject({ status: "RESOLVED", autoResolved: true, detail: { resolvedCause: "handled" } });
   });
 
   it("rétablie puis rechute (3, 3, 20, 3, 25, 26) : la rechute est signalée une fois confirmée", async () => {
@@ -160,10 +162,10 @@ describe("baisse : une seule alerte, aggravée en place", () => {
     expect(all).toMatchObject([{ status: "OPEN", detail: { before: 3, after: 26 } }]);
   });
 
-  it("alerte ouverte, un seul relevé revenu, puis rechute : l'ancienne laisse la place à la nouvelle", async () => {
-    const { messages, alertes: all } = await rejoue([3, 3, 20, 21, 3, 25, 26]);
-    expect(messages).toEqual([0, 0, 0, 1, 0, 0, 1]);
-    expect(all.map((a) => [a.status, a.detail.resolvedCause ?? null])).toEqual([["RESOLVED", "relapse"], ["OPEN", null]]);
+  it("alerte ouverte, deux relevés revenus, puis rechute confirmée : close, puis nouvelle alerte", async () => {
+    const { messages, alertes: all } = await rejoue([3, 3, 20, 21, 3, 3, 25, 26]);
+    expect(messages).toEqual([0, 0, 0, 1, 0, 0, 0, 1]);
+    expect(all.map((a) => [a.status, a.detail.resolvedCause ?? null])).toEqual([["RESOLVED", "recovered"], ["OPEN", null]]);
   });
 });
 
@@ -171,8 +173,10 @@ describe("relevés non mesurés", () => {
   it("absent d'une page lue en partie : ni chute hors du top 100, ni rétablissement", async () => {
     const { alertes: none } = await rejoue([10, 10, { lu: 12 }, { lu: 12 }], [10, 10, { lu: 12 }, { lu: 12 }]);
     expect(none).toEqual([]);
-    const { alertes: known } = await rejoue([5, 5, { lu: 18 }], [5, 5, { lu: 18 }]);
-    expect(known).toHaveLength(2);
+    // Une page lue en partie, recoupée par un relevé sûr (rang lu) : la borne basse sert au texte.
+    const { alertes: known } = await rejoue([5, 5, 30, { lu: 18 }]);
+    expect(known).toHaveLength(1);
+    expect(known[0]!.severity).toBe("warning");
     expect(known[0]!.title).toContain("au moins 14 places");
     expect(known[0]!.title).toContain("non mesuré au-delà du rang 18");
     expect(known.some((a) => `${a.title} ${a.detail.note}`.includes("hors du top 100"))).toBe(false);
@@ -236,6 +240,169 @@ describe("cannibalisation : une alerte par mot-clé, un message par site", () =>
     for (const id of ids) for (const d of ["desktop", "mobile"]) await check(site, id, d, 3, 14, AUTRE);
     expect(await passe(site, 3, ONLY)).toHaveLength(0);
     expect(await alertes(site)).toHaveLength(4);
+  });
+});
+
+/** Un test par défaut reproduit à la seconde relecture : chacun échoue sur les règles d'avant. */
+describe("défauts de la seconde relecture", () => {
+  const AVEC_TOP10: Partial<SiteAlertSettings> = { ...ONLY_DROPS, leaveTop10: true };
+  const ouvertes = (all: Awaited<ReturnType<typeof alertes>>) => all.filter((a) => a.status !== "RESOLVED");
+
+  it("1a. 3 vers 25 sur les deux appareils : deux fiches, une seule ligne, aucune « sortie du top 10 » en plus", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site, "logiciel syndic");
+    const messages: string[][] = [];
+    for (const [w, r] of ([3, 3, 25, 25] as R[]).entries()) {
+      for (const d of ["desktop", "mobile"]) await check(site, k.id, d, w, r);
+      messages.push(await passe(site, w, AVEC_TOP10));
+    }
+    expect(messages.map((m) => m.length)).toEqual([0, 0, 1, 1]); // constat, puis aggravation
+    expect(messages[2]![0]).toContain("« logiciel syndic » recule : ordinateur 3 → 25, mobile 3 → 25");
+    expect(messages[3]![0]).toContain("La baisse de « logiciel syndic » s'aggrave et devient critique : ordinateur 3 → 25, mobile 3 → 25");
+    expect((await alertes(site)).map((a) => [a.kind, a.severity])).toEqual([["position_drop", "critical"], ["position_drop", "critical"]]);
+  });
+
+  it("1b. sortie du top 10 déjà ouverte à côté d'une chute : close sans message ; sans chute (9 vers 12), elle part seule", async () => {
+    const { site, k } = await rejoue([3, 3, 25, 25]);
+    await t.db.prisma.seoAlert.create({
+      data: { siteId: site.id, kind: "leave_top10", dedupKey: `seo:leave_top10:${site.id}:${k.id}:desktop:${WEEKS[3]}`, subject: "x", title: "doublon", severity: "warning", detail: JSON.stringify({ before: 3, after: 25, weekStart: WEEKS[3] }), firstSeenAt: new Date(`${WEEKS[3]}T08:00:00Z`), lastSeenAt: new Date(), notifiedAt: new Date() },
+    });
+    await check(site, k.id, "desktop", 4, 26);
+    expect(await passe(site, 4, AVEC_TOP10)).toEqual([]);
+    expect((await alertes(site)).find((a) => a.title === "doublon")).toMatchObject({ status: "RESOLVED", autoResolved: true, detail: { resolvedCause: "duplicate" } });
+
+    const petite = await rejoue([9, 9, 12, 12], [], AVEC_TOP10);
+    expect(petite.messages).toEqual([0, 0, 0, 1]);
+    expect(petite.alertes.map((a) => a.kind)).toEqual(["leave_top10"]);
+  });
+
+  it("1c. salve de 6 mots-clés : les deux chutes groupées, rien qui les masque", async () => {
+    const site = await seedSite(t);
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i++) ids.push((await keyword(site, `mot ${i}`)).id);
+    let messages: string[] = [];
+    for (const [w, r] of ([2, 2, null] as R[]).entries()) {
+      for (const id of ids) for (const d of ["desktop", "mobile"]) await check(site, id, d, w, r);
+      messages = await passe(site, w, AVEC_TOP10);
+    }
+    expect(messages).toHaveLength(2);
+    expect(messages.every((m) => m.includes("Chute groupée de 6 mots-clés"))).toBe(true);
+  });
+
+  it("2a. résolue à la main, une seule bonne semaine, puis rechute (3, 25, 25, résolue, 4, 25, 25) : rien ne repart", async () => {
+    const { site, k } = await rejoue([3, 3, 25, 25]);
+    for (const a of await alertes(site)) await resoudre(a.id, `${WEEKS[3]}T12:00:00Z`);
+    for (const [i, r] of ([4, 25, 25] as R[]).entries()) {
+      await check(site, k.id, "desktop", 4 + i, r);
+      expect(await passe(site, 4 + i)).toEqual([]);
+    }
+    expect((await alertes(site)).map((a) => a.status)).toEqual(["RESOLVED"]);
+  });
+
+  it("2b. une bonne semaine sur trois : toujours la même alerte, un seul message", async () => {
+    const { messages, alertes: all } = await rejoue([3, 3, 25, 25, 4, 25, 25, 4, 25, 25]);
+    expect(messages).toEqual([0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    expect(all.map((a) => a.status)).toEqual(["OPEN"]);
+  });
+
+  it("3a. deux pages lues jusqu'au rang 18, la même semaine ou deux semaines de suite : aucune alerte", async () => {
+    expect((await rejoue([5, 5, { lu: 18 }, { lu: 18 }], [5, 5, { lu: 18 }, { lu: 18 }], AVEC_TOP10)).alertes).toEqual([]);
+  });
+
+  it("3b. un seul relevé sûr : à surveiller ; le second relevé sûr de suite : critique", async () => {
+    const gravites = async (...list: R[]) => (await rejoue([5, 5, ...list])).alertes.map((a) => a.severity);
+    expect(await gravites({ lu: 30 }, 60)).toEqual(["warning"]);
+    expect(await gravites({ lu: 30 }, 60, 61)).toEqual(["critical"]);
+  });
+
+  it("4. cannibalisation : ni site disparu, ni départ plus loin que 30 ; le cas utile reste", async () => {
+    const site = await seedSite(t);
+    const SEULE: Partial<SiteAlertSettings> = { ...ONLY_DROPS, positionDrop: false, cannibalisation: true };
+    const CIBLE = "https://exemple.com/cible";
+    const AUTRE = "https://exemple.com/autre";
+    const cas: Array<[string, R[]]> = [["disparu", [4, 18, null]], ["crm", [46, 60, 67]], ["courrier", [81, 70, 66]], ["utile", [4, 18, 19]]];
+    for (const [q, list] of cas) {
+      const k = await keyword(site, q, "/cible");
+      for (const [w, r] of list.entries()) await check(site, k.id, "desktop", w, r, w === 0 ? CIBLE : AUTRE);
+    }
+    await passe(site, 2, SEULE);
+    expect((await alertes(site)).map((a) => a.subject)).toEqual(["utile"]);
+  });
+
+  it("5a. critique déjà envoyée, ramenée à « à surveiller », puis confirmée : redevient critique sans second message", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site, "agence");
+    for (const d of ["desktop", "mobile"]) for (const [w, r] of ([5, 5, null] as R[]).entries()) await check(site, k.id, d, w, r);
+    const vue = new Date(`${WEEKS[2]}T00:15:00Z`);
+    await t.db.prisma.seoAlert.create({
+      data: { siteId: site.id, kind: "position_drop", dedupKey: `seo:position_drop:${site.id}:${k.id}:mobile:${WEEKS[2]}`, subject: "agence", title: "ancienne", severity: "critical", detail: JSON.stringify({ before: 5, after: null, weekStart: WEEKS[2] }), firstSeenAt: vue, lastSeenAt: vue, notifiedAt: vue },
+    });
+    // L'ordinateur n'avait pas d'alerte : la sienne est déjà partie elle aussi.
+    await passe(site, 2);
+    const mobile = async () => (await alertes(site)).find((a) => a.dedupKey.includes(":mobile:"))!;
+    expect(await mobile()).toMatchObject({ severity: "warning", status: "OPEN" });
+    await t.db.prisma.seoAlert.deleteMany({ where: { dedupKey: { contains: ":desktop:" } } });
+    await t.db.prisma.seoRankCheck.deleteMany({ where: { device: "desktop" } });
+
+    await check(site, k.id, "mobile", 3, null);
+    expect(await passe(site, 3)).toEqual([]);
+    expect(await mobile()).toMatchObject({ severity: "critical", status: "OPEN", firstSeenAt: vue });
+  });
+
+  it("5b. « Apparue » garde la date du premier constat après une aggravation", async () => {
+    const { listAlerts } = await import("./queries");
+    const { parseAlertListQuery } = await import("./list-query");
+    const { site } = await rejoue([3, 3, 25, 25], [3, 3, 25, 25]);
+    const liste = (await listAlerts(site.id, parseAlertListQuery(new URLSearchParams()))).alerts;
+    expect(liste.map((a) => [a.severity, a.firstSeenAt.slice(0, 10)])).toEqual([["critical", WEEKS[2]], ["critical", WEEKS[2]]]);
+  });
+
+  it("6. un seul relevé sur les deux appareils : jamais « confirmée » et « en attente » à la fois, et le message le dit", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site, "agence");
+    for (const d of ["desktop", "mobile"]) for (const [w, r] of ([1, 1, null] as R[]).entries()) await check(site, k.id, d, w, r);
+    const [message] = await passe(site, 2);
+    expect(message).toContain("vue sur les deux appareils, mais sur un seul relevé");
+    for (const a of await alertes(site)) {
+      expect(a.detail.note).toContain("vue sur les deux appareils, mais sur un seul relevé");
+      expect(a.detail.note).not.toMatch(/confirmée|\d{4}-\d{2}-\d{2}/);
+    }
+  });
+
+  it("8. « syndic » mobile : premier pendant des semaines, loin, revenu une fois, puis deux absences de suite", async () => {
+    const { alertes: all } = await rejoue([], [1, 2, 1, 2, 1, null, 56, 54, 61, 5, null, null]);
+    const syndic = ouvertes(all);
+    expect(syndic).toHaveLength(1);
+    expect(syndic[0]).toMatchObject({ kind: "position_drop", severity: "critical" });
+    // Alerte d'avant close par l'ancienne règle : la seconde absence suffit à la signaler.
+    const site = await seedSite(t);
+    const k = await keyword(site, "syndic");
+    for (const [w, r] of ([1, 2, 1, 2, 1, null, 56, 54, 61, 5, null] as R[]).entries()) await check(site, k.id, "mobile", w, r);
+    expect(await passe(site, 10)).toEqual([]);
+    await check(site, k.id, "mobile", 11, null);
+    expect(await passe(site, 11)).toHaveLength(1);
+  });
+});
+
+describe("attente du prochain message", () => {
+  it("à surveiller : attend le récapitulatif ; l'aggravation critique part le jour même", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site, "syndic");
+    await t.db.prisma.seoSiteAlertSettings.create({ data: { siteId: site.id, weeklyDigest: true } });
+    for (const d of ["desktop", "mobile"]) for (const w of [0, 1]) await check(site, k.id, d, w, 3);
+    for (const d of ["desktop", "mobile"]) await check(site, k.id, d, 2, 25);
+    expect(await passe(site, 2, ONLY_DROPS, 2)).toEqual([]); // mercredi : elle attend
+    expect(await passe(site, 3)).toEqual([]); // pas de récapitulatif dans ce test
+    expect(await passe(site, 3, ONLY_DROPS, 2)).toHaveLength(1); // 7 jours plus tard : plus d'attente
+    for (const d of ["desktop", "mobile"]) await check(site, k.id, d, 3, 26);
+    const urgent = await passe(site, 3, ONLY_DROPS, 3);
+    expect(urgent).toHaveLength(1);
+    expect(urgent[0]).toContain("s'aggrave et devient critique");
+  });
+
+  it("disparition durable : 12 puis absent est signalé, 25 puis absent ne l'est pas", async () => {
+    expect((await rejoue([15, 12, null, null])).alertes).toHaveLength(1);
+    expect((await rejoue([25, 25, null, null])).alertes).toEqual([]);
   });
 });
 

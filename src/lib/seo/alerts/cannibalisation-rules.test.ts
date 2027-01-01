@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { alertDetailSchema, cannibalisationKey } from "./types";
 import type { OpenAlertRef } from "./eval-types";
 import {
-  cannibalisationStillHolds,
+  cannibalisationHoldOf,
   cheminDe,
   estLaCible,
   evaluateCannibalisation,
@@ -126,32 +126,19 @@ describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
     expect(c.detail.note!.length).toBeLessThanOrEqual(500);
   });
 
-  it("2. changement de page (RankedPageChange ou previousUrl != url) : détecté même sans RankedPageChange et même si un relevé ultérieur passe null", () => {
+  it("2. changement de page (RankedPageChange ou previousUrl != url) : détecté même sans RankedPageChange ; un site qui n'est plus classé relève de l'alerte de chute", () => {
     // Sans RankedPageChange mais previousUrl != url dans les relevés.
     const fromReleves = eval1(serie({ changements: [] }))!;
     expect(fromReleves).not.toBeNull();
     expect(fromReleves.detail.reason).toBe("page_changed");
     expect(fromReleves.detail).toMatchObject({ before: 4, after: 18, previousUrl: CIBLE, url: AUTRE, targetPage: CIBLE });
 
-    // Départ de la cible puis perte complète (position: null, url: null) au relevé suivant : ne s'annule plus à tort !
-    const lostToNull = eval1(
-      serie({
-        releves: [releve(S[1], 4, CIBLE), releve(S[2], 16, AUTRE), releve(S[3], null, null)],
-        changements: [sortie(S[2], 4, 16)],
-      }),
-    )!;
-    expect(lostToNull).not.toBeNull();
-    expect(lostToNull.severity).toBe("warning");
-    expect(lostToNull.detail).toMatchObject({
-      before: 4,
-      after: null,
-      targetPage: CIBLE,
-      url: AUTRE,
-      previousUrl: CIBLE,
-      weekStart: S[3],
-      reason: "page_changed",
+    // Départ de la cible puis disparition : plus aucune page ne prend la place de la cible.
+    const lostToNull = serie({
+      releves: [releve(S[1], 4, CIBLE), releve(S[2], 16, AUTRE), releve(S[3], null, null)],
+      changements: [sortie(S[2], 4, 16)],
     });
-    expect(alertDetailSchema.safeParse(lostToNull.detail).success).toBe(true);
+    expect(eval1(lostToNull)).toBeNull();
 
     // Changement entre deux pages non cibles avec dégradation > places : détecté en page_changed.
     const nonTargetSwitch = eval1(
@@ -214,23 +201,23 @@ describe("cannibalisation : les 3 situations réelles (PR-3)", () => {
     expect(eval1({ ...s, releves: [s.releves[0]!] })).toBeNull();
   });
 
-  it("cannibalisationStillHolds : maintient sur 1 relevé OK revenu sur cible, résout après 2 relevés OK consécutifs sur la cible", () => {
+  it("cannibalisationHoldOf : maintient sur 1 relevé OK revenu sur cible, résout après 2 relevés OK consécutifs sur la cible", () => {
     const key = cannibalisationKey({ siteId: "s1", keywordId: "k1", changeDate: S[2] });
     const open: OpenAlertRef = { dedupKey: key, kind: "cannibalisation", subject: "casque velo ville", detail: {}, ruleId: null };
 
     // 1 seul relevé OK revenu sur cible (S[4]) -> gardée par hystérésis.
     const oneBack = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE)] });
-    expect(cannibalisationStillHolds(open, [oneBack])).toBe(true);
+    expect(cannibalisationHoldOf(open, [oneBack]).holds).toBe(true);
 
     // 2e relevé OK consécutif revenu sur cible (S[5]) -> résolue !
     const twoBack = serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE), releve(S[5], 4, CIBLE)] });
-    expect(cannibalisationStillHolds(open, [twoBack])).toBe(false);
+    expect(cannibalisationHoldOf(open, [twoBack]).holds).toBe(false);
 
     // Retour sur cible mais 2e relevé est SUSPECT -> gardée.
     const suspectBack = serie({
       releves: [releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], 5, CIBLE), releve(S[5], 4, CIBLE, { status: "SUSPECT" })],
     });
-    expect(cannibalisationStillHolds(open, [suspectBack])).toBe(true);
+    expect(cannibalisationHoldOf(open, [suspectBack]).holds).toBe(true);
   });
 });
 
@@ -248,24 +235,32 @@ describe("cannibalisation : alerte (détails, seuils et formats)", () => {
     expect(c.detail.note).toContain("ce n'est pas une preuve de cause");
     expect(c.detail.note).toContain("/casques");
     expect(c.detail.note).toContain("/blog/choisir-casque");
-    expect(c.detail.note).toContain(S[2]);
+    expect(c.detail.note).toContain("depuis la semaine du 30 novembre 2026"); // une seule date, en français
+    expect(c.detail.note).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(c.detail.note!.length).toBeLessThanOrEqual(500);
     expect(alertDetailSchema.safeParse(c.detail).success).toBe(true);
   });
 
-  it("jamais critique : une hypothèse à vérifier reste « à surveiller », même hors du top 100", () => {
+  it("jamais critique : une hypothèse à vérifier reste « à surveiller », même très loin", () => {
     expect(eval1(serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], 90, AUTRE)] }))!.severity).toBe("warning");
-    const sansPosition = eval1(serie({ releves: [releve(S[2], 16, AUTRE), releve(S[3], null, AUTRE)] }))!;
-    expect(sansPosition.severity).toBe("warning");
-    expect(sansPosition.detail.after).toBeNull();
-    expect(sansPosition.title).toContain("position 4 vers hors du top 100");
   });
 
-  it("non classé = 100 : dégradation comptée même à la position de référence 95", () => {
-    const s = serie({ changements: [sortie(S[2], 80, null)], releves: [releve(S[2], null, AUTRE), releve(S[3], null, AUTRE)] });
-    expect(eval1(s)).not.toBeNull();
-    const proche = serie({ changements: [sortie(S[2], 95, null)], releves: [releve(S[2], null, AUTRE), releve(S[3], null, AUTRE)] });
-    expect(eval1(proche)).toBeNull(); // 100 - 95 = 5, pas plus que 10 (et position null non classée -> pas wrong_target_persistent)
+  it("dernier relevé sans le site : pas d'alerte, et l'alerte ouverte se clôt avec son motif", () => {
+    const s = serie({ releves: [releve(S[1], 4, CIBLE), releve(S[2], 16, AUTRE), releve(S[3], 18, AUTRE), releve(S[4], null, null)] });
+    expect(eval1(s)).toBeNull();
+    const ouverte = { dedupKey: "seo:cannibalisation:s1:k1:tous:2026-11-30", kind: "cannibalisation" as const, subject: "casque velo ville", detail: { before: 4, after: 18 }, ruleId: null };
+    expect(cannibalisationHoldOf(ouverte, [s], new Set())).toMatchObject({ holds: false, cause: "not_ranked" });
+  });
+
+  it("position de départ plus loin que 30 : Google hésite entre des pages qui ne comptent pas encore (46 vers 67, 81 vers 66)", () => {
+    const change = (avant: number, a: number, b: number) => serie({ changements: [sortie(S[2], avant, a)], releves: [releve(S[1], avant, CIBLE), releve(S[2], a, AUTRE), releve(S[3], b, AUTRE)] });
+    expect(eval1(change(46, 60, 67))).toBeNull();
+    expect(eval1(change(81, 70, 66))).toBeNull();
+    expect(eval1(change(31, 50, 52))).toBeNull();
+    expect(eval1(change(30, 50, 52))).not.toBeNull();
+    // Jamais classé sur la cible : c'est le premier relevé sur la mauvaise page qui compte.
+    expect(eval1(serie({ changements: [], releves: [releve(S[2], 46, AUTRE), releve(S[3], 47, AUTRE)] }))).toBeNull();
+    expect(eval1(serie({ changements: [], releves: [releve(S[2], 26, AUTRE), releve(S[3], 47, AUTRE)] }))).not.toBeNull();
   });
 
   it("seuil cannibalisationPlaces gouverne l'escalade page_changed (perte > N) vs wrong_target_persistent", () => {

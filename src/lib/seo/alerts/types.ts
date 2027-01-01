@@ -358,6 +358,8 @@ export const RESOLVED_CAUSE_TEXTS: Record<ResolvedCause, string> = {
  *    la date de l'envoi, que lisent les fenêtres d'envoi et l'autopilote) ;
  *  - `announcedAt` / `mailedAt` : date du message WhatsApp / de l'e-mail qui avait déjà annoncé une alerte aggravée depuis : le
  *    nouveau message dit alors qu'elle s'aggrave, sans répéter l'annonce ;
+ *  - `announcedRank` : position annoncée par ce message (voir `rankOf` dans `keyword-lines.ts`) ; si la nouvelle n'est pas pire, le
+ *    message dit « se confirme » ;
  *  - `criticalNotified` : alerte déjà envoyée comme critique, puis ramenée à « à surveiller » ; si elle redevient critique, rien ne repart.
  */
 export const alertDetailSchema = z.strictObject({
@@ -392,6 +394,7 @@ export const alertDetailSchema = z.strictObject({
   appearedAt: z.iso.datetime().optional(),
   announcedAt: z.iso.datetime().optional(),
   mailedAt: z.iso.datetime().optional(),
+  announcedRank: z.number().finite().optional(),
   criticalNotified: z.boolean().optional(),
   /**
    * Alerte « Page importante non indexée » seulement. `returnedToIndex` : posé sur une alerte RÉSOLUE automatiquement quand

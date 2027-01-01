@@ -128,6 +128,12 @@ function readingText(r: Pick<RankReading, "position" | "depthRead">): string {
   const beyond = unmeasuredBeyond(r);
   return beyond === null ? placeText(r.position) : `non mesuré au-delà du rang ${beyond}`;
 }
+/** Place du site face à un concurrent, à la suite de la position de celui-ci. */
+function siteSideText(r: Pick<RankReading, "position" | "depthRead">): string {
+  const beyond = unmeasuredBeyond(r);
+  if (beyond !== null) return `, votre site n'est pas dans les ${beyond} premiers`;
+  return r.position === null ? ", votre site est hors du top 100" : ` contre ${placeText(r.position)}`;
+}
 /** Valeur « après » du détail : le rang, null (hors du top 100), ou le texte qui dit jusqu'où la page a été lue. */
 function afterDetail(r: Pick<RankReading, "position" | "depthRead">): Pick<AlertDetail, "after" | "unit"> {
   return unmeasuredBeyond(r) === null ? { after: r.position, unit: "place" } : { after: readingText(r) };
@@ -446,7 +452,7 @@ export function evaluateCompetitorAhead(pairs: readonly RankPair[], ctx: RankRul
         dedupKey: competitorAheadKey({ siteId: ctx.siteId, keywordId: p.keywordId, device: p.device, domain, weekStart: p.weekStart }),
         kind: "competitor_ahead",
         subject: p.query,
-        title: `${domain} passe devant votre site sur « ${p.query} » (${deviceText(p.device)}) : position ${now} contre ${readingText(site)}`,
+        title: `${domain} passe devant votre site sur « ${p.query} » (${deviceText(p.device)}) : position ${now}${siteSideText(site)}`,
         detail: baseDetail(p, {
           before: p.competitors.previous[domain] ?? null,
           after: now ?? null,

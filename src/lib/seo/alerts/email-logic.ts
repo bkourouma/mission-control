@@ -227,7 +227,7 @@ function formatValue(v: AlertDetailValue | undefined): string {
 }
 
 function detailLine(detail: AlertDetail): string | null {
-  if (detail.before === undefined && detail.after === undefined) return null;
+  if (detail.before === detail.after) return null; // rien à comparer, ou position inchangée (cannibalisation)
   const unit = detail.unit ? ` ${truncate(detail.unit, 20)}` : "";
   // Une position absente est une information : « 5 → hors du top 100 », jamais « 5 → — place ».
   const unranked = (v: AlertDetailValue | undefined): boolean => v === null && detail.unit === "place";

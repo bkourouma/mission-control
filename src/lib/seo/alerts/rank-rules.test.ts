@@ -456,6 +456,12 @@ describe("competitor_ahead", () => {
   const withComp = (current: Record<string, number | null>, previous: Record<string, number | null> | null, over: Partial<RankPair> = {}) =>
     pair({ keywordId: "a", tags: ["prioritaire"], previousPosition: 5, position: 5, competitors: { current, previous }, ...over });
 
+  it("site absent de la page lue : le titre dit ce qui est su, sans « contre non mesuré »", () => {
+    const titre = (over: Partial<RankPair>) => evaluateCompetitorAhead([withComp({ "rival.com": 4 }, { "rival.com": 20 }, over)], CTX)[0]?.title;
+    expect(titre({ position: null, depthRead: 18, previousPosition: 18 })).toMatch(/: position 4, votre site n'est pas dans les 18 premiers$/);
+    expect(titre({ position: null, depthRead: 100, previousPosition: 18 })).toMatch(/: position 4, votre site est hors du top 100$/);
+    expect(titre({ position: 9, previousPosition: 8 })).toMatch(/: position 4 contre position 9$/);
+  });
   it("alerte quand le concurrent passe devant", () => {
     const out = evaluateCompetitorAhead([withComp({ "rival.com": 3 }, { "rival.com": 8 })], CTX);
     expect(out).toHaveLength(1);

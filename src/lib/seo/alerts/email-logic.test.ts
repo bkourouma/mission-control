@@ -186,7 +186,13 @@ describe("texte de l'e-mail", () => {
       buildAlertEmail({ siteId: "s1", siteName: "S", plan: planBatch([alert({ title: "Annonce", severity: "critical", detail: JSON.stringify({ before: 4, after: 30, unit: "place", device: "mobile", keyword: "syndic", ...over }) })]), appUrl: null }).text;
     expect(mail({ mailedAt: "2026-12-01T08:00:00.000Z" })).toContain("La baisse de « syndic » s'aggrave et devient critique : mobile 4 → 30");
     expect(mail({ mailedAt: "2026-12-01T08:00:00.000Z" })).not.toContain("Annonce");
+    expect(mail({ mailedAt: "2026-12-01T08:00:00.000Z", announcedRank: 100 })).toContain("La baisse de « syndic » se confirme et devient critique : mobile 4 → 30");
     expect(mail({ announcedAt: "2026-12-01T08:00:00.000Z" })).toContain("Annonce"); // jamais envoyée par e-mail
+  });
+
+  it("position inchangée (cannibalisation) : aucune variation affichée", () => {
+    const { text } = buildAlertEmail({ siteId: "s1", siteName: "S", plan: planBatch([alert({ kind: "cannibalisation", title: "Autre page", detail: JSON.stringify({ before: 12, after: 12, unit: "place" }) })]), appUrl: null });
+    expect(text).not.toContain("→");
   });
 
   const plan = planBatch([

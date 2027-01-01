@@ -258,7 +258,8 @@ describe("défauts de la seconde relecture", () => {
     }
     expect(messages.map((m) => m.length)).toEqual([0, 0, 1, 1]); // constat, puis aggravation
     expect(messages[2]![0]).toContain("« logiciel syndic » recule : ordinateur 3 → 25, mobile 3 → 25");
-    expect(messages[3]![0]).toContain("La baisse de « logiciel syndic » s'aggrave et devient critique : ordinateur 3 → 25, mobile 3 → 25");
+    // Même position que dans l'annonce : elle se confirme, elle ne s'aggrave pas.
+    expect(messages[3]![0]).toContain("La baisse de « logiciel syndic » se confirme et devient critique : ordinateur 3 → 25, mobile 3 → 25");
     expect((await alertes(site)).map((a) => [a.kind, a.severity])).toEqual([["position_drop", "critical"], ["position_drop", "critical"]]);
   });
 
@@ -400,9 +401,79 @@ describe("attente du prochain message", () => {
     expect(urgent[0]).toContain("s'aggrave et devient critique");
   });
 
+  /** Site avec récapitulatif actif, relevés posés sur les deux appareils, un passage le jour voulu. */
+  async function suivi(jours: number = 0) {
+    const site = await seedSite(t);
+    const k = await keyword(site, "syndic");
+    await t.db.prisma.seoSiteAlertSettings.create({ data: { siteId: site.id, weeklyDigest: true } });
+    const releve = async (w: number, r: R) => {
+      for (const d of ["desktop", "mobile"]) await check(site, k.id, d, w, r);
+    };
+    for (const w of [0, 1]) await releve(w, 3);
+    await releve(2, 12);
+    return { site, releve, premier: () => passe(site, 2, ONLY_DROPS, jours) };
+  }
+
+  it("retenue parce que revenue à 3, puis rechute à 12 des semaines : un seul message", async () => {
+    const { site, releve, premier } = await suivi(2);
+    expect(await premier()).toEqual([]); // mercredi : elle attend
+    await releve(3, 3);
+    expect(await passe(site, 3)).toEqual([]);
+    const messages: string[] = [];
+    for (const w of [4, 5, 6, 7]) {
+      await releve(w, 12);
+      messages.push(...(await passe(site, w)), ...(await passe(site, w, ONLY_DROPS, 2)));
+    }
+    expect(messages).toHaveLength(1);
+    expect((await alertes(site)).map((a) => [a.status, a.notifiedAt !== null])).toEqual([["OPEN", true], ["OPEN", true]]);
+  });
+
+  it("close avant l'envoi, puis rouverte trois semaines plus tard : un seul message", async () => {
+    const { site, releve, premier } = await suivi();
+    expect(await premier()).toEqual([]);
+    for (const a of await alertes(site)) await t.db.prisma.seoAlert.update({ where: { id: a.id }, data: { status: "RESOLVED", autoResolved: true, resolvedAt: new Date(`${WEEKS[3]}T00:00:00Z`) } });
+    for (const w of [3, 4, 5]) await releve(w, 13);
+    expect(await passe(site, 5)).toHaveLength(1);
+    expect(await passe(site, 5, ONLY_DROPS, 2)).toEqual([]);
+  });
+
+  it("moteur arrêté au-delà du 7e jour : un seul message à la reprise", async () => {
+    const { site, releve, premier } = await suivi();
+    expect(await premier()).toEqual([]);
+    for (const w of [3, 4]) await releve(w, 13);
+    expect(await passe(site, 4)).toHaveLength(1);
+    expect(await passe(site, 4, ONLY_DROPS, 2)).toEqual([]);
+  });
+
+  it("annoncée « hors du top 100 », puis 56 : elle se confirme, elle ne s'aggrave pas", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site, "syndic");
+    const messages: string[] = [];
+    for (const [w, r] of ([1, 1, null, 56] as R[]).entries()) {
+      for (const d of ["desktop", "mobile"]) await check(site, k.id, d, w, r);
+      messages.push(...(await passe(site, w)));
+    }
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toContain("La baisse de « syndic » se confirme et devient critique : ordinateur 1 → 56, mobile 1 → 56");
+  });
+
   it("disparition durable : 12 puis absent est signalé, 25 puis absent ne l'est pas", async () => {
     expect((await rejoue([15, 12, null, null])).alertes).toHaveLength(1);
     expect((await rejoue([25, 25, null, null])).alertes).toEqual([]);
+  });
+});
+
+describe("baisse par étapes : 8, 12, puis 40", () => {
+  it("sortie du top 10 coupée : la chute est annoncée une fois confirmée, contre le niveau de départ", async () => {
+    const { messages, alertes: all } = await rejoue([8, 8, 12, 40, 41, 41]);
+    expect(messages).toEqual([0, 0, 0, 0, 1, 0]);
+    expect(all).toMatchObject([{ kind: "position_drop", severity: "critical", detail: { before: 8, after: 41 } }]);
+  });
+
+  it("sortie du top 10 active : 12 est annoncé, puis la chute à 40 l'est aussi, une fois, et la remplace", async () => {
+    const { messages, alertes: all } = await rejoue([8, 8, 12, 12, 40, 41, 41], [], { ...ONLY_DROPS, leaveTop10: true });
+    expect(messages).toEqual([0, 0, 0, 1, 0, 1, 0]);
+    expect(all.map((a) => [a.kind, a.status, a.severity, a.detail.resolvedCause ?? null])).toEqual([["leave_top10", "RESOLVED", "warning", "duplicate"], ["position_drop", "OPEN", "critical", null]]);
   });
 });
 

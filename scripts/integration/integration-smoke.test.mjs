@@ -729,7 +729,7 @@ describe("PR-5 : sonde locale complète contre serveur HTTP mock", () => {
       res.end();
     });
 
-    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/missing", "/ext", "/to-404", "/to-noindex"] });
+    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/missing", "/ext", "/to-404", "/to-noindex"], siteOrigin: "https://exemple.test" });
     const byPath = Object.fromEntries(report.pages.map((p) => [p.path, p.issues.map((i) => `${i.code}:${i.level}`)]));
     expect(byPath["/missing"]).toEqual(["canonical_missing:error"]);
     expect(byPath["/ext"]).toEqual(["canonical_out_of_origin:error"]);
@@ -738,7 +738,7 @@ describe("PR-5 : sonde locale complète contre serveur HTTP mock", () => {
     expect(verdictFor(report).verdict).toBe("NEEDS_FIX");
   });
 
-  it("page absente du sitemap → erreur (hors exclusion explicite)", async () => {
+  it("page absente du sitemap → avertissement, jamais bloquant (hors exclusion explicite)", async () => {
     const mock = await startMockServer((req, res) => {
       const url = new URL(req.url, "http://127.0.0.1");
       const base = `http://127.0.0.1:${mock.port}`;
@@ -764,12 +764,12 @@ describe("PR-5 : sonde locale complète contre serveur HTTP mock", () => {
     expect(report.pages.find((p) => p.path === "/").issues).toEqual([]);
     expect(report.pages.find((p) => p.path === "/ignoree").issues).toEqual([]);
     expect(report.pages.find((p) => p.path === "/oubliee").issues).toMatchObject([
-      { code: "sitemap_page_missing", level: "error" },
+      { code: "sitemap_page_missing", level: "warn" },
     ]);
-    expect(verdictFor(report).verdict).toBe("NEEDS_FIX");
+    expect(verdictFor(report).verdict).toBe("READY_TO_MERGE");
   });
 
-  it("liens internes sortants : 404/500 → erreur, plafond à 50 liens uniques par page", async () => {
+  it("liens internes sortants : 404 → erreur, 500 → avertissement, plafond à 50 liens uniques par page", async () => {
     let probedCount = 0;
     const mock = await startMockServer((req, res) => {
       const url = new URL(req.url, "http://127.0.0.1");
@@ -817,9 +817,10 @@ describe("PR-5 : sonde locale complète contre serveur HTTP mock", () => {
     });
 
     const brokenReport = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/"] });
-    expect(brokenReport.pages[0].issues).toMatchObject([{ code: "internal_link_broken", level: "error" }]);
-    expect(brokenReport.pages[0].issues[0].message).toContain("/casse-404");
-    expect(brokenReport.pages[0].issues[0].message).toContain("/casse-500");
+    expect(brokenReport.pages[0].issues).toMatchObject([
+      { code: "internal_link_broken", level: "error", target: "/casse-404" },
+      { code: "internal_link_unverified", level: "warn", target: "/casse-500" },
+    ]);
     expect(verdictFor(brokenReport).verdict).toBe("NEEDS_FIX");
 
     const cappedReport = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/many"] });

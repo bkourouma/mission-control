@@ -219,6 +219,41 @@ describe("intégration sur un dépôt factice", () => {
     expect(git(remoteDir, "show", "claude/integration:index.html")).not.toMatch(/Cabinet de conseil/);
   });
 
+  it("juge les pages neuves avec le domaine public fourni et un lien 404 ajouté comme une erreur de la PR", { timeout: 180_000 }, async () => {
+    const neuve = (name, canonical, body = "") =>
+      writeFileSync(
+        join(seedDir, `${name}.html`),
+        page({
+          title: "Accompagnement — Cabinet Exemple",
+          description: "Le cabinet Exemple vous accompagne dans la durée, du diagnostic à la mise en place de votre organisation.",
+          h1: "Accompagnement",
+          canonical,
+        }).replace("<p>", `${body}<p>`),
+      );
+    // Sitemap à deux hôtes : sans le domaine fourni, aucun hôte ne peut être déduit.
+    const sitemap = '<urlset><url><loc>https://exemple.test/</loc></url><url><loc>https://aide.exemple.test/</loc></url></urlset>\n';
+    pushBranch("claude/saine", () => (neuve("saine", "https://exemple.test/saine.html"), writeFileSync(join(seedDir, "sitemap.xml"), sitemap)), "feat: page saine");
+    pushBranch(
+      "claude/defauts",
+      () => (neuve("defauts", "https://autre.test/defauts.html", '<a href="/nexiste-pas.html">lien</a>'), writeFileSync(join(seedDir, "sitemap.xml"), sitemap)),
+      "feat: page avec défauts",
+    );
+
+    const sans = await runIntegration(baseOpts({ branches: ["claude/saine"], noPush: true }), quiet);
+    expect(sans.siteOrigin).toBeNull();
+    const ok = await runIntegration(baseOpts({ branches: ["claude/saine"], siteOrigin: "https://exemple.test", noPush: true }), quiet);
+    expect(ok.siteOrigin).toBe("https://exemple.test");
+    expect(ok.verdict, ok.reasons.join("\n")).toBe("READY_TO_MERGE");
+    expect(ok.comparison.newIssues.map((i) => `${i.code}:${i.level}`)).toEqual(["sitemap_page_missing:warn"]);
+
+    const ko = await runIntegration(baseOpts({ branches: ["claude/defauts"], siteOrigin: "https://exemple.test", noPush: true }), quiet);
+    expect(ko.verdict).toBe("NEEDS_FIX");
+    expect(ko.reasons).toEqual([
+      "SEO : /defauts.html — Canonical hors origine : « https://autre.test/defauts.html ».",
+      "SEO : /defauts.html — Lien interne cassé : /nexiste-pas.html (HTTP 404).",
+    ]);
+  });
+
   it("refuse d'écrire sur la branche par défaut, sous quelque forme que ce soit", { timeout: 120_000 }, async () => {
     const mainBefore = sha(remoteDir, "refs/heads/main");
     const refsBefore = remoteRefs();

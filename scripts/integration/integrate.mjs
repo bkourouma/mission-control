@@ -23,12 +23,13 @@ import {
   renderMarkdown,
   resolveIntegrationBranch,
   sanitizePrBranches,
+  siteOriginFromRemote,
   slugify,
   timeoutsFromEnv,
 } from "./core.mjs";
 import { addWorktree, changedFiles, createGit, detectDefaultBranch, fetchBranch, headSha, mergeBranch, pushIntegration, remoteSha, removeWorktree } from "./git.mjs";
 import { DEFAULT_PORT_RANGE, checkPackageManager, detectCommands, isPortFree, maskSecrets, parsePortRange, pickFreePort, previewEnv, releasePid, runStep, startServer, stopAllTracked } from "./preview.mjs";
-import { compareSmoke, deducePages, runSmoke } from "./smoke.mjs";
+import { DEFAULT_BUDGET_MS, MAX_PRIORITY_TARGETS, compareSmoke, deducePages, runSmoke } from "./smoke.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STATIC_SERVER = join(HERE, "static-server.mjs");
@@ -49,7 +50,7 @@ function readPackage(dir) {
  * Installe, construit, démarre le site d'un worktree, lance le test de fumée, puis arrête le site (sauf `keep`).
  * Ne lève jamais : les échecs sont décrits dans le résultat.
  */
-async function previewSite({ dir, label, opts, timeouts, remaining, pages, port, logDir, keep, notes, log, homeDir, checkAbort }) {
+async function previewSite({ dir, label, opts, timeouts, remaining, pages, port, logDir, keep, notes, log, homeDir, checkAbort, siteOrigin, priorityTargets = [] }) {
   const out = { label, steps: { install: null, build: null, start: null }, detection: null, smoke: null, server: null, port };
   const pkg = readPackage(dir);
   const files = readdirSync(dir);
@@ -120,7 +121,7 @@ async function previewSite({ dir, label, opts, timeouts, remaining, pages, port,
   out.server = server;
   try {
     log(`[${label}] test de fumée : ${pages.join(" ")}`);
-    out.smoke = await runSmoke({ baseUrl: server.url, pages, timeoutMs: timeouts.pageMs });
+    out.smoke = await runSmoke({ baseUrl: server.url, pages, siteOrigin, priorityTargets, timeoutMs: timeouts.pageMs, budgetMs: clamp(DEFAULT_BUDGET_MS) });
   } catch (e) {
     notes.push(`Test de fumée (${label}) impossible : ${e.message}`);
   }
@@ -177,6 +178,7 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
     conflicts: [],
     detection: null,
     pages: [],
+    siteOrigin: null,
     previewPort: null,
     steps: { install: null, build: null, start: null },
     smoke: null,
@@ -207,6 +209,8 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
   let pushError = null;
   try {
     if (!existsSync(repoDir) || !(await git(["rev-parse", "--git-dir"], { cwd: repoDir })).ok) throw new Error(`« ${repoDir} » n'est pas un dépôt git.`);
+    const remoteUrl = await git(["remote", "get-url", remote], { cwd: repoDir });
+    result.siteOrigin = opts.siteOrigin ?? siteOriginFromRemote(remoteUrl.stdout);
     const defaultBranch = await detectDefaultBranch(git, repoDir, remote, opts.defaultBranch);
     result.defaultBranch = defaultBranch;
     const integrationBranch = resolveIntegrationBranch(opts.integrationBranch, defaultBranch);
@@ -260,7 +264,7 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
       const port = opts.previewPort ?? (await pickFreePort(range));
       result.previewPort = port;
       checkAbort();
-      const main = await previewSite({ dir: integDir, label: "integration", opts, timeouts, remaining, pages: result.pages, port, logDir, keep: opts.keepRunning, notes, log, homeDir, checkAbort });
+      const main = await previewSite({ dir: integDir, label: "integration", opts, timeouts, remaining, pages: result.pages, port, logDir, keep: opts.keepRunning, notes, log, homeDir, checkAbort, siteOrigin: result.siteOrigin });
       checkAbort();
       result.detection = main.detection;
       result.steps = main.steps;
@@ -286,7 +290,9 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
           cleanups.push(() => removeWorktree(git, repoDir, baseDir));
           const fixedFree = opts.previewPort && !opts.keepRunning && (await isPortFree(opts.previewPort));
           const basePort = fixedFree ? opts.previewPort : await pickFreePort(range);
-          const base = await previewSite({ dir: baseDir, label: "baseline", opts, timeouts, remaining, pages: result.pages, port: basePort, logDir, keep: false, notes, log, homeDir, checkAbort });
+          // Les liens cassés de la branche sont revérifiés d'abord sur la référence : déjà cassés, ils ne sont pas dus aux PR.
+          const priorityTargets = [...new Set(main.smoke.issues.filter((i) => i.code === "internal_link_broken").map((i) => i.target))].slice(0, MAX_PRIORITY_TARGETS);
+          const base = await previewSite({ dir: baseDir, label: "baseline", opts, timeouts, remaining, pages: result.pages, port: basePort, logDir, keep: false, notes, log, homeDir, checkAbort, siteOrigin: result.siteOrigin, priorityTargets });
           result.baseline = { ran: true, note: null, steps: base.steps, smoke: base.smoke };
           if (!base.smoke) result.baseline.note = "la branche par défaut n'a pas pu être démarrée : pas de comparaison";
         } catch (e) {

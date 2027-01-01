@@ -350,6 +350,30 @@ describe("GET /recommandations/[id]", () => {
     expect(detail.recommendation.publicationGate?.blocked).toBe(true);
     expect(detail.recommendation.publicationBlockers?.map((b) => b.code)).toEqual(["title-missing"]);
   });
+
+  it("garde-fou illisible : état « contrôle impossible » dans la liste et le détail, sans détail technique ; échec du site d'essai montré sans page visée", async () => {
+    await db.prisma.seoRecommendation.update({
+      where: { id: seed.ids.a2 },
+      data: { status: "READY_TO_MERGE", pageUrl: "https://alpha.test/tarifs", prNumber: 42, prState: "OPEN" },
+    });
+    const spy = vi.spyOn(db.prisma.siteAudit, "findFirst").mockRejectedValue(new Error("SQLITE_BUSY: database is locked"));
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { body } = await list("status=READY_TO_MERGE");
+      const detail = await json<RecommendationDetailDto>(await detailRoute.GET(get(), ctx(seed.ids.a2)));
+      for (const item of [body.items.find((i) => i.id === seed.ids.a2)!, detail.recommendation]) {
+        expect(item.publicationGate).toMatchObject({ blocked: true, unavailable: true, blockers: [] });
+        expect(JSON.stringify(item.publicationGate)).not.toContain("SQLITE");
+      }
+    } finally {
+      spy.mockRestore();
+      log.mockRestore();
+    }
+
+    await db.prisma.seoRecommendation.update({ where: { id: seed.ids.a2 }, data: { pageUrl: null, integrationState: "BUILD_FAILED" } });
+    const { body } = await list("status=READY_TO_MERGE");
+    expect(body.items.find((i) => i.id === seed.ids.a2)?.publicationBlockers?.map((b) => b.code)).toEqual(["build_failed"]);
+  });
 });
 
 describe("POST /recommandations/[id]/rejeter", () => {

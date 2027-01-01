@@ -43,6 +43,8 @@ export interface AutopilotGithub {
     opts: { branch: string; path: string; content: string; title: string; body: string },
   ): Promise<{ number: number; url: string }>;
   getDefaultBranch(repo: string): Promise<string>;
+  /** Le commit est-il contenu dans cette branche ? Sert à savoir si le site d'essai a été construit avec le commit actuel d'une PR. */
+  isCommitInBranch(repo: string, opts: { sha: string; branch: string }): Promise<boolean>;
   /** Pull requests OUVERTES du dépôt (branche de tête du même dépôt, pas d'un fork) dont la branche de tête commence par `prefix`. */
   findOpenPullRequestsByHeadPrefix(repo: string, prefix: string): Promise<{ number: number; url: string; headRef: string; headSha: string }[]>;
 }
@@ -84,6 +86,7 @@ export function createGithubPort(deps: { fetch?: typeof fetch; token?: string | 
     },
     createFilePullRequest: (repo, opts) => github.createFilePullRequest(repo, opts, gh()),
     getDefaultBranch: (repo) => github.getDefaultBranch(repo, gh()),
+    isCommitInBranch: (repo, opts) => github.isCommitInBranch(repo, opts, gh()),
     findOpenPullRequestsByHeadPrefix: (repo, prefix) => github.findOpenPullRequestsByHeadPrefix(repo, prefix, gh()),
   };
 }

@@ -191,6 +191,7 @@ const BASE: Record<string, string> = {
   VERIFIER_REFUSED: "Modification refusée par le second agent",
   CI_NOT_GREEN: "Contrôles automatiques non réussis",
   NOT_MERGEABLE: "Fusion impossible en l’état",
+  PUBLICATION_BLOCKED: "Problème technique de la page",
   MERGE_IN_FLIGHT: "Autre fusion en cours de mise en ligne",
   DEPLOY_UNHEALTHY: "Dernier déploiement non sain",
   MERGE_TOKEN_MISSING: "Jeton de fusion absent",

@@ -117,12 +117,13 @@ export async function listEvents(filter: EventFilter = {}): Promise<{ items: Aut
 }
 
 /** Vrai si un événement de ce type (et de cette règle) existe depuis `since` : sert à ne journaliser qu'une fois par jour. */
-export async function hasEventSince(filter: { siteId?: string; type: AutopilotEventType; rule?: AutopilotRule; since: Date }): Promise<boolean> {
+export async function hasEventSince(filter: { siteId?: string; recommendationId?: string; type: AutopilotEventType; rule?: AutopilotRule; since: Date }): Promise<boolean> {
   const n = await prisma.autopilotEvent.count({
     where: {
       type: filter.type,
       createdAt: { gte: filter.since },
       ...(filter.siteId !== undefined ? { siteId: filter.siteId } : {}),
+      ...(filter.recommendationId !== undefined ? { recommendationId: filter.recommendationId } : {}),
       ...(filter.rule !== undefined ? { rule: filter.rule } : {}),
     },
   });

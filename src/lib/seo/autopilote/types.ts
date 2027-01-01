@@ -64,6 +64,7 @@ export const AUTOPILOT_RULES = [
   "VERIFIER_REFUSED",
   "CI_NOT_GREEN",
   "NOT_MERGEABLE", // conflit, brouillon, revue demandée…
+  "PUBLICATION_BLOCKED", // problème technique ouvert sur la page visée, ou site d'essai en échec
   "MERGE_IN_FLIGHT", // une autre fusion du même dépôt n'est pas encore en ligne
   "DEPLOY_UNHEALTHY", // le déploiement précédent du dépôt n'est pas sain
   "MERGE_TOKEN_MISSING",
@@ -78,6 +79,7 @@ export const ATTENTION_REASONS = [
   "CI_FAILING", // contrôles en échec que la correction automatique n'a pas résolus
   "MERGE_CONFLICT",
   "MERGE_REFUSED", // GitHub a refusé la fusion (protection de branche, commit modifié…)
+  "PUBLICATION_BLOCKED", // bloquée depuis plusieurs jours par un problème technique de la page
   "MERGE_TOKEN_MISSING", // aucun jeton de fusion côté dashboard
   "DEPLOY_FAILED", // le déploiement a échoué (retour arrière lancé)
   "DEPLOY_TIMEOUT", // le déploiement n'est pas terminé dans le délai : rien n'est annulé, une personne regarde
@@ -763,6 +765,7 @@ export const AUTOPILOT_RULE_LABELS: Record<AutopilotRule, string> = {
   VERIFIER_REFUSED: "Le second agent a refusé la modification",
   CI_NOT_GREEN: "Les contrôles automatiques ne sont pas tous réussis",
   NOT_MERGEABLE: "La proposition de modification (PR) ne peut pas être fusionnée en l'état",
+  PUBLICATION_BLOCKED: "Un problème technique de la page bloque la fusion",
   MERGE_IN_FLIGHT: "Une autre fusion de ce dépôt n'est pas encore en ligne",
   DEPLOY_UNHEALTHY: "Le dernier déploiement de ce dépôt n'est pas sain",
   MERGE_TOKEN_MISSING: "Aucun jeton de fusion n'est configuré",
@@ -775,6 +778,7 @@ export const ATTENTION_REASON_LABELS: Record<AttentionReason, string> = {
   CI_FAILING: "Les contrôles automatiques échouent toujours : à regarder",
   MERGE_CONFLICT: "Conflit avec la version en ligne : à résoudre",
   MERGE_REFUSED: "GitHub a refusé la fusion : à regarder",
+  PUBLICATION_BLOCKED: "Fusion bloquée depuis 3 jours par un problème de la page : à regarder",
   MERGE_TOKEN_MISSING: "Aucun jeton de fusion n'est configuré : à renseigner",
   DEPLOY_FAILED: "Le déploiement a échoué : retour arrière lancé",
   DEPLOY_TIMEOUT: "Le déploiement n'est pas terminé dans le délai : à regarder",

@@ -98,6 +98,18 @@ export interface PublicationBlockersReport {
   blocked: boolean;
   /** Vrai si tous les blocages sont non conclus (site injoignable) : retenter plus tard au lieu de refuser la pull request. */
   inconclusive?: boolean;
+  /** Présent quand le garde-fou lui-même n'a pas pu être évalué (erreur de lecture) : ni feu vert, ni défaut constaté. */
+  unavailable?: true;
+  /**
+   * La PR corrige un blocage ouvert de la page et n'est admise que grâce à son site d'essai (prévisualisation) : l'appelant qui
+   * fusionne doit s'assurer que celui-ci porte bien sur le commit actuel de la PR.
+   */
+  reliesOnPreview?: true;
+  /**
+   * La PR corrige un blocage ouvert de la page et il ne lui manque qu'un site d'essai sans nouvelle erreur : aucun (`missing`), ou fait
+   * sur un commit plus ancien (`outdated`). Une personne peut alors décider de passer outre.
+   */
+  awaitingPreview?: "missing" | "outdated";
   /** Dernier audit exploitable du site ; absent s'il n'y en a pas. */
   audit?: BlockersAuditInfo;
   blockers: BlockerItem[];

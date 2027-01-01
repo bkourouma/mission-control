@@ -65,7 +65,7 @@ describe("createGithubPort", () => {
     expect(f.calls).toHaveLength(0);
   });
 
-  it("branche les neuf méthodes de l'interface", () => {
+  it("branche toutes les méthodes de l'interface", () => {
     const port = createGithubPort({ token: MERGE });
     expect(Object.keys(port).sort()).toEqual(
       [
@@ -77,6 +77,7 @@ describe("createGithubPort", () => {
         "getDefaultBranchHealth",
         "getMergeInfo",
         "getPullRequest",
+        "isCommitInBranch",
         "listWorkflowRuns",
         "mergePullRequest",
       ].sort(),

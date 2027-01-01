@@ -549,4 +549,55 @@ describe("evaluatePublicationBlockers (SQLite)", () => {
     await mkDoc({ sourceUrl: TARGET, siteId: other.id }, "low");
     expect(await warningsOf()).toEqual([]);
   });
+
+  it("problème de portée site : avertissement (audit et alerte), sauf robots-blocks-all qui bloque tant que la PR ne le corrige pas", async () => {
+    const site = await mkSite();
+    const { audit } = await seedIssues(site.id, []);
+    const siteWide = async (checkId: string) => {
+      await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: null, checkId, severity: "ERROR" } });
+      await db.prisma.seoAlert.create({
+        data: { siteId: site.id, kind: "new_blocking_issue", dedupKey: checkId, subject: checkId, title: `Nouveau problème : ${checkId}`, detail: JSON.stringify({ note: "Tout le site." }) },
+      });
+    };
+    await siteWide("http-no-redirect-to-https");
+    const https = await evaluate(site.id);
+    expect(https.blocked).toBe(false);
+    expect(https.warnings.map((w) => [w.code, w.severity])).toEqual([
+      ["http-no-redirect-to-https", "warning"],
+      ["new_blocking_issue:http-no-redirect-to-https", "warning"],
+    ]);
+
+    await siteWide("robots-blocks-all");
+    await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: (await db.prisma.auditPage.findFirstOrThrow()).id, checkId: "title-missing", severity: "ERROR" } });
+    const fix = (checkId: string) => evaluate(site.id, { recommendationSource: "AUDIT", fixesCheckIds: [checkId], previewValidated: true });
+    expect((await evaluate(site.id)).blockers.map((b) => b.code)).toEqual(["robots-blocks-all", "title-missing", "new_blocking_issue:robots-blocks-all"]);
+    expect((await fix("title-missing")).blockers.map((b) => b.code)).toEqual(["robots-blocks-all", "new_blocking_issue:robots-blocks-all"]);
+    expect((await fix("robots-blocks-all")).blocked).toBe(false);
+  });
+
+  it("plusieurs PR d'un même site : le dernier audit n'est lu et parcouru qu'une fois, avec le même résultat que page par page", async () => {
+    const { evaluatePublicationGates, evaluateRecommendationPublicationGate } = await import("./recommendation-gate");
+    const site = await mkSite();
+    const { audit } = await seedIssues(site.id, ["title-missing"]);
+    await db.prisma.auditPage.createMany({ data: Array.from({ length: 300 }, (_, i) => ({ auditId: audit.id, url: `https://exemple.test/p/${i}`, statusCode: 200 })) });
+    const home = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: "https://exemple.test/", statusCode: 200 } });
+    await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: home.id, checkId: "h1-missing", severity: "WARNING" } });
+    const paths = ["/tarifs", "https://www.exemple.test/tarifs/", "https://exemple.test/", "https://exemple.test/p/7", "https://exemple.test/absente"];
+    const recs = Array.from({ length: 50 }, (_, i) => ({
+      id: `r${i}`, siteId: site.id, kind: "CODE" as const, status: "READY_TO_MERGE" as const, source: "IDEA" as const,
+      sourceRef: null, pageUrl: paths[i % paths.length], integrationState: null, lastError: null,
+    }));
+    const audits = vi.spyOn(db.prisma.siteAudit, "findFirst");
+    const scans = vi.spyOn(db.prisma, "$queryRaw");
+    const gates = await evaluatePublicationGates(recs, { now: NOW });
+    expect(audits).toHaveBeenCalledTimes(1);
+    expect(scans).toHaveBeenCalledTimes(1);
+    audits.mockRestore();
+    scans.mockRestore();
+
+    expect(gates.size).toBe(50);
+    for (const rec of recs.slice(0, paths.length)) expect(gates.get(rec.id)).toEqual(await evaluateRecommendationPublicationGate(rec, { now: NOW }));
+    expect(recs.slice(0, 5).map((r) => gates.get(r.id)?.blocked)).toEqual([true, true, false, false, false]);
+    expect(gates.get("r2")?.warnings.map((w) => w.code)).toEqual(["h1-missing"]);
+  });
 });

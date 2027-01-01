@@ -65,7 +65,7 @@ function ItemList({
  * - rouge bloquant (`role="alert"`) si `blocked === true` ;
  * - ambre si la fusion attend un contrôle qui n'a pas pu aboutir (page à recontrôler) ;
  * - ambre informatif si `warnings.length > 0` sans blocage ;
- * - vert rassurant si `resolvedByPr.length > 0` (« Corrigé par cette PR — validé sur la prévisualisation »).
+ * - vert rassurant si `resolvedByPr.length > 0` (correction prévue par la PR).
  */
 export function PublicationGateBanner({ report, compact = false, className }: PublicationGateBannerProps) {
   const view = buildPublicationGateView(report);
@@ -77,7 +77,8 @@ export function PublicationGateBanner({ report, compact = false, className }: Pu
 
   return (
     <div
-      role={view.role ?? undefined}
+      // Une liste affiche plusieurs bandeaux et se recharge toute seule : seul celui du détail est annoncé aux lecteurs d'écran.
+      role={compact ? undefined : (view.role ?? undefined)}
       data-publication-gate={view.tone}
       className={cn(
         "min-w-0 space-y-2 rounded-lg border",
@@ -114,6 +115,13 @@ export function PublicationGateBanner({ report, compact = false, className }: Pu
 
       {view.tone === "resolved" && view.resolvedByPr.length > 0 && (
         <ItemList items={view.resolvedByPr} maxItems={maxItems} compact={compact} />
+      )}
+
+      {view.advice && (
+        <p className={cn("break-words", compact ? "text-xs" : "text-sm")}>
+          <span className="font-medium">Pour débloquer : </span>
+          {view.advice}
+        </p>
       )}
 
       {view.auditNote && <p className="text-xs break-words text-muted-foreground">{view.auditNote}</p>}

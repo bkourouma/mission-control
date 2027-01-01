@@ -3,6 +3,7 @@
  * Aucun import React, Prisma ou Node : utilisable côté serveur et navigateur, testable en unitaire.
  * Conçu exclusivement pour les PR GitHub / recommandations de code (jamais WordPress).
  */
+import { unblockAdvice } from "@/lib/seo/publication/advice";
 import type { BlockerItem, BlockerSource, PublicationBlockersReport } from "@/lib/seo/publication/types";
 
 export const BLOCKER_SOURCE_LABELS: Record<BlockerSource, string> = {
@@ -12,7 +13,8 @@ export const BLOCKER_SOURCE_LABELS: Record<BlockerSource, string> = {
   preflight: "Contrôle avant mise en ligne",
 };
 
-export const RESOLVED_BY_PR_LABEL = "Corrigé par cette PR — validé sur la prévisualisation";
+/** Le site d'essai montre que la PR n'ajoute pas d'erreur sur les pages testées, pas que le problème a disparu : c'est l'audit suivant qui le dit. */
+export const RESOLVED_BY_PR_LABEL = "Correction prévue par cette PR — site d'essai sans nouvelle erreur";
 
 /** `recheck` : la fusion attend, mais seulement parce que le contrôle n'a pas pu aboutir (site injoignable). */
 export type PublicationGateTone = "blocked" | "recheck" | "warning" | "resolved" | "none";
@@ -28,6 +30,8 @@ export interface PublicationGateViewModel {
   resolvedNote: string | null;
   /** Date et âge de l'audit sur lequel reposent les constats affichés ; null s'ils n'en viennent pas. */
   auditNote: string | null;
+  /** Ce qu'il faut faire pour débloquer la fusion ; null si elle n'est pas bloquée. */
+  advice: string | null;
 }
 
 export interface PublicationGateCarrier {
@@ -88,7 +92,7 @@ function buildAuditNote(report: PublicationBlockersReport): string | null {
 /**
  * Transforme un `PublicationBlockersReport` en modèle de vue pour `PublicationGateBanner` :
  * - `blocked` (rouge, `role="alert"`) si `blocked === true` ou au moins un bloqueur ;
- * - `recheck` (ambre, `role="status"`) si la fusion attend un contrôle qui n'a pas pu aboutir : ce n'est pas une page cassée ;
+ * - `recheck` (ambre, `role="status"`) si la fusion attend un contrôle qui n'a pas pu aboutir ou être lu : ce n'est pas une page cassée ;
  * - `warning` (ambre, `role="status"`) si avertissements sans blocage ;
  * - `resolved` (vert rassurant, `role="status"`) si au moins un problème prod est corrigé par cette PR ;
  * - `none` sinon (rien à afficher).
@@ -107,6 +111,7 @@ export function buildPublicationGateView(
       resolvedByPr: [],
       resolvedNote: null,
       auditNote: null,
+      advice: null,
     };
   }
 
@@ -116,6 +121,22 @@ export function buildPublicationGateView(
   const isBlocked = report.blocked || blockers.length > 0;
   const resolvedNote = resolvedByPr.length > 0 ? RESOLVED_BY_PR_LABEL : null;
   const auditNote = buildAuditNote(report);
+  const advice = unblockAdvice(report);
+
+  if (report.unavailable) {
+    return {
+      tone: "recheck",
+      role: "status",
+      title: "Contrôle impossible pour l'instant",
+      summary: "L'état de la page n'a pas pu être lu : la fusion reste refusée, sans que la page soit en cause.",
+      blockers,
+      warnings,
+      resolvedByPr,
+      resolvedNote,
+      auditNote,
+      advice,
+    };
+  }
 
   if (isBlocked && report.inconclusive) {
     return {
@@ -128,6 +149,7 @@ export function buildPublicationGateView(
       resolvedByPr,
       resolvedNote,
       auditNote,
+      advice,
     };
   }
 
@@ -143,12 +165,15 @@ export function buildPublicationGateView(
       tone: "blocked",
       role: "alert",
       title,
-      summary: "Corrigez ces problèmes avant de fusionner la proposition de modification (PR).",
+      summary: report.awaitingPreview
+        ? "Cette PR doit corriger un problème de la page, mais aucun site d'essai ne l'a contrôlée dans sa version actuelle."
+        : "Ces problèmes empêchent de fusionner la proposition de modification (PR).",
       blockers,
       warnings,
       resolvedByPr,
       resolvedNote,
       auditNote,
+      advice,
     };
   }
 
@@ -168,6 +193,7 @@ export function buildPublicationGateView(
       resolvedByPr,
       resolvedNote,
       auditNote,
+      advice,
     };
   }
 
@@ -175,8 +201,8 @@ export function buildPublicationGateView(
     const count = resolvedByPr.length;
     const summary =
       count > 1
-        ? `${count} problèmes pré-existants en production sont corrigés par cette PR.`
-        : "1 problème pré-existant en production est corrigé par cette PR.";
+        ? `Cette PR doit corriger ${count} problèmes déjà en ligne ; le prochain audit le confirmera.`
+        : "Cette PR doit corriger un problème déjà en ligne ; le prochain audit le confirmera.";
     return {
       tone: "resolved",
       role: "status",
@@ -187,6 +213,7 @@ export function buildPublicationGateView(
       resolvedByPr,
       resolvedNote,
       auditNote,
+      advice,
     };
   }
 
@@ -200,5 +227,6 @@ export function buildPublicationGateView(
     resolvedByPr: [],
     resolvedNote: null,
     auditNote: null,
+    advice: null,
   };
 }

@@ -155,7 +155,7 @@ describe("publication-gate-logic", () => {
     expect(rendered).toContain('role="status"');
     expect(rendered).toContain('data-publication-gate="resolved"');
     expect(rendered).toContain("border-ok");
-    expect(rendered).toContain("Corrigé par cette PR — validé sur la prévisualisation");
+    expect(rendered).toContain("Correction prévue par cette PR — site d'essai sans nouvelle erreur");
     expect(rendered).toContain("Canoniques vers une page en noindex");
   });
 
@@ -188,5 +188,29 @@ describe("publication-gate-logic", () => {
       }),
     ).toEqual({ blocked: true, blockers: [item()], warnings: [], resolvedByPr: [] });
     expect(extractPublicationGateReport({ kind: "CODE" })).toBeNull();
+  });
+
+  it("bandeau : annoncé une seule fois (détail, pas les lignes de liste), dit quoi faire, n'affirme pas que la correction est validée", () => {
+    const blocked: PublicationBlockersReport = { blocked: true, blockers: [item()], warnings: [], resolvedByPr: [] };
+    expect(html(blocked)).toContain('role="alert"');
+    expect(html(blocked, true)).not.toContain("role=");
+    for (const compact of [false, true]) expect(html(blocked, compact)).toMatch(/Pour débloquer : .*relancez un audit/);
+
+    const advice = (over: Partial<PublicationBlockersReport>) => buildPublicationGateView({ ...blocked, ...over }).advice;
+    expect(advice({ awaitingPreview: "missing" })).toMatch(/site d'essai.*chat/);
+    expect(advice({ blockers: [item({ source: "preflight", code: "build_failed" })] })).toMatch(/Corrigez la PR/);
+    expect(advice({ inconclusive: true })).toMatch(/Réessayez quand le site répond/);
+    expect(advice({ blocked: false, blockers: [], warnings: [item()] })).toBeNull();
+
+    const resolved = html({ blocked: false, blockers: [], warnings: [], resolvedByPr: [item()] });
+    expect(resolved).not.toMatch(/validé|sont corrigés|est corrigé/);
+    expect(resolved).toContain("le prochain audit le confirmera");
+  });
+
+  it("contrôle impossible : affiché en ambre, sans accuser la page", () => {
+    const rendered = html({ blocked: true, unavailable: true, blockers: [], warnings: [], resolvedByPr: [] }, true);
+    expect(rendered).toContain('data-publication-gate="recheck"');
+    expect(rendered).toContain("Contrôle impossible pour l'instant");
+    expect(rendered).toContain("Réessayez dans une minute");
   });
 });

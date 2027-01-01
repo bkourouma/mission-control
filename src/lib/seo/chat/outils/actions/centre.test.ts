@@ -3,6 +3,9 @@ import type { LanceurDevis, LancementContexte, LancementSortie } from "@/lib/seo
 import { evaluerConfirmation, lancerOutil, type ContexteOutil } from "../contrat";
 import { monterBaseTemporaire, contexteTest, type BaseTemporaire } from "./test-support";
 
+// Le premier appel charge tous les lanceurs du centre : 18 à 27 s sur une machine chargée.
+vi.setConfig({ testTimeout: 60_000 });
+
 /**
  * Outils `devis_action` et `lancer_action` contre une VRAIE base SQLite temporaire. Les services externes sont simulés :
  * file d'audit, relevé de positions et agent SEO (aucun appel réseau, aucune dépense réelle).

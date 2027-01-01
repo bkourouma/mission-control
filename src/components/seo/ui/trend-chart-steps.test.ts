@@ -26,3 +26,11 @@ describe("Pas des courbes : libellé du graphique", () => {
     expect(h).not.toContain("par jour");
   });
 });
+
+describe("Vue d'ensemble : la dernière valeur est datée", () => {
+  it("donne la semaine du dernier point tracé, jamais « dernière semaine » seule", () => {
+    const h = renderToStaticMarkup(createElement(OverviewCharts, { series: [week("2026-10-05"), week("2026-10-12")], previousSeries: [], compare: false }));
+    expect(h).toContain("semaine du 12 oct.");
+    expect(h).not.toContain(">dernière semaine<");
+  });
+});

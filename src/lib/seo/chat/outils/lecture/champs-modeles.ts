@@ -1198,6 +1198,7 @@ export const CHAMPS_MODELES = {
       integrationState: "texte?",
       previewUrl: "texte?",
       integrationBranch: "texte?",
+      integrationSha: "texte?",
       lastError: "texte?",
       dismissReason: "texte?",
       seenCount: "entier",

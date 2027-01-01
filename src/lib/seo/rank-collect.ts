@@ -144,7 +144,7 @@ const GIVEN_UP_SUFFIX = " Il ne sera pas redemandé cette semaine.";
 const WRITE_FAILED_MESSAGE = "Le résultat du relevé n'a pas pu être enregistré (base occupée).";
 const LOST_WRITE_FAILED_MESSAGE = "Le relevé n'est pas revenu de DataForSEO et son échec n'a pas pu être enregistré : nouvel essai au prochain passage.";
 const UNREADABLE_MESSAGE = "La page de résultats reçue est illisible : la position n'est pas mise à jour.";
-const DROP_KEPT_MESSAGE = "Chute à confirmer, la position de la semaine est conservée.";
+const DROP_KEPT_MESSAGE = "Chute à vérifier au prochain relevé hebdomadaire ; la position de la semaine est conservée.";
 const ON_DEMAND_RETRY_SUFFIX = " Il peut être redemandé.";
 const KEPT_MESSAGE = "La page de résultats reçue est incomplète : la position déjà relevée cette semaine est conservée.";
 /** Une confirmation de faible priorité attend la fin du relevé hebdomadaire du site, au plus ce délai. */

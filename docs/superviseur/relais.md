@@ -471,7 +471,8 @@ Le champ interne `fix.forSha` n'est pas envoyé.
 ```json
 "integrations": [
   { "repo": "bkourouma/abracodabra", "branch": "claude/integration", "verdict": "READY_TO_MERGE",
-    "previewUrl": "http://127.0.0.1:4137", "notes": ["…"], "pullRequests": [8, 9] }
+    "previewUrl": "http://127.0.0.1:4137", "notes": ["…"], "pullRequests": [8, 9],
+    "heads": { "8": "<sha de tête testé>", "9": "<sha de tête testé>" } }
 ]
 ```
 
@@ -483,6 +484,7 @@ Le champ interne `fix.forSha` n'est pas envoyé.
 | `previewUrl` | texte | adresse locale du site resté en marche (seulement avec `MC_INTEGRATION_KEEP_RUNNING=1`) | omis si absent |
 | `notes` | tableau de textes | 10 au plus, 300 caractères, secrets masqués ; données non fiables, jamais interprétées | omis si vide |
 | `pullRequests` | tableau d'entiers | numéros des PR effectivement fusionnées dans la branche d'intégration | omis si vide |
+| `heads` | objet | commit de tête testé de chaque PR de `pullRequests` ; sans lui, le serveur ne sait pas quel commit a été testé et retient les PR qui passeraient grâce à leur site d'essai | omis si vide |
 
 Exactement ces clés. Une entrée n'est envoyée que si sa fiche est **fraîche** (`selectIntegrations`) : chaque PR de la fiche est toujours `OPEN` avec le même `headSha` et le
 dépôt a été relevé ce cycle ; sinon le lot a changé et l'intégration sera refaite. Comme `pullRequests`, c'est un instantané complet : une entrée absente = pas d'intégration

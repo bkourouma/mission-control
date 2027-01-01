@@ -74,7 +74,7 @@ describe("preparerTop10", () => {
   it("lectures impossibles : repli prudent, ne lève jamais", async () => {
     const erreur = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const casse = () => Promise.reject(new Error("base indisponible"));
-    const db = { seoSerpTop10Settings: { findUnique: casse }, seoSiteAlertSettings: { findUnique: casse }, seoRankCheck: { findFirst: casse } };
+    const db = { seoSerpTop10Settings: { findUnique: casse }, seoSiteAlertSettings: { findUnique: casse }, seoRankCheck: { findMany: casse } };
     const p = await preparerTop10(db as never, { cache: creerCacheTop10(), site: { id: "s", country: "CI" }, keywordId: "k", tags: "[]", device: "mobile", locationCode: 7 });
     expect(p).toMatchObject({ mode: "tous", pays: "ci", appareil: "mobile", codeLieu: 7, positionAvant: null });
     erreur.mockRestore();
@@ -88,5 +88,33 @@ describe("preparerTop10", () => {
     expect(await preparerTop10(db as never, ctx)).toBeNull();
     expect(await preparerTop10(db as never, { ...ctx, keywordId: "k2" })).toBeNull();
     expect(findUnique).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("preparerTop10 : position précédente", () => {
+  const preparer = async (releves: { position: number | null; status: string; depthRead: number | null }[]) => {
+    const db = {
+      seoSerpTop10Settings: { findUnique: async () => ({ mode: "prioritaires_et_chutes" }) },
+      seoSiteAlertSettings: { findUnique: async () => null },
+      seoRankCheck: { findMany: async () => releves, findFirst: async () => releves[0] ?? null },
+    };
+    return preparerTop10(db as never, { cache: creerCacheTop10(), site: { id: "s", country: "ci" }, keywordId: "k", tags: "[]", device: "mobile", locationCode: 7 });
+  };
+
+  it("un relevé tronqué sans rang est sauté : la chute reste visible", async () => {
+    const plan = await preparer([
+      { position: null, status: "OK", depthRead: 18 },
+      { position: 2, status: "OK", depthRead: 97 },
+    ]);
+    expect(plan?.positionAvant).toBe(2);
+    expect(estChute(plan!.positionAvant, 40)).toBe(true);
+  });
+
+  it("données d'avant (profondeur inconnue) : le dernier relevé fait foi", async () => {
+    const plan = await preparer([
+      { position: null, status: "OK", depthRead: null },
+      { position: 2, status: "OK", depthRead: null },
+    ]);
+    expect(plan?.positionAvant).toBeNull();
   });
 });

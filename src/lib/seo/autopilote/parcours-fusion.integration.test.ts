@@ -188,7 +188,6 @@ function makeWorld() {
       throw new Error("createFilePullRequest ne doit pas être appelé");
     },
     getDefaultBranch: async () => "master",
-    isCommitInBranch: async () => true,
     findOpenPullRequestsByHeadPrefix: async () => [],
   };
 

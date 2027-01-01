@@ -14,6 +14,7 @@ import { EMPTY_FILTERS, VARIATION_LABELS, activeRules, applyRankFilters, type Ra
 import { FilterPills, FiltersPanel } from "./filters-panel";
 import { KeywordDialog } from "./keyword-dialog";
 import {
+  competitorNote,
   competitorPosition,
   devicesText,
   featuresText,
@@ -170,8 +171,8 @@ export function buildColumns(
       numeric: true,
       hideOnMobile: true,
       accessor: (r) => competitorPosition(r, c.domain),
-      render: (r) => competitorPosition(r, c.domain) ?? dash,
-      csv: (r) => competitorPosition(r, c.domain),
+      render: (r) => competitorPosition(r, c.domain) ?? (competitorNote(r, c.domain) ? <span className="text-xs text-muted-foreground">{competitorNote(r, c.domain)}</span> : dash),
+      csv: (r) => competitorPosition(r, c.domain) ?? competitorNote(r, c.domain),
     })),
     {
       key: "volume",

@@ -139,7 +139,7 @@ interface WeekCheck extends CheckInput {
  * Relevés d'une semaine pour un appareil : UNE requête, colonnes minimales, dédoublonnés par mot-clé (le plus récent),
  * requête jointe, volume résolu (lieu du relevé, ou lieu du site s'il est inconnu).
  */
-async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volumes: VolumeCache, withFeatures: boolean, onExcluded?: (count: number) => void): Promise<WeekCheck[]> {
+async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volumes: VolumeCache, withFeatures: boolean, onExcluded?: (count: number, keywordIds: string[]) => void): Promise<WeekCheck[]> {
   const rows = await prisma.seoRankCheck.findMany({
     where: { siteId: site.id, device, weekStart: week, ...READABLE_CHECK },
     select: {
@@ -161,7 +161,7 @@ async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volum
   const latestRows = dedupeByKeyword(rows);
   // Absence du site non établie : le mot-clé sort des calculs, pour le site comme pour les concurrents.
   const kept = latestRows.filter((r) => measureCheck(r) !== "unknown");
-  onExcluded?.(latestRows.length - kept.length);
+  onExcluded?.(latestRows.length - kept.length, latestRows.filter((r) => measureCheck(r) === "unknown").map((r) => r.keywordId));
   const siteLoc = site.locationCode ?? 0;
   const resolved = kept.map((r) => ({
     row: r,
@@ -205,7 +205,10 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
   const latest = devicesWithData.includes(device) ? ((await listWeeks(siteId, device)).at(-1) ?? null) : null;
   // Mots-clés (lignes SeoKeyword) relevés cette semaine : une ligne relevée à deux lieux (historique) compte une fois ; une requête
   // suivie dans deux lieux, ce sont deux mots-clés, comptés deux fois (chaque lieu suivi compte comme un mot-clé, comme dans Positions).
-  const keywordCount = latest ? (await prisma.seoRankCheck.groupBy({ by: ["keywordId"], where: { siteId, device, weekStart: latest, ...READABLE_CHECK } })).length : 0;
+  // Seuls les mots-clés mesurés sont comptés ; les autres sont annoncés à part.
+  const read = latest ? await prisma.seoRankCheck.findMany({ where: { siteId, device, weekStart: latest, ...READABLE_CHECK }, select: { keywordId: true, position: true, status: true, depthRead: true } }) : [];
+  const keywordCount = new Set(read.filter((r) => measureCheck(r) !== "unknown").map((r) => r.keywordId)).size;
+  const excludedCount = new Set(read.map((r) => r.keywordId)).size - keywordCount;
 
   return {
     site: {
@@ -221,6 +224,7 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
     devicesWithData,
     latestWeek: latest,
     keywordCount,
+    ...(excludedCount ? { excludedCount } : {}),
     trackedKeywords,
     archived: site.archived,
   };
@@ -269,9 +273,13 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
   // Une requête par semaine ; la semaine est agrégée puis jetée (seule la dernière garde ses éléments SERP).
   const toRead = [...new Set([...weeks, ...(previousWeek ? [previousWeek] : [])])].sort();
   for (const week of toRead) {
+    let excluded = 0;
     const checks = await loadWeek(site, opts.device, week, volumes, week === latestWeek, (n) => {
+      excluded = n;
       if (week === latestWeek) excludedCount = n;
     });
+    // Semaine sans aucun mot-clé mesuré : pas d'indicateurs (ni ligne, ni point de courbe), jamais des zéros.
+    if (checks.length === 0 && excluded > 0) continue;
     const weights = computeWeights(checks);
     const perDomain = new Map<string, DomainMetrics>();
     for (const t of targets) perDomain.set(t.domain, metricsForDomain(checks, weights, t, ctr));
@@ -282,6 +290,8 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     }
   }
 
+  // Dernière semaine sans aucun mot-clé mesuré : les éléments occupés sont inconnus, pas nuls.
+  const unmeasured = latestChecks.length === 0 && excludedCount > 0;
   const rows: ComparisonRow[] = targets.map((t) => ({
     domain: t.domain,
     name: t.name,
@@ -290,7 +300,7 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     previous: previousWeek ? (metricsByWeek.get(previousWeek)?.get(t.domain) ?? null) : null,
     // Site : ownFeatures (cohérent avec featureHolders). Concurrent : lu dans featureHolders ; null si aucun relevé de la semaine
     // n'a enregistré les occupants (relevés anciens : donnée absente, pas zéro).
-    occupiedFeatures: t.isSite ? occupiedFeatureCount(latestChecks) : occupiedFeatureTotal(latestChecks, t.domain),
+    occupiedFeatures: unmeasured ? null : t.isSite ? occupiedFeatureCount(latestChecks) : occupiedFeatureTotal(latestChecks, t.domain),
   }));
   const series: VisibilitySeries[] = targets.map((t) => ({
     domain: t.domain,
@@ -350,7 +360,8 @@ export async function loadDiscovery(
 
   const volumes = new VolumeCache();
   // Une semaine à la fois : on agrège puis on libère les relevés avant de lire l'autre.
-  const latest = aggregateWeek(await loadWeek(site, opts.device, latestWeek, volumes, false), site.domain, trackedDomains);
+  let excludedCount = 0;
+  const latest = aggregateWeek(await loadWeek(site, opts.device, latestWeek, volumes, false, (n) => (excludedCount = n)), site.domain, trackedDomains);
   const reference = referenceWeek ? aggregateWeek(await loadWeek(site, opts.device, referenceWeek, volumes, false), site.domain, trackedDomains) : null;
 
   const result = buildDiscovery({ latest, reference, trackedDomains, showGeneric: opts.showGeneric });
@@ -360,6 +371,7 @@ export async function loadDiscovery(
     referenceWeek,
     depth: result.depth,
     keywordCount: latest.keywordCount,
+    ...(excludedCount ? { excludedCount } : {}),
     mostPresent: result.mostPresent,
     newcomers: result.newcomers,
     risers: result.risers,
@@ -404,14 +416,16 @@ export async function loadVariations(
 
   const volumes = new VolumeCache();
   const trackedDomains = site.competitors.map((c) => c.domain);
-  const reference = await loadWeek(site, opts.device, referenceWeek, volumes, false);
+  const excluded = new Set<string>();
+  const noteExcluded = (_: number, ids: string[]) => ids.forEach((id) => excluded.add(id));
+  const reference = await loadWeek(site, opts.device, referenceWeek, volumes, false, noteExcluded);
   const referenceDepth = aggregateWeek(reference, site.domain, trackedDomains).depth;
-  const latest = await loadWeek(site, opts.device, latestWeek, volumes, false);
+  const latest = await loadWeek(site, opts.device, latestWeek, volumes, false, noteExcluded);
 
   const competitor = site.competitors.find((c) => c.domain === domain);
   const depth = variationDepth({ referenceDepth, isSite, trackedSince: competitor?.createdAt ?? null, referenceWeek });
   const out = computeVariations({ latest, reference, target: { domain, isSite }, depth });
-  return { ...base, depth, counts: out.counts, comparedKeywords: out.comparedKeywords, rows: out.rows };
+  return { ...base, depth, counts: out.counts, comparedKeywords: out.comparedKeywords, ...(excluded.size ? { excludedCount: excluded.size } : {}), rows: out.rows };
 }
 
 // ─────────────────────────────────────────────────────────────

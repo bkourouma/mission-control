@@ -77,7 +77,6 @@ function installerGithub(pr: PullRequestLive | null = liveOk()) {
     closePullRequest: vi.fn(),
     createFilePullRequest: vi.fn(),
     getDefaultBranch: vi.fn(async () => "master"),
-    isCommitInBranch: vi.fn(async () => true),
     findOpenPullRequestsByHeadPrefix: vi.fn(async () => []),
   };
   mod.definirDependancesFusionPourTests({ github: fns as unknown as AutopilotGithub, env: ENV });
@@ -437,6 +436,7 @@ describe("fusionner_pr : garde-fous (verdict du vérificateur, preuves source)",
     const { ensureRecommendationEvidence } = await import("@/lib/seo/operations/preuves");
     await ensureRecommendationEvidence(reco.id, vieux);
     installerGithub();
+    await prisma().auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId: "canonical-to-noindex", severity: "ERROR" } });
     const codes = ["PREVIEW_MANQUANTE", "VERIFIER_REFUSE", "SOURCE_EVIDENCE"];
     const avant = await evaluerConfirmation(outilChat, ent(reco.id) as never, ctx());
     for (const code of codes) expect(avant.refus?.message).toContain(code);
@@ -445,6 +445,7 @@ describe("fusionner_pr : garde-fous (verdict du vérificateur, preuves source)",
     expect(ev.resume).toMatch(/site d'essai/);
     expect(ev.resume).toMatch(/REFUS/);
     expect(ev.resume).toMatch(/preuves/);
+    expect(ev.resume).toMatch(/Restent en ligne : .*anoni/); // l'autre erreur de la page, que l'accord laisserait passer
     expect(ev.resume.length).toBeLessThanOrEqual(400);
   });
 

@@ -6,7 +6,6 @@ import {
   createRevertPullRequest,
   getDefaultBranch,
   getDefaultBranchHealth,
-  isCommitInBranch,
   getMergeInfo,
   getPullRequest,
   getPullRequestLive,
@@ -375,25 +374,6 @@ describe("getMergeInfo", () => {
   });
   it("introuvable : GithubIndisponible", async () => {
     await expect(getMergeInfo("acme/site", 7, { fetch: fakeFetch([{ status: 404 }]).fetch, token: TOKEN })).rejects.toThrow(/introuvable/);
-  });
-});
-
-describe("isCommitInBranch", () => {
-  const sha = "a".repeat(40);
-  const ask = (res: { status: number; json?: unknown }, over: Partial<{ sha: string; branch: string }> = {}) => {
-    const f = fakeFetch([res]);
-    return { f, answer: isCommitInBranch("acme/site", { sha, branch: "claude/integration", ...over }, { fetch: f.fetch, token: TOKEN }) };
-  };
-  it("contenu si la branche est au même point ou en avance ; sinon, ou branche disparue : non", async () => {
-    for (const [status, expected] of [["ahead", true], ["identical", true], ["behind", false], ["diverged", false]] as const) {
-      expect(await ask({ status: 200, json: { status } }).answer, status).toBe(expected);
-    }
-    expect(await ask({ status: 404 }).answer).toBe(false);
-  });
-  it("réponse illisible ou commit invalide : GithubIndisponible, jamais « oui »", async () => {
-    await expect(ask({ status: 500 }).answer).rejects.toBeInstanceOf(GithubIndisponible);
-    await expect(ask({ status: 200, json: {} }).answer).rejects.toBeInstanceOf(GithubIndisponible);
-    await expect(ask({ status: 200, json: { status: "ahead" } }, { sha: "master" }).answer).rejects.toBeInstanceOf(GithubIndisponible);
   });
 });
 

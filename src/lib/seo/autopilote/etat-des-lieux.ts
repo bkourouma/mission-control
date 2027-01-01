@@ -188,6 +188,8 @@ const signed = (n: number, digits = 1) => `${n > 0 ? "+" : ""}${fmtDec(n, digits
 const fmtUsd = (n: number) => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const dash = "—";
+const count = (n: number | null) => (n === null ? dash : fmtInt(n));
+const notMeasuredText = (n: number) => `non mesuré (${fmtInt(n)} exclu${n > 1 ? "s" : ""})`;
 
 function evolutionPct(current: number | null, previous: number | null): string {
   if (current === null || previous === null || previous === 0) return dash;
@@ -260,7 +262,11 @@ export function renderStatusReportMarkdown(data: StatusReportData): string {
   const positionsLine =
     data.positions.tracked === 0
       ? "Positions : aucun mot-clé suivi."
-      : `Positions : ${fmtInt(data.positions.tracked)} mot(s)-clé(s) suivi(s), ${fmtInt(data.positions.top3)} dans les 3 premiers, ${fmtInt(data.positions.top10)} dans les 10 premiers.`;
+      : `Positions : ${fmtInt(data.positions.tracked)} mot(s)-clé(s) suivi(s), ${
+          data.positions.notMeasured
+            ? `3 et 10 premiers : ${notMeasuredText(data.positions.notMeasured)}`
+            : `${count(data.positions.top3)} dans les 3 premiers, ${count(data.positions.top10)} dans les 10 premiers`
+        }.`;
   out.push(
     "## 1. Résumé",
     "",
@@ -332,9 +338,9 @@ export function renderStatusReportMarkdown(data: StatusReportData): string {
         ["Indicateur", "Valeur"],
         [
           ["Mots-clés suivis", fmtInt(p.tracked)],
-          ["Dans les 3 premiers", fmtInt(p.top3)],
-          ["Dans les 10 premiers", fmtInt(p.top10)],
-          ["Dans les 100 premiers", fmtInt(p.top100)],
+          ["Dans les 3 premiers", p.notMeasured ? notMeasuredText(p.notMeasured) : count(p.top3)],
+          ["Dans les 10 premiers", p.notMeasured ? notMeasuredText(p.notMeasured) : count(p.top10)],
+          ["Dans les 100 premiers", p.notMeasured ? notMeasuredText(p.notMeasured) : count(p.top100)],
           ["Visibilité (écart sur la semaine)", p.visibilityDelta === null ? dash : `${signed(p.visibilityDelta)} point(s)`],
         ],
       ),
@@ -579,6 +585,8 @@ export async function generateStatusReport(siteId: string, now: Date = new Date(
     const detail = visibility.device ? await loadKeywordPositions(siteId, visibility.device, visibility.lastCheckAt.slice(0, 10)) : { top100: 0, gains: [], losses: [] };
     positions = { tracked: visibility.tracked, top3: visibility.top3, top10: visibility.top10, top100: detail.top100, visibilityDelta: visibility.change };
     moves = { gains: detail.gains, losses: detail.losses };
+  } else if (visibility?.state === "NOT_MEASURED") {
+    positions = { tracked: visibility.tracked, top3: null, top10: null, top100: null, visibilityDelta: null, notMeasured: visibility.excludedCount };
   } else if (visibility?.state === "NO_CHECK") {
     positions = { ...positions, tracked: visibility.tracked };
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { DeviceBadge } from "@/components/seo/rank/cells";
 import { EstimationNote } from "@/components/seo/rank/estimation-note";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
@@ -29,6 +30,7 @@ export function OverviewScreen({ context, view, admin, markers }: { context: Ran
     <div className="min-w-0 space-y-6">
       {showCharts ? (
         <div className="min-w-0 space-y-2">
+          {view.excludedCount ? <p className="text-xs text-muted-foreground">Dernier relevé : {excludedLabel(view.excludedCount)}.</p> : null}
           <OverviewCharts
             series={view.series}
             previousSeries={view.previousSeries}

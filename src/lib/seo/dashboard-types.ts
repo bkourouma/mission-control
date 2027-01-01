@@ -46,6 +46,8 @@ export type VisibilityBlock =
   | { state: "NO_KEYWORDS" }
   /** Des mots-clés suivis, mais aucun relevé n'a encore eu lieu. */
   | { state: "NO_CHECK"; tracked: number }
+  /** La dernière semaine relevée n'a mesuré aucun mot-clé : aucun chiffre, seulement le nombre et l'historique mesuré. */
+  | { state: "NOT_MEASURED"; tracked: number; excludedCount: number; sparkline: number[]; lastCheckAt: string }
   | {
       state: "OK";
       /** Mots-clés suivis. */

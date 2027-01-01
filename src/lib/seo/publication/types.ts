@@ -93,6 +93,20 @@ export interface BlockersAuditInfo {
   stale: boolean;
 }
 
+/** Blocage franchissable avec l'accord explicite d'une personne. */
+export interface PublicationOverride {
+  /**
+   * `preview_missing` : la PR corrige un blocage ouvert, il ne lui manque qu'un site d'essai sans nouvelle erreur ; `preview_unproven` :
+   * il en existe un, mais le commit testé est inconnu ; `preview_outdated` : le dernier essai porte sur un autre commit que celui de la PR
+   * (toute PR de code) ; `unrelated_errors` : la PR, née d'un audit ou d'une alerte, ne corrige aucun des blocages ouverts de la page.
+   */
+  reason: "preview_missing" | "preview_unproven" | "preview_outdated" | "unrelated_errors";
+  /** Un site d'essai sans nouvelle erreur a contrôlé le commit de la PR. */
+  previewChecked: boolean;
+  /** Erreurs déjà en ligne que la PR ne corrige pas et que l'accord laisserait passer. */
+  errors: BlockerItem[];
+}
+
 export interface PublicationBlockersReport {
   /** Vrai dès qu'il reste un élément dans `blockers`, y compris non conclu : ne jamais fusionner quand `blocked` est vrai. */
   blocked: boolean;
@@ -100,16 +114,8 @@ export interface PublicationBlockersReport {
   inconclusive?: boolean;
   /** Présent quand le garde-fou lui-même n'a pas pu être évalué (erreur de lecture) : ni feu vert, ni défaut constaté. */
   unavailable?: true;
-  /**
-   * La PR corrige un blocage ouvert de la page et n'est admise que grâce à son site d'essai (prévisualisation) : l'appelant qui
-   * fusionne doit s'assurer que celui-ci porte bien sur le commit actuel de la PR.
-   */
-  reliesOnPreview?: true;
-  /**
-   * La PR corrige un blocage ouvert de la page et il ne lui manque qu'un site d'essai sans nouvelle erreur : aucun (`missing`), ou fait
-   * sur un commit plus ancien (`outdated`). Une personne peut alors décider de passer outre.
-   */
-  awaitingPreview?: "missing" | "outdated";
+  /** Présent quand une personne peut décider de fusionner malgré le blocage ; l'automatique, lui, reste bloqué. */
+  override?: PublicationOverride;
   /** Dernier audit exploitable du site ; absent s'il n'y en a pas. */
   audit?: BlockersAuditInfo;
   blockers: BlockerItem[];

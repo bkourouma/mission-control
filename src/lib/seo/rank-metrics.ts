@@ -24,6 +24,7 @@ import { ctrAt, ctrFromCurve, type CtrFn } from "@/lib/seo/rank-ctr";
 import { holdersKnown, holdersOf, topHoldersByFeature, type HoldersCheck } from "@/lib/seo/rank-feature-holders";
 import { ageInDays, freshnessBounds, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import { shareOfVoicePct, type ShareOfVoiceRow } from "@/lib/seo/rank-share-of-voice";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import {
   buildIndex,
   computeIndicators,
@@ -525,6 +526,11 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
     return ["Aucun mot-clé n'est suivi pour ces réglages.", "Ajoutez des mots-clés pour suivre la visibilité de votre site dans Google."];
   }
   const visibility = view.visibility.value;
+  const excluded = view.averagePositionBasis?.excluded ?? 0;
+  const measured = view.checkedKeywords - excluded;
+  if (excluded > 0 && measured <= 0) {
+    return [`Aucune position mesurée sur le dernier relevé : ${excludedLabel(excluded)}.`, "Les chiffres reviendront dès qu'un relevé lira les résultats assez loin."];
+  }
   if (view.checkedKeywords === 0 || visibility === null) {
     return [
       `${plural(view.trackedKeywords, "Votre mot-clé suivi n'a", `Vos ${view.trackedKeywords} mots-clés suivis n'ont`)} pas encore de relevé de position sur cette période.`,
@@ -533,8 +539,10 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
   }
 
   const out: string[] = [];
-  const n = view.checkedKeywords;
-  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)}`;
+  const n = measured;
+  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${
+    excluded > 0 ? plural(n, "son mot-clé mesuré", `ses ${n} mots-clés mesurés`) : plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)
+  }`;
   const prev = view.visibility.previous;
   if (prev !== null) {
     const delta = round1(visibility - prev);
@@ -565,6 +573,12 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
 // Vue « Vue d'ensemble »
 // ─────────────────────────────────────────────────────────────
 
+/** Nombre de mots-clés de la sélection sans mesure ; champ absent quand il n'y en a pas. */
+function excludedCountField(sel: readonly Selected[]): { excludedCount?: number } {
+  const n = sel.filter((s) => isExcludedRankPoint(s.point)).length;
+  return n > 0 ? { excludedCount: n } : {};
+}
+
 /** `competitorPositions` : clé = id de mot-clé, valeur = position par domaine concurrent (voir OverviewRow). */
 export function buildOverviewView(
   ds: RankDataset,
@@ -579,6 +593,14 @@ export function buildOverviewView(
   const asOf = asOfOf(ds);
   const otherDevice = otherDeviceLookup(ds, win);
   const blankCompetitors = (): Record<string, number | null> => Object.fromEntries(ds.site.competitors.map((c) => [c.domain, null]));
+  // Même relevé que `competitorPositions` (semaine de la vue) : sur une page tronquée, un concurrent non trouvé n'est pas « absent ».
+  const truncated = new Map(competitorRanks.filter((r) => r.weekStart === win.endWeek && r.hasResults && r.depthRead != null).map((r) => [r.keywordId, r]));
+  const competitorNotesOf = (keywordId: string): { competitorNotes?: Record<string, string> } => {
+    const r = truncated.get(keywordId);
+    if (!r) return {};
+    const notes = ds.site.competitors.filter((c) => (r.ranks[c.domain] ?? null) === null).map((c) => [c.domain, `Non mesuré au-delà du rang ${r.depthRead}`] as const);
+    return notes.length > 0 ? { competitorNotes: Object.fromEntries(notes) } : {};
+  };
 
   const rows: OverviewRow[] = ds.keywords.map((keyword) => {
     const metric = ds.metrics[keyword.id];
@@ -591,6 +613,7 @@ export function buildOverviewView(
       ...(keyword.place ? { place: keyword.place } : {}),
       tags: keyword.tags,
       competitorPositions: { ...blankCompetitors(), ...(competitorPositions.get(keyword.id) ?? {}) },
+      ...competitorNotesOf(keyword.id),
       volume,
       difficulty: metric?.difficulty ?? null,
       intent: metric?.intent ?? null,
@@ -633,7 +656,7 @@ export function buildOverviewView(
       features: s.point.features,
       ownFeatures: s.point.ownFeatures,
       url: s.point.url,
-      estimatedTraffic: estimatedTrafficOf(s.point.position, volume, ctr, demand),
+      estimatedTraffic: isExcludedRankPoint(s.point) ? null : estimatedTrafficOf(s.point.position, volume, ctr, demand),
       week: s.point.weekStart,
       checkedAt,
       ageDays,
@@ -657,6 +680,7 @@ export function buildOverviewView(
     rows,
     competitors: ds.site.competitors,
     proposals: extras.proposals,
+    ...excludedCountField(sel),
     ...estimationFields(ds, sel),
   };
 }

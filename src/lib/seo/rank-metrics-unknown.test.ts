@@ -79,3 +79,11 @@ describe("libellés", () => {
     expect(positionNoteOf({ ...base, confirmStatus: "EXPIRED" }, AS_OF)).toBe("Non confirmé");
   });
 });
+
+describe("résumé du Paysage avec un mot-clé non mesuré", () => {
+  it("parle des mots-clés mesurés, avec le bon accord", () => {
+    const text = buildLandscapeView(truncated).summary.join(" ");
+    expect(text).toContain("de son mot-clé mesuré");
+    expect(text).not.toContain("mot-clé suivi");
+  });
+});

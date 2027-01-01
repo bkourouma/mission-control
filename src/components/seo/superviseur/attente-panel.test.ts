@@ -203,6 +203,7 @@ function recDto(over: Partial<RecommendationDto>): RecommendationDto {
     integrationState: null,
     previewUrl: null,
     integrationBranch: null,
+    integrationSha: null,
     dismissReason: null,
     lastError: null,
     seenCount: 1,

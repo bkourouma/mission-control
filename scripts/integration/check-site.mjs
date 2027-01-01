@@ -62,7 +62,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const get = (name, fallback) => { const index = args.indexOf(name); return index < 0 ? fallback : args[index + 1]; };
   const dir = resolve(get("--dir", "."));
   const out = resolve(get("--out", "/tmp/mc-site-result.json"));
-  const result = await checkSite({ dir, out, pages: get("--pages", "/").split(","), installCommand: get("--install-command", null), siteOrigin: normalizeSiteOrigin(get("--site-origin", "")) });
+  const siteOrigin = args.includes("--site-origin") ? normalizeSiteOrigin(get("--site-origin", "")) : null;
+  if (args.includes("--site-origin") && !siteOrigin) {
+    process.stderr.write("--site-origin : adresse publique du site attendue (ex. https://exemple.fr).\n");
+    process.exit(2);
+  }
+  const result = await checkSite({ dir, out, pages: get("--pages", "/").split(","), installCommand: get("--install-command", null), siteOrigin });
   process.stdout.write(JSON.stringify({ ok: result.ok, out, failedStep: Object.entries(result.steps).find(([, step]) => !step.ok)?.[0] ?? null }) + "\n");
   process.exitCode = result.ok ? 0 : 1;
 }

@@ -254,6 +254,17 @@ describe("intégration sur un dépôt factice", () => {
     ]);
   });
 
+  it("second passage : des liens nouveaux au-delà du plafond sont vérifiés avant le verdict", { timeout: 180_000 }, async () => {
+    const links = Array.from({ length: 505 }, (_, i) => `<a href="/index.html?n=${i}">${i}</a>`).join("");
+    pushBranch("claude/plan", () => writeFileSync(join(seedDir, "index.html"), HOME.replace("</h1>", `</h1>${links}`)), "feat: plan du site");
+    const logs = [];
+    const r = await runIntegration(baseOpts({ branches: ["claude/plan"], noPush: true }), { log: (m) => logs.push(m) });
+    expect(logs.join("\n")).toMatch(/5 cible\(s\) nouvelle\(s\) non vérifiée\(s\) : second passage/);
+    expect(r.verdict, r.reasons.join("\n")).toBe("READY_TO_MERGE");
+    expect(r.comparison.uncheckedNew).toEqual([]);
+    expect(r.smoke.targets).toBeUndefined();
+  });
+
   it("refuse d'écrire sur la branche par défaut, sous quelque forme que ce soit", { timeout: 120_000 }, async () => {
     const mainBefore = sha(remoteDir, "refs/heads/main");
     const refsBefore = remoteRefs();

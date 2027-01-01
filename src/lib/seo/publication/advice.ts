@@ -6,7 +6,10 @@ export function unblockAdvice(report: PublicationBlockersReport): string | null 
   if (!report.blocked) return null;
   if (report.unavailable) return "Réessayez dans une minute.";
   if (report.inconclusive) return "Réessayez quand le site répond de nouveau.";
-  if (report.awaitingPreview) {
+  if (report.override?.reason === "unrelated_errors") {
+    return "Corrigez d'abord ces problèmes en ligne puis relancez un audit du site, ou demandez la fusion au superviseur dans le chat : il vous fera confirmer.";
+  }
+  if (report.override) {
     return "Attendez un site d'essai sans nouvelle erreur pour la version actuelle de la PR, ou demandez la fusion au superviseur dans le chat : il vous fera confirmer.";
   }
   if (report.blockers.some((b) => b.code === "build_failed" || b.code === "preview_failed")) {

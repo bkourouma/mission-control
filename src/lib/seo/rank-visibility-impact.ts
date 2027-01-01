@@ -42,6 +42,10 @@ export interface VisibilityKeywordImpact {
   variationPoints: number;
   /** Relevé présent aux deux périodes (sinon le mot-clé est entré ou sorti de la sélection). */
   inBoth: boolean;
+  /** Mesuré à la période précédente, relevé mais non mesuré sur la période courante (ni absent, ni retiré du suivi). */
+  notMeasuredNow: boolean;
+  /** Mesuré sur la période courante, relevé mais non mesuré à la période précédente : sa contribution n'est pas un gain de positions. */
+  notMeasuredBefore: boolean;
   week: IsoDay | null;
   previousWeek: IsoDay | null;
 }
@@ -96,14 +100,15 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
   const all = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
   const sel = all.filter((s) => !isExcludedRankPoint(s.point));
   const now = sideOf(sel, ctr);
-  let previousExcludedKeywords = 0;
+  const unmeasuredNow = new Set(all.filter((s) => isExcludedRankPoint(s.point)).map((s) => s.keyword.id));
+  let unmeasuredBefore = new Set<string>();
   let before: ReturnType<typeof sideOf> = { total: 0, value: null, map: new Map() };
   let previousWeek: IsoDay | null = null;
   if (win.previousWeeks.length > 0) {
     previousWeek = win.previousWeeks[win.previousWeeks.length - 1];
     const allBefore = selectLatest(idx, previousWeek, win.previousWeeks[0]);
     const selBefore = allBefore.filter((s) => !isExcludedRankPoint(s.point));
-    previousExcludedKeywords = allBefore.length - selBefore.length;
+    unmeasuredBefore = new Set(allBefore.filter((s) => isExcludedRankPoint(s.point)).map((s) => s.keyword.id));
     before = sideOf(selBefore, ctr);
   }
   const ids = new Set<string>([...now.map.keys(), ...before.map.keys()]);
@@ -127,6 +132,8 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
       previousContributionPoints: arrondi2(b?.contribution ?? 0),
       variationPoints: arrondi2((a?.contribution ?? 0) - (b?.contribution ?? 0)),
       inBoth: a !== undefined && b !== undefined,
+      notMeasuredNow: unmeasuredNow.has(id),
+      notMeasuredBefore: unmeasuredBefore.has(id),
       week: a ? a.sel.point.weekStart : null,
       previousWeek: b ? b.sel.point.weekStart : null,
     });
@@ -140,7 +147,7 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
     checkedKeywords: now.total,
     previousCheckedKeywords: before.total,
     excludedKeywords: all.length - sel.length,
-    previousExcludedKeywords,
+    previousExcludedKeywords: unmeasuredBefore.size,
     keywordsWithoutVolume: sel.filter((s) => s.volume === null).length,
     rows,
   };

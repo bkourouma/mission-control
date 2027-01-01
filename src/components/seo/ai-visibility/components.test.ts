@@ -75,6 +75,19 @@ describe("HistoryChart", () => {
   });
 });
 
+describe("HistoryChart : rupture de méthode des invites", () => {
+  const point = (date: string) => ({ runId: date, date: `${date}T10:00:00.000Z`, percent: 50 });
+  const render = (...dates: string[]) => html(createElement(HistoryChart, { history: dates.map(point) }));
+  it("relevés de part et d'autre : mention et repère sur la courbe", () => {
+    const h = render("2026-12-20", "2026-12-31", "2027-01-07");
+    expect(h.split("Méthode modifiée le 31/12/2026").length - 1).toBeGreaterThanOrEqual(2);
+    expect(h).toContain("stroke-dasharray");
+  });
+  it("seulement des relevés récents : ni mention ni repère", () => {
+    expect(render("2027-01-07", "2027-01-14")).not.toContain("Méthode modifiée");
+  });
+});
+
 describe("MatrixTable", () => {
   const h = html(createElement(MatrixTable, { rows: o.matrix, models: o.models, onOpen: () => undefined }));
   it("tableau dans un conteneur défilant, avec légende et en-têtes de lignes", () => {

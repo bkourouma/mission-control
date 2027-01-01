@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { LandscapeScreen } from "@/components/seo/positions/landscape/landscape-screen";
+import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
 import { RankBanners, RankEmptyState } from "@/components/seo/rank/state";
+import { landscapeStraddlesRankBreak } from "@/lib/seo/rank-method";
 import { loadLandscapeView, loadRankContext } from "@/lib/seo/rank-queries";
 
 export const metadata: Metadata = { title: "Paysage" };
@@ -13,12 +15,20 @@ export default async function SeoPositionsLandscapePage({ params, searchParams }
   const [{ siteId }, search] = await Promise.all([params, searchParams]);
   const context = await loadRankContext(siteId, search);
   if (!context) notFound();
+  const view = context.empty ? null : await loadLandscapeView(context);
 
   return (
     <div className="min-w-0 space-y-6">
       <RankBanners context={context} />
       <RankSettingsBar context={context} />
-      {context.empty ? <RankEmptyState context={context} /> : <LandscapeScreen view={await loadLandscapeView(context)} />}
+      {view ? (
+        <>
+          <RankMethodBreakNotice show={landscapeStraddlesRankBreak({ ...view, previousPeriodEnd: view.visibility.previous === null ? null : context.settings.period.previous?.to })} />
+          <LandscapeScreen view={view} />
+        </>
+      ) : (
+        <RankEmptyState context={context} />
+      )}
     </div>
   );
 }

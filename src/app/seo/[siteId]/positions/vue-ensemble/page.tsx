@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { AnnotationsPanel, annotationsToChartMarkers, mergeChartMarkers } from "@/components/seo/annotations";
 import { weeksMarkerRange } from "@/components/seo/positions/overview/markers-range";
+import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import { OverviewScreen } from "@/components/seo/positions/overview/overview-screen";
 import { ReleasesPanel } from "@/components/seo/positions/releases";
 import { RankSettingsBar } from "@/components/seo/rank/settings-bar";
@@ -10,7 +11,7 @@ import { SectionHeader } from "@/components/seo/ui/section-header";
 import { annotationsWindow, loadChartAnnotations } from "@/lib/seo/annotations";
 import { safeTaskMarkers } from "@/lib/seo/dashboard";
 import { loadKeywordAdmin } from "@/lib/seo/rank-keyword-admin";
-import { RANK_METHOD_MARKERS } from "@/lib/seo/rank-method";
+import { overviewStraddlesRankBreak, RANK_METHOD_MARKERS } from "@/lib/seo/rank-method";
 import { loadOverviewView, loadRankContext } from "@/lib/seo/rank-queries";
 import { loadReleaseCheckups } from "@/lib/seo/releases/view";
 
@@ -45,6 +46,7 @@ export default async function SeoPositionsOverviewPage({ params, searchParams }:
       <RankBanners context={ctx} />
       <RankSettingsBar context={ctx} />
       <RankEmptyState context={ctx} onOverview />
+      <RankMethodBreakNotice show={overviewStraddlesRankBreak(view, ctx.settings.period.compare)} />
       <OverviewScreen context={ctx} view={view} admin={admin} markers={markers} />
       <ReleasesPanel siteId={ctx.site.id} releases={releases} readOnly={ctx.site.archived} />
       <AnnotationsPanel siteId={ctx.site.id} annotations={annotations} readOnly={ctx.site.archived} />

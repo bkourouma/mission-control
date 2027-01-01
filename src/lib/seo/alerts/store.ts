@@ -1,8 +1,9 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
-import type { AlertCandidate, OpenAlertRef } from "./eval-types";
+import type { AlertCandidate, OpenAlertRef, RecentAlertRef } from "./eval-types";
 import { mailKey } from "./email-logic";
-import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetailValue, type SeoAlertKind } from "./types";
+import { MORE_PREFIX, overflowIds } from "./overflow-key";
+import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetailValue, type AlertSeverity, type AlertStatus, type ResolvedCause, type SeoAlertKind } from "./types";
 
 /**
  * Enregistrement des alertes SEO. Les évaluateurs ne font jamais d'écriture : ils renvoient des candidats et des clés à
@@ -15,6 +16,10 @@ import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetailVa
  * `returnedToIndex` dans son détail. Si elle se rouvre ensuite, elle est RÉARMÉE : `notifiedAt` effacé, `firstSeenAt` remis à
  * maintenant (fenêtre d'envoi de 12 h) et journaux d'envoi (WhatsApp, e-mail) archivés sous une autre clé, de sorte que chaque
  * canal envoie exactement un nouveau message. Sans ce marqueur (résolue pour une autre raison), la réouverture n'envoie rien.
+ *
+ * Deux autres réarmements, même mécanisme, décidés par `alert-episodes.ts` pour les alertes de baisse : `escalate` (une alerte ouverte
+ * « à surveiller » devient critique ; elle repasse « ouverte » si elle était « vue ») et `rearm` (rouverte après avoir été close faute de
+ * preuve). Une alerte déjà critique n'est jamais réarmée par `escalate` : l'aggravation envoie donc un seul message.
  */
 
 export interface ReconcileSummary {
@@ -38,15 +43,37 @@ export async function loadOpenAlerts(siteId: string, kinds: readonly SeoAlertKin
   if (kinds.length === 0) return [];
   const rows = await prisma.seoAlert.findMany({
     where: { siteId, kind: { in: [...kinds] }, status: { in: ["OPEN", "SEEN"] } },
-    select: { dedupKey: true, kind: true, subject: true, detail: true, ruleId: true },
+    select: { dedupKey: true, kind: true, subject: true, detail: true, ruleId: true, severity: true },
     orderBy: { firstSeenAt: "asc" },
   });
   const out: OpenAlertRef[] = [];
   for (const r of rows) {
     if (!isAlertKind(r.kind)) continue;
-    out.push({ dedupKey: r.dedupKey, kind: r.kind, subject: r.subject, detail: parseAlertDetail(r.detail), ruleId: r.ruleId });
+    out.push({ dedupKey: r.dedupKey, kind: r.kind, subject: r.subject, detail: parseAlertDetail(r.detail), ruleId: r.ruleId, severity: r.severity as AlertSeverity });
   }
   return out;
+}
+
+/** Au-delà, une alerte résolue ne sert plus à reconnaître une baisse déjà signalée (l'historique de relevés lu est de 12 semaines). */
+const RECENT_DAYS = 14 * 7;
+
+/** Alertes ouvertes, ou résolues récemment, du site pour ces types. Cannibalisation : toutes (une par mot-clé, sans limite de durée). */
+export async function loadRecentAlerts(siteId: string, kinds: readonly SeoAlertKind[], now: Date): Promise<RecentAlertRef[]> {
+  const since = new Date(now.getTime() - RECENT_DAYS * 86_400_000);
+  const rows = await prisma.seoAlert.findMany({
+    where: {
+      siteId,
+      kind: { in: kinds.filter((k) => k !== "digest") },
+      OR: [{ status: { in: ["OPEN", "SEEN"] } }, { firstSeenAt: { gte: since } }, { kind: "cannibalisation" }],
+    },
+    select: { dedupKey: true, kind: true, subject: true, detail: true, ruleId: true, severity: true, status: true, autoResolved: true },
+    orderBy: { firstSeenAt: "asc" },
+  });
+  return rows.flatMap((r) =>
+    isAlertKind(r.kind)
+      ? [{ dedupKey: r.dedupKey, kind: r.kind, subject: r.subject, detail: parseAlertDetail(r.detail), ruleId: r.ruleId, severity: r.severity as AlertSeverity, status: r.status as AlertStatus, autoResolved: r.autoResolved }]
+      : [],
+  );
 }
 
 async function existingRuleIds(tx: Prisma.TransactionClient, siteId: string, ids: string[]): Promise<Set<string>> {
@@ -61,10 +88,16 @@ async function existingRuleIds(tx: Prisma.TransactionClient, siteId: string, ids
 /**
  * Met de côté les journaux d'envoi du précédent épisode d'une alerte (clé WhatsApp = `dedupKey`, clé e-mail = `seomail:<id>`)
  * en les renommant avec le début de cet épisode (dates du journal inchangées) : chaque canal ne les retrouve plus et envoie de nouveau, une fois, tout en
- * gardant l'historique.
+ * gardant l'historique. Un message groupé (« …et N autres ») qui citait l'alerte est archivé aussi : sinon il la ferait passer pour déjà
+ * envoyée, et un nouveau groupe identique aurait la même clé. Les autres alertes qu'il citait sont d'abord notées comme envoyées.
  */
 async function archiveSendLogs(tx: Prisma.TransactionClient, dedupKey: string, alertId: string, episodeStart: Date): Promise<void> {
-  for (const key of [dedupKey, mailKey(alertId)]) {
+  const grouped = await tx.alertLog.findMany({ where: { dedupKey: { startsWith: MORE_PREFIX, contains: alertId } }, select: { dedupKey: true, status: true, updatedAt: true } });
+  const groupedKeys = grouped.filter((g) => overflowIds(g.dedupKey).includes(alertId));
+  for (const g of groupedKeys) {
+    if (g.status === "SENT") await tx.seoAlert.updateMany({ where: { id: { in: overflowIds(g.dedupKey) }, notifiedAt: null }, data: { notifiedAt: g.updatedAt } });
+  }
+  for (const key of [dedupKey, mailKey(alertId), ...groupedKeys.map((g) => g.dedupKey)]) {
     const log = await tx.alertLog.findUnique({ where: { dedupKey: key }, select: { id: true, updatedAt: true } });
     if (!log) continue;
     // Une clé d'archive déjà prise (même début d'épisode) ne doit jamais faire échouer la transaction : suffixe numérique.
@@ -84,6 +117,8 @@ export async function reconcileAlerts(o: {
   keepCurrent?: Readonly<Record<string, AlertDetailValue>>;
   /** Clés vues « revenues à la normale » pendant ce passage (voir `EvaluationResult.returnedKeys`). */
   returnedKeys?: readonly string[];
+  /** Motif de résolution automatique par clé (voir `EvaluationResult.resolveCauses`). */
+  resolveCauses?: Readonly<Record<string, ResolvedCause>>;
   now: Date;
 }): Promise<ReconcileSummary> {
   const { siteId, now } = o;
@@ -100,9 +135,9 @@ export async function reconcileAlerts(o: {
   await prisma.$transaction(
     async (tx) => {
       // 1. Lignes existantes des candidats.
-      const existing = new Map<string, { id: string; siteId: string; status: string; autoResolved: boolean; detail: string; firstSeenAt: Date }>();
+      const existing = new Map<string, { id: string; siteId: string; status: string; severity: string; autoResolved: boolean; detail: string; firstSeenAt: Date }>();
       for (const part of chunks(candidates.map((c) => c.dedupKey))) {
-        const rows = await tx.seoAlert.findMany({ where: { dedupKey: { in: part } }, select: { id: true, dedupKey: true, siteId: true, status: true, autoResolved: true, detail: true, firstSeenAt: true } });
+        const rows = await tx.seoAlert.findMany({ where: { dedupKey: { in: part } }, select: { id: true, dedupKey: true, siteId: true, status: true, severity: true, autoResolved: true, detail: true, firstSeenAt: true } });
         for (const r of rows) existing.set(r.dedupKey, r);
       }
 
@@ -146,10 +181,20 @@ export async function reconcileAlerts(o: {
             data: { ...common, title: c.reentry.title, detail: serializeAlertDetail(c.reentry.detail), status: "OPEN", resolvedAt: null, autoResolved: false, notifiedAt: null, firstSeenAt: now },
           });
           summary.reopened++;
+        } else if (row.status === "RESOLVED" && row.autoResolved && c.rearm) {
+          // Close faute de preuve, puis confirmée : un nouveau message part (une fois).
+          await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
+          await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, status: "OPEN", resolvedAt: null, autoResolved: false, notifiedAt: null, firstSeenAt: now } });
+          summary.reopened++;
         } else if (row.status === "RESOLVED" && row.autoResolved) {
           // La condition était disparue et revient : on rouvre, sans effacer notifiedAt (pas de nouvel envoi).
           await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, status: "OPEN", resolvedAt: null, autoResolved: false } });
           summary.reopened++;
+        } else if (c.escalate && c.severity === "critical" && row.severity !== "critical") {
+          // Même alerte, devenue critique : rouverte à la lecture et réarmée, un seul nouveau message.
+          await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
+          await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, status: "OPEN", notifiedAt: null, firstSeenAt: now } });
+          summary.updated++;
         } else {
           // OPEN ou SEEN : statut inchangé, contenu et lastSeenAt rafraîchis.
           await tx.seoAlert.update({ where: { id: row.id }, data: common });
@@ -186,9 +231,14 @@ export async function reconcileAlerts(o: {
       const alive = new Set<string>([...byKey.keys(), ...keep]);
       const open = await tx.seoAlert.findMany({
         where: { siteId, kind: { in: [...kinds] }, status: { in: ["OPEN", "SEEN"] } },
-        select: { id: true, dedupKey: true },
+        select: { id: true, dedupKey: true, detail: true },
       });
-      const toResolve = open.filter((r) => !alive.has(r.dedupKey)).map((r) => r.id);
+      const closing = open.filter((r) => !alive.has(r.dedupKey));
+      for (const r of closing) {
+        const resolvedCause = o.resolveCauses?.[r.dedupKey];
+        if (resolvedCause) await tx.seoAlert.update({ where: { id: r.id }, data: { detail: serializeAlertDetail({ ...parseAlertDetail(r.detail), resolvedCause }) } });
+      }
+      const toResolve = closing.map((r) => r.id);
       for (const part of chunks(toResolve)) {
         const res = await tx.seoAlert.updateMany({
           where: { id: { in: part }, status: { in: ["OPEN", "SEEN"] } },

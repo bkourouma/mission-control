@@ -176,6 +176,7 @@ describe("avant / après", () => {
     expect(beforeAfterText({})).toBeNull();
     expect(beforeAfterText({ before: 4, after: 12 })).toEqual({ before: "4", after: "12" });
     expect(beforeAfterText({ after: 8 })).toEqual({ before: "—", after: "8" });
+    expect(beforeAfterText({ before: 5, after: null, unit: "place" })?.after).toBe("Hors top 100");
     expect(currentDetailText({ after: 12 })).toBeNull();
     expect(currentDetailText({ after: 12, current: 12 })).toBeNull();
     expect(nbsp(currentDetailText({ after: 12, current: 18, unit: "place" }) ?? "")).toBe("18 places");
@@ -194,7 +195,8 @@ describe("avant / après", () => {
   it("hasDetail", () => {
     expect(hasDetail({ detail: {} })).toBe(false);
     expect(hasDetail({ detail: { note: "x" } })).toBe(true);
-    expect(hasDetail({ detail: { beforeWeek: "2026-10-12" } })).toBe(true);
+    // Les semaines sont déjà dans la carte : seules, elles ne donnent rien à déplier.
+    expect(hasDetail({ detail: { beforeWeek: "2026-10-12", weekStart: "2026-10-19" } })).toBe(false);
     expect(hasDetail({ detail: { current: 15 } })).toBe(true);
     expect(hasDetail({ detail: { items: [{ label: "a" }] } })).toBe(true);
   });

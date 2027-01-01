@@ -2,10 +2,12 @@
  * Évaluateur des alertes fondées sur les relevés de positions : chute de position, sortie du top 10, concurrent passé devant,
  * cannibalisation possible,
  * alertes personnalisées et récapitulatif hebdomadaire. Lit les données (`rank-data.ts`), applique les règles pures
- * (`rank-rules.ts`) et respecte les interrupteurs du site. Ne fait aucune écriture en base.
+ * (`rank-rules.ts`), les rapproche des alertes déjà enregistrées (`alert-episodes.ts`) et respecte les interrupteurs du site. Ne fait
+ * aucune écriture en base.
  */
 import { weekStartOf } from "@/lib/seo/rank-types";
-import { cannibalisationStillHolds, evaluateCannibalisation, type SerieCannibalisation } from "./cannibalisation-rules";
+import { aloneDrops, isDeclineKind, planCannibalisation, planDeclines, type EpisodePlan } from "./alert-episodes";
+import { cannibalisationStillHolds, evaluateCannibalisation } from "./cannibalisation-rules";
 import { loadCannibalisationSeries } from "./cannibalisation-data";
 import { loadRankData } from "./rank-data";
 import {
@@ -15,12 +17,13 @@ import {
   evaluateDigest,
   evaluateLeaveTop10,
   evaluatePositionDrop,
-  stillHolds,
+  holdOf,
   type RankPair,
   type RankRuleContext,
 } from "./rank-rules";
-import { RANK_EVAL_KINDS, type AlertCandidate, type EvalInput, type EvaluationResult } from "./eval-types";
-import type { AlertDetailValue, SeoAlertKind } from "./types";
+import { RANK_EVAL_KINDS, type AlertCandidate, type EvalInput, type EvaluationResult, type RecentAlertRef } from "./eval-types";
+import { loadRecentAlerts } from "./store";
+import type { AlertDetailValue, ResolvedCause, SeoAlertKind } from "./types";
 
 export { RANK_EVAL_KINDS };
 
@@ -45,7 +48,7 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
   if (customRules.length > 0) active.add("custom");
   if (active.size === 0) return { candidates: [], keepKeys: [] };
 
-  const data = await loadRankData(site.id, { priorityTag: settings.priorityTag, withCompetitors: active.has("competitor_ahead") });
+  const data = await loadRankData(site.id, { priorityTag: settings.priorityTag, withCompetitors: active.has("competitor_ahead"), now: input.now });
   const ctx: RankRuleContext = {
     siteId: site.id,
     priorityTag: settings.priorityTag.trim().toLowerCase(),
@@ -53,16 +56,34 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
     hasTaggedKeywords: data.hasTaggedKeywords,
   };
 
-  const candidates: AlertCandidate[] = [];
-  let cannibalisationSeries: SerieCannibalisation[] = [];
-  if (active.has("position_drop")) candidates.push(...evaluatePositionDrop(data.pairs, ctx));
-  if (active.has("leave_top10")) candidates.push(...evaluateLeaveTop10(data.pairs, ctx));
-  if (active.has("competitor_ahead")) candidates.push(...evaluateCompetitorAhead(data.pairs, ctx));
+  const holdContext = {
+    positionDropPlaces: settings.positionDropPlaces,
+    rules: customRules,
+    pending: data.pending,
+    priority: { priorityTag: ctx.priorityTag, hasTaggedKeywords: data.hasTaggedKeywords },
+  };
+  const recent = await recentAlerts(input);
+  const ofActive = (wanted: (kind: SeoAlertKind) => boolean): RecentAlertRef[] => recent.filter((a) => active.has(a.kind) && wanted(a.kind));
+
+  // Baisses : une suite de relevés bas = une alerte, créée, aggravée, gardée ou close par rapport à celles qui existent.
+  const declines: AlertCandidate[] = [];
+  if (active.has("position_drop")) {
+    const found = evaluatePositionDrop(data.pairs, ctx);
+    const alone = found.some((c) => c.kind === "position_drop_batch") ? aloneDrops(evaluatePositionDrop(data.pairs, { ...ctx, grouped: false }), recent) : null;
+    declines.push(...(alone?.size ? evaluatePositionDrop(data.pairs, { ...ctx, alone }) : found));
+  }
+  if (active.has("leave_top10")) declines.push(...evaluateLeaveTop10(data.pairs, ctx));
+  const plans: EpisodePlan[] = [planDeclines(declines, ofActive(isDeclineKind), (open) => holdOf(open, data.pairs, holdContext))];
+
   if (active.has("cannibalisation")) {
     // Lecture à part, seulement quand l'interrupteur est actif : relevés et changements de page des mots-clés qui ont une page cible.
-    cannibalisationSeries = await loadCannibalisationSeries(site.id);
-    candidates.push(...evaluateCannibalisation(cannibalisationSeries, { siteId: site.id, places: settings.cannibalisationPlaces }));
+    const series = await loadCannibalisationSeries(site.id, input.now);
+    const found = evaluateCannibalisation(series, { siteId: site.id, places: settings.cannibalisationPlaces });
+    plans.push(planCannibalisation(found, ofActive((k) => k === "cannibalisation"), series, (open) => cannibalisationStillHolds(open, series, data.pending)));
   }
+
+  const candidates: AlertCandidate[] = plans.flatMap((p) => p.candidates);
+  if (active.has("competitor_ahead")) candidates.push(...evaluateCompetitorAhead(data.pairs, ctx));
   if (active.has("custom")) candidates.push(...evaluateCustomRules(data.pairs, customRules, ctx));
   if (active.has("digest")) {
     const digest = evaluateDigest(digestPairs(data.pairs, weekStartOf(input.now)), { siteId: site.id, weekStart: weekStartOf(input.now) });
@@ -73,32 +94,36 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
   const seen = new Set<string>();
   const unique = candidates.filter((c) => (seen.has(c.dedupKey) ? false : (seen.add(c.dedupKey), true)));
 
-  const keep = new Set<string>();
+  const keep = new Set<string>(plans.flatMap((p) => [...p.keep]).filter((k) => !seen.has(k)));
+  const resolveCauses: Record<string, ResolvedCause> = Object.assign({}, ...plans.map((p) => p.close));
   const keepCurrent: Record<string, AlertDetailValue> = {};
   for (const open of input.openAlerts) {
     if (!active.has(open.kind) || open.kind === "digest" || seen.has(open.dedupKey)) continue;
-    if (open.kind === "cannibalisation") {
-      if (cannibalisationStillHolds(open, cannibalisationSeries, data.pending)) keep.add(open.dedupKey);
-      continue;
+    if (!isDeclineKind(open.kind) && open.kind !== "cannibalisation") {
+      const verdict = holdOf(open, data.pairs, holdContext);
+      if (verdict.holds) keep.add(open.dedupKey);
+      else if (verdict.cause) resolveCauses[open.dedupKey] = verdict.cause;
     }
-    if (
-      stillHolds(open, data.pairs, {
-        positionDropPlaces: settings.positionDropPlaces,
-        rules: customRules,
-        pending: data.pending,
-        priority: { priorityTag: ctx.priorityTag, hasTaggedKeywords: data.hasTaggedKeywords },
-      })
-    ) {
-      keep.add(open.dedupKey);
-      const obs = currentObservationFor(open, data.pairs);
-      if (obs !== undefined) keepCurrent[open.dedupKey] = obs;
-    }
+    if (!keep.has(open.dedupKey)) continue;
+    const obs = currentObservationFor(open, data.pairs);
+    if (obs !== undefined) keepCurrent[open.dedupKey] = obs;
   }
   return {
     candidates: unique,
     keepKeys: [...keep],
     ...(Object.keys(keepCurrent).length > 0 ? { keepCurrent } : {}),
+    ...(Object.keys(resolveCauses).length > 0 ? { resolveCauses } : {}),
   };
+}
+
+/** Alertes récentes de la base, plus les alertes ouvertes reçues en entrée si elles n'y figurent pas. */
+async function recentAlerts(input: EvalInput): Promise<RecentAlertRef[]> {
+  const recent = await loadRecentAlerts(input.site.id, RANK_EVAL_KINDS, input.now);
+  const known = new Set(recent.map((a) => a.dedupKey));
+  for (const a of input.openAlerts) {
+    if (!known.has(a.dedupKey)) recent.push({ ...a, severity: a.severity ?? "warning", status: "OPEN", autoResolved: false });
+  }
+  return recent;
 }
 
 /**

@@ -133,10 +133,10 @@ describe("position_drop", () => {
     expect(singleNull[0].detail.after).toBeNull();
     expect(singleNull[0].detail.note).toContain("Chute brutale sur un seul relevé");
 
-    // Borne exacte : 50 places (5 -> 55) sur 1 relevé reste critique ; 51 places (5 -> 56) est plafonné à warning.
+    // Borne exacte : 50 places (5 -> 55) n'est pas « brutale », 51 places (5 -> 56) l'est. Une seule semaine n'est jamais critique.
     const drop50 = evaluatePositionDrop([both({ keywordId: "b", previousPosition: 5, position: 55 })], CTX);
     const drop51 = evaluatePositionDrop([both({ keywordId: "c", previousPosition: 5, position: 56 })], CTX);
-    expect(drop50[0].severity).toBe("critical");
+    expect(drop50[0].severity).toBe("warning");
     expect(drop50[0].detail.note).not.toContain("Chute brutale");
     expect(drop51[0].severity).toBe("warning");
     expect(drop51[0].detail.note).toContain("Chute brutale sur un seul relevé");
@@ -154,11 +154,13 @@ describe("position_drop", () => {
     expect(twoOver50[0].detail).toMatchObject({ before: 5, after: 60, beforeWeek: OLDER, weekStart: WEEK });
   });
 
-  it("critique quand la perte atteint 3 fois le seuil (sous le plafond de 50 places)", () => {
-    const warn = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 16 })], CTX);
-    const crit = evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 17 })], CTX);
-    expect(warn[0].severity).toBe("warning");
-    expect(crit[0].severity).toBe("critical");
+  it("critique quand la plus petite des deux pertes de suite atteint 3 fois le seuil ; jamais sur une seule semaine", () => {
+    const severity = (own: Array<number | null>) => evaluatePositionDrop([series("a", own, [2, 2, 2, 2])], CTX).map((c) => c.severity);
+    expect(severity([17, 17, 2, 2])).toEqual(["critical"]);
+    expect(severity([17, 16, 2, 2])).toEqual(["warning"]);
+    expect(severity([16, 17, 2, 2])).toEqual(["warning"]);
+    // Même ampleur sur les deux appareils, mais une seule semaine.
+    expect(evaluatePositionDrop([both({ keywordId: "a", previousPosition: 2, position: 40 })], CTX).map((c) => c.severity)).toEqual(["warning"]);
   });
 
   it("une alerte par appareil et idempotence", () => {
@@ -212,8 +214,8 @@ describe("position_drop", () => {
     expect(confirmedOut[0].severity).toBe("critical");
     expect(confirmedOut[0].unconfirmed).toBeUndefined();
 
-    // Si les relevés sont SUSPECT (même sur 2 relevés), la salve reste warning.
-    const suspectTwo = twoOk.map((p) => ({ ...p, status: "SUSPECT" as const, history: p.history?.map((h) => ({ ...h, status: "SUSPECT" as const })) }));
+    // Si les deux relevés bas sont faibles (SUSPECT), la salve reste warning.
+    const suspectTwo = twoOk.map((p) => ({ ...p, status: "SUSPECT" as const, history: p.history?.map((h, i) => (i < 2 ? { ...h, status: "SUSPECT" as const } : h)) }));
     const suspectOut = evaluatePositionDrop(suspectTwo, CTX);
     expect(suspectOut).toHaveLength(1);
     expect(suspectOut[0].severity).toBe("warning");
@@ -264,7 +266,7 @@ describe("baisse confirmée par un second relevé", () => {
 
   it("les deux appareils en baisse la même semaine (depuis une base établie en S-2) : alerte immédiate", () => {
     const p = series("a", [46, 1, 1], [40, 2, 2], { device: "desktop" });
-    expect(assessDecline(p, drop)).toEqual({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV });
+    expect(assessDecline(p, drop)).toMatchObject({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV, confirmedWeek: WEEK });
     const out = evaluatePositionDrop([p], CTX);
     expect(out).toHaveLength(1);
     expect(out[0].title).toBe("« a » perd 45 places sur ordinateur (position 1 vers position 46)");
@@ -312,14 +314,14 @@ describe("baisse confirmée par un second relevé", () => {
 
     // Ordinateur : 1 -> 1 -> 45 ; mobile : 3 -> 40 (base comparable dans le top 10 + baisse réelle du mobile) : confirmé.
     const realBoth = series("a", [45, 1, 1], [40, 3], { device: "desktop" });
-    expect(assessDecline(realBoth, drop)).toEqual({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV });
+    expect(assessDecline(realBoth, drop)).toMatchObject({ status: "confirmed", proof: "both_devices", before: 1, beforeWeek: PREV, confirmedWeek: WEEK });
   });
 
   it("deux relevés de suite en baisse sur le même appareil : alerte au second, depuis la position de départ (S-2)", () => {
     const first = series("a", [46, 1, 2], [2, 3, 3], { device: "desktop" });
     expect(evaluatePositionDrop([first], CTX)).toEqual([]);
     const second = series("a", [44, 46, 1, 2], [2, 2, 3, 3], { device: "desktop" });
-    expect(assessDecline(second, drop)).toEqual({ status: "confirmed", proof: "two_readings", before: 1, beforeWeek: OLDER });
+    expect(assessDecline(second, drop)).toMatchObject({ status: "confirmed", proof: "two_readings", before: 1, beforeWeek: OLDER, confirmedWeek: WEEK });
     const out = evaluatePositionDrop([second], CTX);
     expect(out).toHaveLength(1);
     expect(out[0].title).toBe("« a » perd 43 places sur ordinateur (position 1 vers position 44)");
@@ -331,17 +333,21 @@ describe("baisse confirmée par un second relevé", () => {
   it("two_readings se déclenche bien quand both_devices avait refusé au relevé précédent faute de baisse sur l'autre appareil", () => {
     // S-1 avait desktop 1->55 mais mobile 56->55 (non confirmé) ; à S0 desktop reste à 55 -> confirmé par two_readings.
     const p = series("a", [55, 55, 1, 1], [55, 55, 56, 56], { device: "desktop" });
-    expect(assessDecline(p, drop)).toEqual({ status: "confirmed", proof: "two_readings", before: 1, beforeWeek: OLDER });
+    expect(assessDecline(p, drop)).toMatchObject({ status: "confirmed", proof: "two_readings", before: 1, beforeWeek: OLDER, confirmedWeek: WEEK });
   });
 
   it("deux relevés de suite : rien si la position est revenue entre-temps", () => {
     expect(evaluatePositionDrop([series("a", [3, 46, 1, 2], [2, 2, 3, 3])], CTX)).toEqual([]);
   });
 
-  it("pas de doublon : une baisse déjà recoupée par l'autre appareil au relevé précédent n'est pas réannoncée", () => {
-    const p = series("a", [46, 46, 1, 1], [45, 45, 1, 1]);
-    expect(assessDecline(p, drop)).toEqual({ status: "none" });
-    expect(evaluatePositionDrop([p], CTX)).toEqual([]);
+  it("pas de doublon : une baisse déjà confirmée au relevé précédent garde la même clé (et la même alerte)", () => {
+    const before = series("a", [46, 1, 1], [45, 1, 1], { weekStart: PREV, history: [PREV, OLDER, OLDEST].map((weekStart, i) => ({ weekStart, position: [46, 1, 1][i] })), otherDevice: [PREV, OLDER, OLDEST].map((weekStart, i) => ({ weekStart, position: [45, 1, 1][i] })) });
+    const after = series("a", [46, 46, 1, 1], [45, 45, 1, 1]);
+    expect(assessDecline(after, drop)).toMatchObject({ status: "confirmed", confirmedWeek: PREV });
+    const [first] = evaluatePositionDrop([before], CTX);
+    const [second] = evaluatePositionDrop([after], CTX);
+    expect(second!.dedupKey).toBe(first!.dedupKey);
+    expect([first!.severity, second!.severity]).toEqual(["warning", "critical"]);
   });
 
   it("sortie du top 10 : même exigence, et sans étiquette le second relevé part de la position vieille de deux relevés", () => {
@@ -357,9 +363,9 @@ describe("baisse confirmée par un second relevé", () => {
     expect(evaluatePositionDrop([p], CTX)).toEqual([]);
   });
 
-  it("MAX_WEEK_GAP_DAYS = 14 bloque les comparaisons > 14 jours dans assessDecline", () => {
+  it("départ vieux de plus de 14 jours : un seul relevé ne confirme rien, même sur les deux appareils ; le second relevé sûr, si", () => {
     expect(MAX_WEEK_GAP_DAYS).toBe(14);
-    // 21 jours entre 2026-09-28 et 2026-10-19 : refusé même si les deux appareils baissent.
+    // 21 jours entre 2026-09-28 et 2026-10-19 (deux semaines sans collecte).
     const staleGap = pair({
       keywordId: "gap",
       weekStart: "2026-10-19",
@@ -377,8 +383,13 @@ describe("baisse confirmée par un second relevé", () => {
         { weekStart: "2026-09-28", position: 3 },
       ],
     });
-    expect(assessDecline(staleGap, drop)).toEqual({ status: "none" });
+    expect(assessDecline(staleGap, drop)).toEqual({ status: "unconfirmed" });
     expect(evaluatePositionDrop([staleGap], CTX)).toEqual([]);
+    const next = { ...staleGap, weekStart: "2026-10-26", position: 41, history: [{ weekStart: "2026-10-26", position: 41 }, ...staleGap.history!] };
+    expect(evaluatePositionDrop([next], CTX)).toMatchObject([{ severity: "warning", detail: { before: 3, after: 41 } }]);
+    // Plus de 28 jours : la comparaison n'a plus de sens.
+    const tooOld = { ...next, history: [...next.history.slice(0, 2), { weekStart: "2026-09-14", position: 3 }, { weekStart: "2026-09-07", position: 3 }] };
+    expect(assessDecline(tooOld, drop)).toEqual({ status: "none" });
   });
 });
 
@@ -580,7 +591,7 @@ describe("récapitulatif", () => {
   ];
 
   it("compte la répartition, les gains et les pertes", () => {
-    expect(digestStats(pairs)).toEqual({ total: 7, top3: 3, top10: 1, top100: 2, notRanked: 1, gains: 3, losses: 2 });
+    expect(digestStats(pairs)).toEqual({ total: 7, top3: 3, top10: 1, top100: 2, notRanked: 1, unmeasured: 0, gains: 3, losses: 2 });
   });
 
   it("produit un candidat info avec les meilleurs gains et pires pertes", () => {

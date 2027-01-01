@@ -11,14 +11,16 @@
  *  3. Mauvaise page cible persistante (`wrong_target_persistent`) : le mot-clé est classé avec une URL `!= targetPage` sur
  *     au moins 2 relevés `OK` consécutifs, même s'il n'a jamais été classé sur la cible auparavant.
  *
+ * Une seule alerte par mot-clé, appareils réunis, toujours « à surveiller » : c'est une hypothèse à vérifier, jamais une urgence.
+ *
  * Résolution avec hystérésis (`cannibalisationStillHolds`) : une alerte ouverte ne se résout automatiquement qu'après
  * 2 relevés `OK` consécutifs revenus proprement sur la page cible (sans co-classement intra-SERP défavorable).
  */
 import { normaliserUrlPourComparaison } from "@/lib/seo/ranked-page-change";
 import type { OwnUrlEntry, RankCheckStatus } from "@/lib/seo/rank-types";
-import { at100, HYSTERESIS_RECOVERY_READINGS, parseOpenKey, pendingKey } from "./rank-rules";
+import { at100, cannibalisationKeywordOf, HYSTERESIS_RECOVERY_READINGS, pendingKey } from "./rank-rules";
 import type { AlertCandidate, OpenAlertRef } from "./eval-types";
-import { cannibalisationKey, type AlertDetail, type AlertRuleDevice } from "./types";
+import { CANNIBALISATION_REASONS, cannibalisationKey, type AlertDetail, type AlertRuleDevice } from "./types";
 
 export interface ReleveCannibalisation {
   /** Lundi (AAAA-MM-JJ) de la semaine du relevé. */
@@ -57,11 +59,15 @@ export interface ContexteCannibalisation {
   places: number;
 }
 
+/** Appareils nommés dans le texte : celui de la série, ou les deux quand ils montrent la même situation. */
+type Appareils = AlertRuleDevice | "tous";
+
 const TITRE_MAX = 140;
 const NOTE_MAX = 500;
 const HYPOTHESE = "Hypothèse à vérifier : une autre page du site semble prendre la place de la page cible ; ce n'est pas une preuve de cause.";
 
-const deviceText = (d: AlertRuleDevice): string => (d === "mobile" ? "mobile" : "ordinateur");
+/** Appareil ajouté au titre ; rien quand les deux sont concernés (la place va au mot-clé). */
+const titreAppareil = (d: Appareils): string => (d === "tous" ? "" : ` (${d === "mobile" ? "mobile" : "ordinateur"})`);
 const placeText = (p: number | null): string => (p === null ? "hors du top 100" : `${p}`);
 
 /** Chemin d'une adresse (sans paramètres, sans fragment, sans slash final) ; « / » pour l'accueil. Texte brut si illisible. */
@@ -176,6 +182,7 @@ function detectIntraSerp(
   cible: string,
   okReadings: readonly ReleveCannibalisation[],
   ctx: ContexteCannibalisation,
+  appareils: Appareils,
 ): AlertCandidate | null {
   const run: ReleveCannibalisation[] = [];
   for (let i = okReadings.length - 1; i >= 0; i--) {
@@ -193,13 +200,13 @@ function detectIntraSerp(
   const targetEntry = own.find(([, u]) => estLaCible(u, cible));
   const [secondRank, secondUrl] = targetEntry ?? own[1]!;
   const prevUrl = prev.url?.trim() || uniqueOwnUrlsOf(prev)[0]?.[1] || null;
-  const appareil = deviceText(serie.device);
+  const appareil = titreAppareil(appareils);
   const cheminCible = cheminDe(cible);
   const chemin1 = cheminDe(firstUrl);
   const chemin2 = cheminDe(secondUrl);
 
   const title = buildTitle(
-    (q) => `Cannibalisation intra-SERP sur « ${q} » (${appareil}) : ${couper(chemin1, 45)} (#${firstRank}) devant ${couper(chemin2, 45)} (#${secondRank})`,
+    (q) => `Cannibalisation intra-SERP sur « ${q} »${appareil} : ${couper(chemin1, 45)} (#${firstRank}) devant ${couper(chemin2, 45)} (#${secondRank})`,
     serie.query,
   );
   const debut = `Co-classement intra-SERP sur ${run.length} relevés consécutifs (depuis la semaine du ${first.weekStart}) : ${couper(chemin1, 70)} (rang ${firstRank}) devance ${couper(chemin2, 70)} (rang ${secondRank}). Page cible : ${couper(cheminCible, 70)}. `;
@@ -207,7 +214,7 @@ function detectIntraSerp(
     beforeWeek: first.weekStart,
     weekStart: latest.weekStart,
     unit: "place",
-    device: serie.device,
+    ...(appareils === "tous" ? {} : { device: appareils }),
     keyword: serie.query.slice(0, 300),
     page: firstUrl.slice(0, 2000),
     targetPage: cible.slice(0, 2000),
@@ -218,7 +225,7 @@ function detectIntraSerp(
     note: buildNote(debut),
   };
   return {
-    dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: serie.keywordId, device: serie.device, changeDate: first.weekStart }),
+    dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: serie.keywordId, changeDate: first.weekStart }),
     kind: "cannibalisation",
     subject: serie.query,
     title,
@@ -237,6 +244,7 @@ function detectPageChanged(
   allReadings: readonly ReleveCannibalisation[],
   okReadings: readonly ReleveCannibalisation[],
   ctx: ContexteCannibalisation,
+  appareils: Appareils,
 ): AlertCandidate | null {
   const changes = mergedChanges(serie, okReadings);
   if (changes.length === 0) return null;
@@ -288,15 +296,13 @@ function detectPageChanged(
   }
 
   const priorReading = [...okReadings].reverse().find((r) => r.weekStart < c.date);
-  const perte = at100(courant.position) - base;
-  const critique = courant.position === null || perte >= 3 * ctx.places;
   const cheminCible = cheminDe(cible);
   const cheminClasse = cheminDe(lastRankedUrl);
-  const appareil = deviceText(serie.device);
+  const appareil = titreAppareil(appareils);
 
   const title = buildTitle(
     (q) =>
-      `Cannibalisation possible sur « ${q} » (${appareil}) : la page classée n'est plus ${couper(cheminCible, 60)}, position ${placeText(base)} vers ${placeText(courant.position)}`,
+      `Cannibalisation possible sur « ${q} »${appareil} : la page classée n'est plus ${couper(cheminCible, 60)}, position ${placeText(base)} vers ${placeText(courant.position)}`,
     serie.query,
   );
   const positions = suivants
@@ -311,7 +317,7 @@ function detectPageChanged(
     ...(priorReading ? { beforeWeek: priorReading.weekStart } : {}),
     weekStart: courant.weekStart,
     unit: "place",
-    device: serie.device,
+    ...(appareils === "tous" ? {} : { device: appareils }),
     keyword: serie.query.slice(0, 300),
     page: lastRankedUrl.slice(0, 2000),
     targetPage: cible.slice(0, 2000),
@@ -321,12 +327,12 @@ function detectPageChanged(
     note: buildNote(debut),
   };
   return {
-    dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: serie.keywordId, device: serie.device, changeDate: c.date }),
+    dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: serie.keywordId, changeDate: c.date }),
     kind: "cannibalisation",
     subject: serie.query,
     title,
     detail,
-    severity: critique ? "critical" : "warning",
+    severity: "warning",
   };
 }
 
@@ -339,6 +345,7 @@ function detectWrongTargetPersistent(
   cible: string,
   okReadings: readonly ReleveCannibalisation[],
   ctx: ContexteCannibalisation,
+  appareils: Appareils,
 ): AlertCandidate | null {
   const run: ReleveCannibalisation[] = [];
   for (let i = okReadings.length - 1; i >= 0; i--) {
@@ -353,12 +360,10 @@ function detectWrongTargetPersistent(
   const prev = run[run.length - 2]!;
   const cheminCible = cheminDe(cible);
   const cheminClasse = cheminDe(latest.url!);
-  const appareil = deviceText(serie.device);
-  const perte = first.position !== null && latest.position !== null ? latest.position - first.position : 0;
-  const critique = perte >= 3 * ctx.places;
+  const appareil = titreAppareil(appareils);
 
   const title = buildTitle(
-    (q) => `Mauvaise page classée sur « ${q} » (${appareil}) : ${couper(cheminClasse, 45)} au lieu de ${couper(cheminCible, 45)}`,
+    (q) => `Mauvaise page classée sur « ${q} »${appareil} : ${couper(cheminClasse, 45)} au lieu de ${couper(cheminCible, 45)}`,
     serie.query,
   );
   const debut = `Page cible : ${couper(cheminCible, 80)}. Page classée : ${couper(cheminClasse, 80)} sur ${run.length} relevés consécutifs (depuis la semaine du ${first.weekStart}, position ${placeText(latest.position)}). `;
@@ -368,7 +373,7 @@ function detectWrongTargetPersistent(
     beforeWeek: first.weekStart,
     weekStart: latest.weekStart,
     unit: "place",
-    device: serie.device,
+    ...(appareils === "tous" ? {} : { device: appareils }),
     keyword: serie.query.slice(0, 300),
     page: latest.url!.slice(0, 2000),
     targetPage: cible.slice(0, 2000),
@@ -378,17 +383,17 @@ function detectWrongTargetPersistent(
     note: buildNote(debut),
   };
   return {
-    dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: serie.keywordId, device: serie.device, changeDate: first.weekStart }),
+    dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: serie.keywordId, changeDate: first.weekStart }),
     kind: "cannibalisation",
     subject: serie.query,
     title,
     detail,
-    severity: critique ? "critical" : "warning",
+    severity: "warning",
   };
 }
 
-/** Candidat d'alerte pour UNE série, ou null. */
-export function evaluerSerieCannibalisation(serie: SerieCannibalisation, ctx: ContexteCannibalisation): AlertCandidate | null {
+/** Candidat d'alerte pour UNE série, ou null. `appareils` : ce que le texte nomme (la série reste celle d'un seul appareil). */
+export function evaluerSerieCannibalisation(serie: SerieCannibalisation, ctx: ContexteCannibalisation, appareils: Appareils = serie.device): AlertCandidate | null {
   const cible = serie.targetPage?.trim() ?? "";
   if (!cible) return null;
 
@@ -397,10 +402,17 @@ export function evaluerSerieCannibalisation(serie: SerieCannibalisation, ctx: Co
 
   // Ordre de priorité : 1) co-classement intra-SERP (ownUrls), 2) changement de page dégradant / perte null, 3) mauvaise cible persistante.
   return (
-    detectIntraSerp(serie, cible, okReadings, ctx) ??
-    detectPageChanged(serie, cible, allReadings, okReadings, ctx) ??
-    detectWrongTargetPersistent(serie, cible, okReadings, ctx)
+    detectIntraSerp(serie, cible, okReadings, ctx, appareils) ??
+    detectPageChanged(serie, cible, allReadings, okReadings, ctx, appareils) ??
+    detectWrongTargetPersistent(serie, cible, okReadings, ctx, appareils)
   );
+}
+
+/** Les `HYSTERESIS_RECOVERY_READINGS` derniers relevés depuis `since` sont-ils tous proprement classés sur la page cible ? */
+function estRevenueSurLaCible(s: SerieCannibalisation, since: string | null): boolean {
+  const cible = s.targetPage?.trim() ?? "";
+  const readings = dedupReadings(s.releves).filter((r) => !since || r.weekStart >= since);
+  return readings.length >= HYSTERESIS_RECOVERY_READINGS && readings.slice(-HYSTERESIS_RECOVERY_READINGS).every((r) => isCleanOnTarget(r, cible));
 }
 
 /**
@@ -408,7 +420,8 @@ export function evaluerSerieCannibalisation(serie: SerieCannibalisation, ctx: Co
  * - mot-clé en attente de son relevé de la semaine : gardée ouverte ;
  * - mot-clé plus suivi ou page cible retirée : résolue ;
  * - retour sur la page cible : exige `HYSTERESIS_RECOVERY_READINGS` (2) relevés `OK` consécutifs proprement classés sur la
- *   cible (sans co-classement intra-SERP défavorable) depuis la date de l'alerte avant d'auto-résoudre.
+ *   cible (sans co-classement intra-SERP défavorable) depuis la date de l'alerte, avant d'auto-résoudre. Chaque appareil où une
+ *   autre page est passée devant la cible depuis cette date doit y être revenu ; l'autre appareil ne bloque rien.
  */
 export function cannibalisationStillHolds(
   open: OpenAlertRef,
@@ -416,28 +429,61 @@ export function cannibalisationStillHolds(
   pending?: ReadonlySet<string>,
 ): boolean {
   if (open.kind !== "cannibalisation") return false;
-  const key = parseOpenKey(open.dedupKey, "cannibalisation");
-  if (!key) return false;
-  if (pending?.has(pendingKey(key.keywordId, key.device))) return true;
-  const s = series.find((x) => x.keywordId === key.keywordId && x.device === key.device);
-  const cible = s?.targetPage?.trim() ?? "";
-  if (!s || !cible) return false;
-
+  const keywordId = cannibalisationKeywordOf(open.dedupKey);
+  if (!keywordId) return false;
+  const appareil = open.dedupKey.split(":")[4];
+  const visee = (d: AlertRuleDevice): boolean => appareil === "tous" || appareil === d;
+  if ((["desktop", "mobile"] as const).some((d) => visee(d) && pending?.has(pendingKey(keywordId, d)))) return true;
+  const siennes = series.filter((x) => x.keywordId === keywordId && visee(x.device) && x.targetPage?.trim());
   const changeDate = open.dedupKey.split(":").at(-1);
   const since = changeDate && /^\d{4}-\d{2}-\d{2}$/.test(changeDate) ? changeDate : null;
-  const readings = dedupReadings(s.releves).filter((r) => !since || r.weekStart >= since);
-  if (readings.length < HYSTERESIS_RECOVERY_READINGS) return true;
-  const tail = readings.slice(-HYSTERESIS_RECOVERY_READINGS);
-  // Résolue uniquement si les 2 derniers relevés consécutifs sont tous deux OK et proprement sur la page cible.
-  return !tail.every((r) => isCleanOnTarget(r, cible));
+  // Un appareil jamais classé ailleurs que sur la cible depuis l'alerte n'a rien à rétablir.
+  const touchees = siennes.filter((s) => s.releves.some((r) => (!since || r.weekStart >= since) && estAilleurs(r, s.targetPage!.trim())));
+  if (touchees.length === 0) return siennes.length > 0 && !siennes.some((s) => estRevenueSurLaCible(s, since));
+  return touchees.some((s) => !estRevenueSurLaCible(s, since));
 }
 
-/** Candidats de toutes les séries (tri stable par mot-clé puis appareil). */
+/** Relevé classé sur une autre page que la cible, ou avec une autre page devant elle. */
+const estAilleurs = (r: ReleveCannibalisation, cible: string): boolean =>
+  (r.position !== null && !!r.url?.trim() && !estLaCible(r.url, cible)) || isIntraSerpCannibalized(r, cible);
+
+/**
+ * Le mot-clé est-il revenu proprement sur sa page cible depuis `since` (deux relevés de suite, sur un appareil au moins) ? Après une
+ * alerte résolue à la main, seule une situation apparue APRÈS un tel retour donne une nouvelle alerte.
+ */
+export function revenuSurLaCibleDepuis(keywordId: string, series: readonly SerieCannibalisation[], since: string): boolean {
+  return series.some((s) => {
+    const cible = s.targetPage?.trim() ?? "";
+    if (s.keywordId !== keywordId || !cible) return false;
+    let suite = 0;
+    for (const r of dedupReadings(s.releves)) {
+      if (r.weekStart < since) continue;
+      suite = isCleanOnTarget(r, cible) ? suite + 1 : 0;
+      if (suite >= HYSTERESIS_RECOVERY_READINGS) return true;
+    }
+    return false;
+  });
+}
+
+const rangDuMotif = (c: AlertCandidate): number => CANNIBALISATION_REASONS.length - CANNIBALISATION_REASONS.indexOf(c.detail.reason ?? "wrong_target_persistent");
+
+/**
+ * Candidats, UN par mot-clé (tri stable). Quand les deux appareils montrent la situation, le plus parlant donne le détail (co-classement,
+ * puis changement de page, puis mauvaise page), le texte nomme les deux et la date est la plus ancienne des deux.
+ */
 export function evaluateCannibalisation(series: readonly SerieCannibalisation[], ctx: ContexteCannibalisation): AlertCandidate[] {
-  const out: AlertCandidate[] = [];
-  for (const s of [...series].sort((a, b) => (a.query < b.query ? -1 : a.query > b.query ? 1 : a.device < b.device ? -1 : a.device > b.device ? 1 : 0))) {
-    const c = evaluerSerieCannibalisation(s, ctx);
-    if (c) out.push(c);
+  const parMotCle = new Map<string, Array<{ serie: SerieCannibalisation; candidat: AlertCandidate }>>();
+  for (const serie of [...series].sort((a, b) => (a.query < b.query ? -1 : a.query > b.query ? 1 : a.device < b.device ? -1 : a.device > b.device ? 1 : 0))) {
+    const candidat = evaluerSerieCannibalisation(serie, ctx);
+    if (candidat) parMotCle.set(serie.keywordId, [...(parMotCle.get(serie.keywordId) ?? []), { serie, candidat }]);
   }
-  return out;
+  return [...parMotCle.values()].map((liste) => {
+    const premier = [...liste].sort((a, b) => rangDuMotif(a.candidat) - rangDuMotif(b.candidat))[0]!;
+    if (liste.length === 1) return premier.candidat;
+    const changeDate = liste.map((x) => x.candidat.dedupKey.split(":").at(-1)!).sort()[0]!;
+    return {
+      ...evaluerSerieCannibalisation(premier.serie, ctx, "tous")!,
+      dedupKey: cannibalisationKey({ siteId: ctx.siteId, keywordId: premier.serie.keywordId, changeDate }),
+    };
+  });
 }

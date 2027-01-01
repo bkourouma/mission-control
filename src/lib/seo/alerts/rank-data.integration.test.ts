@@ -58,7 +58,7 @@ describe("loadRankData", () => {
     expect(desktop).toMatchObject({ position: 7, previousPosition: 6 });
   });
 
-  it("relevés de recoupement : quatre relevés au plus par appareil, autre appareil au même lieu jusqu'à la semaine courante", async () => {
+  it("relevés de recoupement : historique complet par appareil, autre appareil au même lieu jusqu'à la semaine courante", async () => {
     const site = await seedSite(t);
     const k = await keyword(site.id, "recoupe");
     const weeks = ["2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-10-19"];
@@ -68,22 +68,12 @@ describe("loadRankData", () => {
     await check(site.id, k.id, "2026-10-19", 90, { device: "desktop", locationCode: LOC + 1 }); // autre lieu : ignoré
     const { pairs } = await data.loadRankData(site.id, OPTS);
     const mobile = pairs.find((p) => p.device === "mobile")!;
-    expect(mobile.history).toEqual([
-      { weekStart: "2026-10-19", position: 14, status: "OK" },
-      { weekStart: "2026-10-12", position: 13, status: "OK" },
-      { weekStart: "2026-10-05", position: 12, status: "OK" },
-      { weekStart: "2026-09-28", position: 11, status: "OK" },
-    ]);
-    expect(mobile.otherDevice).toEqual([
-      { weekStart: "2026-10-19", position: 4, status: "OK" },
-      { weekStart: "2026-10-12", position: 3, status: "OK" },
-    ]);
+    const ok = (weekStart: string, position: number) => ({ weekStart, position, status: "OK", weak: false, depthRead: null });
+    expect(mobile.history).toEqual([ok("2026-10-19", 14), ok("2026-10-12", 13), ok("2026-10-05", 12), ok("2026-09-28", 11), ok("2026-09-21", 10)]);
+    expect(mobile.otherDevice).toEqual([ok("2026-10-19", 4), ok("2026-10-12", 3)]);
     const desktop = pairs.find((p) => p.device === "desktop")!;
-    expect(desktop.history).toEqual([
-      { weekStart: "2026-10-19", position: 4, status: "OK" },
-      { weekStart: "2026-10-12", position: 3, status: "OK" },
-    ]);
-    expect(desktop.otherDevice?.map((r) => r.position)).toEqual([14, 13, 12, 11]);
+    expect(desktop.history).toEqual([ok("2026-10-19", 4), ok("2026-10-12", 3)]);
+    expect(desktop.otherDevice?.map((r) => r.position)).toEqual([14, 13, 12, 11, 10]);
   });
 
   it("relevé sans position et sans page de résultats lue : écarté, le couple attend un relevé exploitable", async () => {

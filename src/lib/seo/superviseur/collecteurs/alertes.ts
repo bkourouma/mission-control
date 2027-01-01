@@ -37,7 +37,11 @@ function jourDeLaClef(dedupKey: string): string | null {
 /** « 62 % de clics en moins qu'un mardi habituel » (explication de l'alerte, sans le point final). */
 const explication = (d: AlertDetail) => (d.note ?? "").trim().replace(/\.$/, "");
 
+/** Chute brutale vue une seule semaine : rien ne doit être modifié avant que le relevé suivant ne la confirme. */
+const enAttente = (type: string, detail: AlertDetail): boolean => detail.awaitingConfirmation === true && (type === "position_drop" || type === "position_drop_batch" || type === "leave_top10");
+
 function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetail = {}): string {
+  if (enAttente(type, detail)) return `Chute brutale vue sur un seul relevé (${subject}) : attendez le prochain relevé hebdomadaire avant toute modification.`;
   switch (type as SeoAlertKind) {
     case "page_error":
       return `La page ${subject} répond par une erreur : vérifiez-la et corrigez la cause.`;
@@ -78,12 +82,16 @@ function phrase(type: string, subject: string, dedupKey = "", detail: AlertDetai
 const valeur = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 function rationaleOf(d: AlertDetail): string {
-  const avant = valeur(d.before);
-  const apres = valeur(d.after);
   const unite = d.unit ? ` ${d.unit}` : "";
-  if (avant !== "" && apres !== "") return `Avant : ${avant}${unite} ; après : ${apres}${unite}`;
-  if (apres !== "") return `Valeur actuelle : ${apres}${unite}`;
-  if (avant !== "") return `Valeur précédente : ${avant}${unite}`;
+  const texte = (v: unknown, autre: unknown) => {
+    if (v === null && d.unit === "place" && typeof autre === "number") return "hors du top 100";
+    return valeur(v) === "" ? "" : `${valeur(v)}${unite}`;
+  };
+  const avant = texte(d.before, d.after);
+  const apres = texte(d.after, d.before);
+  if (avant !== "" && apres !== "") return `Avant : ${avant} ; après : ${apres}`;
+  if (apres !== "") return `Valeur actuelle : ${apres}`;
+  if (avant !== "") return `Valeur précédente : ${avant}`;
   return "";
 }
 
@@ -127,7 +135,7 @@ export const collecteAlertes: Collector = async (ctx) => {
       detail: phrase(a.kind, a.subject, a.dedupKey, detail),
       rationale: rationaleOf(detail),
       pageUrl: estUneUrl(a.subject) ? a.subject.trim() : null,
-      priority: PRIORITE[a.severity] ?? "MEDIUM",
+      priority: enAttente(a.kind, detail) ? "LOW" : (PRIORITE[a.severity] ?? "MEDIUM"),
       kind: kindOf(a.kind, ctx.site),
     };
   });

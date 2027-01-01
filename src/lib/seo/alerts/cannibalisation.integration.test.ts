@@ -135,7 +135,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     const r = await ev.evaluateRankAlerts(input(site));
     const [c] = cannibal(r);
     expect(cannibal(r)).toHaveLength(1);
-    expect(c!.dedupKey).toBe(cannibalisationKey({ siteId: site.id, keywordId: k.id, device: "mobile", changeDate: W.b }));
+    expect(c!.dedupKey).toBe(cannibalisationKey({ siteId: site.id, keywordId: k.id, changeDate: W.b }));
     expect(c!.severity).toBe("warning");
     expect(c!.title).toContain("Cannibalisation possible");
     expect(c!.detail).toMatchObject({ before: 4, after: 18, device: "mobile" });
@@ -166,7 +166,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     await check(site.id, immo.id, W.b, 6, "https://immotopia.com/logiciel-immobilier-cote-divoire");
     await check(site.id, immo.id, W.c, 7, "https://immotopia.com/logiciel-immobilier-cote-divoire");
 
-    // 2. Départ de la cible puis null : ne s'annule plus à tort -> alerte critical page_changed.
+    // 2. Départ de la cible puis null : ne s'annule plus à tort -> alerte page_changed (jamais critique).
     const lost = await keyword(site.id, "logiciel agence", { page: CIBLE });
     await check(site.id, lost.id, W.a, 4, CIBLE);
     await check(site.id, lost.id, W.b, 18, AUTRE);
@@ -194,7 +194,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
       weekStart: W.c,
     });
     const cLost = out.find((c) => c.subject === "logiciel agence")!;
-    expect(cLost.severity).toBe("critical");
+    expect(cLost.severity).toBe("warning");
     expect(cLost.detail).toMatchObject({ reason: "page_changed", before: 4, after: null, url: AUTRE });
     const cMulti = out.find((c) => c.subject === "logiciel syndic")!;
     expect(cMulti.detail.reason).toBe("intra_serp_co_ranking");
@@ -208,7 +208,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     const site = await seedSite(t);
     const k = await scenario(site.id);
     const open: OpenAlertRef = {
-      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, device: "mobile", changeDate: W.b }),
+      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, changeDate: W.b }),
       kind: "cannibalisation",
       subject: "casque velo ville",
       detail: { before: 4, after: 18 },
@@ -231,7 +231,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     const autre = await keyword(site.id, "autre", { page: null });
     await check(site.id, autre.id, W.c, 3, "https://exemple.com/x");
     const open: OpenAlertRef = {
-      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, device: "mobile", changeDate: W.b }),
+      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, changeDate: W.b }),
       kind: "cannibalisation",
       subject: "casque velo ville",
       detail: { before: 4, after: 18 },
@@ -261,7 +261,7 @@ describe("enregistrement : création, mise à jour sans doublon, résolution", (
   const KINDS = ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"] as const;
   async function passe(site: { id: string; name: string; domain: string }, over: Partial<EvalInput> = {}, at = NOW) {
     const openAlerts = await store.loadOpenAlerts(site.id, KINDS);
-    const r = await ev.evaluateRankAlerts(input(site, { openAlerts, now: at, ...over }));
+    const r = await ev.evaluateRankAlerts(input(site, { openAlerts, now: at, settings: settings({ positionDrop: false, leaveTop10: false, weeklyDigest: false }), ...over }));
     const summary = await store.reconcileAlerts({ siteId: site.id, kinds: KINDS, candidates: r.candidates, keepKeys: r.keepKeys, now: at });
     return { r, summary };
   }

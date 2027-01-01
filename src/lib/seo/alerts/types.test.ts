@@ -577,16 +577,15 @@ describe("clés de dédoublonnage", () => {
   });
 
   describe("cannibalisationKey", () => {
-    const o = { siteId: "s1", keywordId: "k1", device: "mobile" as const, changeDate: "2026-11-30" };
+    const o = { siteId: "s1", keywordId: "k1", changeDate: "2026-11-30" };
     it("donne la clé attendue, sans « : » dans les morceaux variables", () => {
-      expect(cannibalisationKey(o)).toBe("seo:cannibalisation:s1:k1:mobile:2026-11-30");
+      expect(cannibalisationKey(o)).toBe("seo:cannibalisation:s1:k1:tous:2026-11-30");
       expect(cannibalisationKey(o).split(":")).toHaveLength(6);
     });
     it("est stable et change avec chaque paramètre", () => {
       expect(cannibalisationKey({ ...o })).toBe(cannibalisationKey(o));
       expect(cannibalisationKey({ ...o, siteId: "s2" })).not.toBe(cannibalisationKey(o));
       expect(cannibalisationKey({ ...o, keywordId: "k2" })).not.toBe(cannibalisationKey(o));
-      expect(cannibalisationKey({ ...o, device: "desktop" })).not.toBe(cannibalisationKey(o));
       expect(cannibalisationKey({ ...o, changeDate: "2026-12-07" })).not.toBe(cannibalisationKey(o));
     });
   });

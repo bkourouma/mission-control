@@ -271,7 +271,8 @@ export interface BeforeAfter {
 /** Texte des deux côtés d'un « avant → après » ; null s'il n'y a ni avant ni après à montrer. */
 export function beforeAfterText(d: { before?: AlertDetailValue; after?: AlertDetailValue; unit?: string }): BeforeAfter | null {
   if (d.before === undefined && d.after === undefined) return null;
-  return { before: formatDetailValue(d.before, d.unit), after: formatDetailValue(d.after, d.unit) };
+  const text = (v: AlertDetailValue | undefined) => (v === null && d.unit === "place" ? "Hors top 100" : formatDetailValue(v, d.unit));
+  return { before: text(d.before), after: text(d.after) };
 }
 
 /** Texte de la dernière position observée (`detail.current`) lorsqu'elle diffère de `detail.after` ; null sinon. */
@@ -295,8 +296,6 @@ export function hasDetail(alert: Pick<SeoAlertDto, "detail">): boolean {
   return (
     beforeAfterText(d) !== null ||
     d.current !== undefined ||
-    !!d.beforeWeek ||
-    !!d.weekStart ||
     !!d.device ||
     !!d.page ||
     !!d.targetPage ||

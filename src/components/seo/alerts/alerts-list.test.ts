@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SITE_ALERT_SETTINGS, type SeoAlertDto } from "@/lib/seo/alerts/types";
+import { DEFAULT_SITE_ALERT_SETTINGS, RESOLVED_CAUSE_TEXTS, type SeoAlertDto } from "@/lib/seo/alerts/types";
 import { AlertCard, AlertDetailView } from "./alert-card";
 import { AlertsList } from "./alerts-list";
 import { createDemoAlertsListApi } from "./demo-alerts-list";
@@ -81,6 +81,12 @@ describe("AlertCard", () => {
     expect(resolved).toContain("Rouvrir");
     expect(resolved).not.toContain("Marquer comme vue");
     expect(resolved).toContain("Résolue automatiquement");
+  });
+  it("résolution automatique : le motif est écrit en clair, jamais sur une alerte résolue à la main", () => {
+    const detail = { before: 5, after: null, unit: "place", resolvedCause: "unconfirmed" as const };
+    const close = { status: "RESOLVED" as const, resolvedAt: "2026-10-20T00:00:00.000Z", detail };
+    expect(card(alert({ ...close, autoResolved: true }))).toContain(RESOLVED_CAUSE_TEXTS.unconfirmed.replaceAll("'", "&#x27;"));
+    expect(card(alert({ ...close, autoResolved: false }))).not.toContain(RESOLVED_CAUSE_TEXTS.unconfirmed.slice(0, 20));
   });
   it("message d'échec en role=alert et pas de détail sans contenu", () => {
     const h = card(alert({ detail: {}, kind: "digest" }), { error: "Échec." });
@@ -178,7 +184,7 @@ describe("AlertCard", () => {
 });
 
 describe("AlertDetailView", () => {
-  it("avant → après, semaines comparées, page, lignes et note", () => {
+  it("avant → après, page, lignes et note ; les semaines comparées ne sont affichées qu'une fois, dans la carte", () => {
     const h = html(
       createElement(AlertDetailView, {
         alert: alert({ detail: { ...alert().detail, beforeWeek: "2026-10-05", weekStart: "2026-10-19" } }),
@@ -187,9 +193,10 @@ describe("AlertDetailView", () => {
     );
     expect(h).toContain("Avant");
     expect(h).toContain("Après");
-    expect(h).toContain("Semaines comparées");
-    expect(h).toContain("5 octobre 2026");
-    expect(h).toContain("19 octobre 2026");
+    expect(h).not.toContain("Semaines comparées");
+    expect(h).not.toContain("5 octobre 2026");
+    const carte = card(alert({ detail: { ...alert().detail, beforeWeek: "2026-10-05", weekStart: "2026-10-19" } }));
+    expect(carte.match(/Référence : semaine du/g)).toHaveLength(1);
     expect(h).toContain("503");
     expect(h).toContain("overflow-x-auto");
     expect(h).toContain('scope="col"');

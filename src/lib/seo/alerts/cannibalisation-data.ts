@@ -7,13 +7,15 @@
  *   détecter aussi la mauvaise page cible persistante et le co-classement intra-SERP via `ownUrls` ;
  * - lieu d'une série = strictement celui du mot-clé, sinon celui du pays du site (aucun fallback silencieux multi-lieux) ;
  * - relevés `SeoRankCheck` : weekStart, position, url, ownUrls, status, confirmStatus (jamais `results`) ;
- *   les relevés `ERREUR`, `SUSPECT/PENDING` ou sans page de résultats lue sont écartés, comme dans `loadRankData`.
+ *   les relevés en erreur, dont la confirmation est attendue, sans page de résultats lue, ou non mesurés (site absent d'une page lue
+ *   en partie) sont écartés : aucun n'est une perte après un changement de page.
  */
 import { prisma } from "@/lib/db";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
 import { shiftDays } from "@/lib/seo/period";
 import { isRankCheckStatus, parseOwnUrls, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
-import { HISTORY_WEEKS, unreadCheckIds } from "./rank-data";
+import { isFullDepth } from "@/lib/seo/rank-measure";
+import { HISTORY_WEEKS, isSetAside, MEASURE_SELECT, unreadCheckIds } from "./rank-data";
 import type { ChangementCannibalisation, ReleveCannibalisation, SerieCannibalisation } from "./cannibalisation-rules";
 import type { AlertRuleDevice } from "./types";
 
@@ -22,7 +24,7 @@ const CHUNK = 500;
 
 const isDevice = (d: string): d is AlertRuleDevice => d === "desktop" || d === "mobile";
 
-export async function loadCannibalisationSeries(siteId: string): Promise<SerieCannibalisation[]> {
+export async function loadCannibalisationSeries(siteId: string, now: Date = new Date()): Promise<SerieCannibalisation[]> {
   const [site, keywordRows] = await Promise.all([
     prisma.site.findUnique({ where: { id: siteId }, select: { country: true } }),
     prisma.seoKeyword.findMany({
@@ -76,12 +78,14 @@ export async function loadCannibalisationSeries(siteId: string): Promise<SerieCa
     ownUrls: string;
     status: string;
     confirmStatus: string;
+    checkedAt: Date;
+    depthRead: number | null;
   }> = [];
   for (let i = 0; i < ids.length; i += CHUNK) {
     rawRows.push(
       ...(await prisma.seoRankCheck.findMany({
         where: { siteId, keywordId: { in: ids.slice(i, i + CHUNK) }, device: { in: [...DEVICES] }, weekStart: { gte: since } },
-        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, url: true, ownUrls: true, status: true, confirmStatus: true },
+        select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, url: true, ownUrls: true, ...MEASURE_SELECT },
       })),
     );
   }
@@ -101,7 +105,7 @@ export async function loadCannibalisationSeries(siteId: string): Promise<SerieCa
   const relevesByKey = new Map<string, ReleveCannibalisation[]>();
   for (const r of rows) {
     if (!isDevice(r.device)) continue;
-    if (r.status === "ERREUR" || (r.status === "SUSPECT" && r.confirmStatus === "PENDING") || unread.has(r.id)) continue;
+    if (isSetAside(r, now) || unread.has(r.id) || (r.position === null && !isFullDepth(r.depthRead))) continue;
     const key = `${r.keywordId}\u0000${r.device}`;
     const list = relevesByKey.get(key) ?? [];
     list.push({

@@ -141,6 +141,29 @@ describe("collectSeoAlerts", () => {
     expect(restantes).toBe(0);
   });
 
+  it("cannibalisations d'un site : un seul message, marqué envoyé d'un bloc ; une seule part comme les autres alertes", async () => {
+    const site = await seedSite(t, { name: "Mon Site" });
+    const seule = await seedSite(t, { name: "Autre Site" });
+    for (let i = 0; i < 6; i++) await alert(site.id, { kind: "cannibalisation", subject: `mot ${i}`, dedupKey: `seo:cannibalisation:${site.id}:c${i}:tous:2026-10-12`, firstSeenAt: hoursAgo(2) });
+    await alert(site.id, { severity: "critical" });
+    const une = await alert(seule.id, { kind: "cannibalisation", dedupKey: `seo:cannibalisation:${seule.id}:c:tous:2026-10-12` });
+    const out = await run();
+    expect(out).toHaveLength(3);
+    const groupe = out.find((m) => m.key.startsWith("seo:more:"))!;
+    expect(groupe.text).toContain("Mon Site — Cannibalisation possible sur 6 mots-clés");
+    expect(groupe.text).toContain("« mot 0 », « mot 1 », « mot 2 » et 3 autres");
+    expect(out.map((m) => m.key)).toContain(une.dedupKey);
+    await log(groupe.key, "SENT");
+    expect(await run()).toHaveLength(2);
+    expect(await t.db.prisma.seoAlert.count({ where: { siteId: site.id, notifiedAt: { not: null } } })).toBe(6);
+  });
+
+  it("position absente : « 4 → hors du top 100 », jamais « — place »", async () => {
+    const site = await seedSite(t);
+    await alert(site.id, { detail: JSON.stringify({ before: 4, after: null, unit: "place" }) });
+    expect((await run())[0].text).toContain("4 → hors du top 100\n");
+  });
+
   it("clé de débordement : liste exacte des identifiants (100 au plus), relue sans perte", () => {
     const ids = Array.from({ length: 130 }, (_, i) => `cm${String(i).padStart(4, "0")}abc`);
     const key = overflowKey(ids);

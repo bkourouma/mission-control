@@ -138,6 +138,7 @@ async function processSite(site: { id: string; name: string; domain: string }, n
           keepKeys: result.keepKeys,
           ...(result.keepCurrent ? { keepCurrent: result.keepCurrent } : {}),
           ...(result.returnedKeys ? { returnedKeys: result.returnedKeys } : {}),
+          ...(result.resolveCauses ? { resolveCauses: result.resolveCauses } : {}),
           now,
         }),
       );

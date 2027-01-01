@@ -137,6 +137,13 @@ describe("sélection", () => {
     expect(selectAlerts([a, b, c], summarizeLogs(logs, NOW, RETRY_DELAY_MS, MAX_ATTEMPTS), DEFAULT_MAIL_SWITCHES, NOW).map((x) => x.id)).toEqual([c.id]);
   });
 
+  it("alerte réarmée depuis : le débordement de l'épisode d'avant ne la fait pas passer pour envoyée", () => {
+    const [a, b] = [alert({ firstSeenAt: hoursAgo(1) }), alert({ firstSeenAt: hoursAgo(5) })];
+    const logs: MailLog[] = [{ dedupKey: mailOverflowKey([a.id, b.id]), status: "SENT", attempts: 1, updatedAt: hoursAgo(4) }];
+    const handled = summarizeLogs(logs, NOW, RETRY_DELAY_MS, MAX_ATTEMPTS, new Map([a, b].map((x) => [x.id, x.firstSeenAt])));
+    expect([...handled.sent]).toEqual([b.id]);
+  });
+
   it("échec : attend 5 minutes puis réessaie, abandonne après 3 essais", () => {
     const [recent, ready, tooMany] = [alert(), alert(), alert()];
     const at = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);

@@ -31,6 +31,8 @@ export type IntegrationVerdict = (typeof INTEGRATION_VERDICTS)[number];
 const safeText = (max: number) => z.string({ error: "Un texte est attendu." }).transform((s) => maskAndClip(s, max));
 const repoSchema = z.string({ error: "« repo » doit être un texte." }).regex(REPO_RE, "« repo » doit avoir la forme proprietaire/depot.").max(200);
 const positiveInt = z.number({ error: "Un entier est attendu." }).int("Un entier est attendu.").positive("Un entier positif est attendu.");
+/** Commit Git complet. Illisible = inconnu (l'entrée reste valable, mais ne prouve rien pour un commit précis). */
+const shaSchema = z.string().regex(/^[0-9a-f]{40,64}$/i).transform((s) => s.toLowerCase());
 const count = z.number({ error: "Un entier est attendu." }).int().min(0);
 
 const pullRequestSchema = z.object({
@@ -39,6 +41,7 @@ const pullRequestSchema = z.object({
   url: z.string({ error: "« url » doit être un texte." }).max(500).regex(HTTP_URL_RE, "« url » doit être une adresse http(s)."),
   title: safeText(300).optional(),
   branch: z.string({ error: "« branch » doit être un texte." }).max(300),
+  headSha: shaSchema.nullable().optional().catch(null),
   draft: z.boolean().optional(),
   state: z.enum(["OPEN", "CLOSED", "MERGED"], { error: "« state » doit valoir OPEN, CLOSED ou MERGED." }),
   ci: z
@@ -75,6 +78,8 @@ const integrationSchema = z.object({
   previewUrl: z.string().max(500).regex(HTTP_URL_RE, "« previewUrl » doit être une adresse http(s).").optional(),
   notes: z.array(safeText(300)).max(20).optional(),
   pullRequests: z.array(positiveInt).max(100).optional(),
+  /** Commit de tête testé de chaque PR (« n° de PR » → sha). Absent avec un ancien relais. */
+  heads: z.record(z.string().max(20), shaSchema.nullable().catch(null)).optional().catch(undefined),
 });
 export type IntegrationEntry = z.infer<typeof integrationSchema>;
 
@@ -282,7 +287,9 @@ async function applyToRecommendation(row: RecommendationRow, pr: PullRequestEntr
   const allSteps = status === "FAILED" ? [] : pathFor(level, status);
   const finalStatus = allSteps.length ? allSteps[allSteps.length - 1] : status;
 
-  const diff = trackingDiff(row, trackingTarget(pr, level));
+  const diff: MoveExtra = trackingDiff(row, trackingTarget(pr, level));
+  // Nouveau commit : le verdict du site d'essai enregistré ne vaut plus pour cette PR.
+  if (pr.headSha && row.integrationSha && row.integrationSha !== pr.headSha) diff.integrationSha = null;
   const wanted = status === "FAILED" ? undefined : desiredError(pr, level, finalStatus);
   let lastError: string | null | undefined;
   if (wanted === null) lastError = row.lastError?.startsWith(PREFIX) ? null : undefined;
@@ -399,7 +406,9 @@ async function applyIntegration(entry: IntegrationEntry, now: Date, touched: Set
       const integ: Parameters<typeof setIntegration>[1] = { integrationState: state };
       if (entry.previewUrl !== undefined) integ.previewUrl = entry.previewUrl;
       integ.integrationBranch = entry.branch;
-      if (rec.integrationState !== state || (integ.previewUrl !== undefined && integ.previewUrl !== rec.previewUrl) || rec.integrationBranch !== entry.branch.trim().slice(0, 200)) {
+      // Toujours écrit avec le verdict : sans commit transmis, le verdict ne vaut pour aucun commit précis.
+      integ.integrationSha = entry.heads?.[String(n)] ?? null;
+      if (rec.integrationSha !== integ.integrationSha || rec.integrationState !== state || (integ.previewUrl !== undefined && integ.previewUrl !== rec.previewUrl) || rec.integrationBranch !== entry.branch.trim().slice(0, 200)) {
         await setIntegration(rec.id, integ);
         changed = true;
       }

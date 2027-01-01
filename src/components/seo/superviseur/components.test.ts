@@ -117,6 +117,7 @@ const rec = (over: Partial<RecommendationDto> = {}): RecommendationDto => ({
   integrationState: null,
   previewUrl: null,
   integrationBranch: null,
+  integrationSha: null,
   lastError: null,
   dismissReason: null,
   seenCount: 1,

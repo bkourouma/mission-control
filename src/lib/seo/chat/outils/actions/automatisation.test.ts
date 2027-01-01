@@ -1,6 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyserArguments, evaluerConfirmation, lancerOutil } from "../contrat";
 import { contexteTest, monterBaseTemporaire, type BaseTemporaire } from "./test-support";
+
+// Le premier appel charge tous les lanceurs du centre : 18 à 27 s sur une machine chargée.
+vi.setConfig({ testTimeout: 60_000 });
 
 let base: BaseTemporaire;
 let verifierIntegrite: typeof import("../registre").verifierIntegrite;

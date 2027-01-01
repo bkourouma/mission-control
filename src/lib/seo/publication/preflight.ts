@@ -59,7 +59,7 @@ const MAX_DETAIL_TEXT = 200;
 const MAX_RAW_HREFLANG_ENTRIES = 500;
 const MAX_DETAIL_CODES = 20;
 /** Réponses passagères ou propres à notre robot pour la page contrôlée : rien ne prouve qu'elle est cassée pour les visiteurs. */
-const INCONCLUSIVE_PAGE_STATUSES = new Set([403, 408, 425, 429, 502, 503, 504]);
+export const INCONCLUSIVE_PAGE_STATUSES: ReadonlySet<number> = new Set([403, 408, 425, 429, 502, 503, 504]);
 /** Erreurs réseau passagères ou propres à l'instant du contrôle (un certificat invalide, lui, est un vrai défaut). */
 const TRANSIENT_ERROR_CODES = new Set(["TIMEOUT", "CONNECT", "DNS", "ABORTED", "NETWORK"]);
 

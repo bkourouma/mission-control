@@ -84,7 +84,6 @@ function makePort(prs: Record<number, PullRequestLive | null> = {}) {
     closePullRequest: vi.fn(),
     createFilePullRequest: vi.fn(),
     getDefaultBranch: vi.fn(async () => "master"),
-    isCommitInBranch: vi.fn(async () => true),
     findOpenPullRequestsByHeadPrefix: vi.fn(async () => []),
   };
   return { fns, port: fns as unknown as AutopilotGithub };
@@ -136,6 +135,7 @@ async function mkReco(siteId: string, prNumber: number, extra: Record<string, un
       prUrl: `https://github.com/acme/exemple/pull/${prNumber}`,
       prState: "OPEN",
       integrationBranch: "claude/integration",
+      integrationSha: SHA,
       createdAt: new Date(NOW.getTime() - (100 - n) * 60_000),
       ...extra,
     },
@@ -979,12 +979,13 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
         status: "OPEN",
       },
     });
-    const reco = await mkReco(site.id, 7, {
+    await mkReco(site.id, 7, {
       source: "AUDIT",
       sourceRef: "title-missing",
       pageUrl: "https://exemple.com/tarifs",
       integrationState: "PREVIEW_READY",
     });
+    const content = await mkReco(site.id, 8, { source: "IDEA", pageUrl: "https://exemple.com/tarifs", integrationState: "PREVIEW_READY" });
     const { fns, port } = makePort();
 
     const auto = await run({ github: port });
@@ -992,7 +993,7 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     expect(fns.mergePullRequest).not.toHaveBeenCalled();
     expect((await events("MERGE_BLOCKED"))[0].message).toContain("HTTP 500");
 
-    const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    const manual = await f.mergeRecommendationNow(content.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
     expect(manual).toMatchObject({ merged: false, code: "BLOQUE" });
     if (!manual.merged) expect(manual.message).toContain("HTTP 500");
     expect(fns.mergePullRequest).not.toHaveBeenCalled();
@@ -1033,7 +1034,7 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     const content = await mkReco(site.id, 6, { source: "IDEA", pageUrl, integrationState: "PREVIEW_READY" });
     expect(await assess(content.id)).toMatchObject({ ok: false, code: "BLOQUE" });
     const unrelated = await mkReco(site.id, 5, { source: "AUDIT", sourceRef: "h1-missing", pageUrl, integrationState: "PREVIEW_READY" });
-    expect(await assess(unrelated.id)).toMatchObject({ ok: false, code: "BLOQUE" });
+    expect(await assess(unrelated.id)).toMatchObject({ ok: true, guardrails: [{ code: "PAGE_EN_ERREUR" }] });
 
     const fixes = [
       await mkReco(site.id, 7, { source: "AUDIT", sourceRef: "canonical-to-noindex", pageUrl, integrationState: "PREVIEW_READY" }),
@@ -1130,21 +1131,108 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     expect(await f.mergeRecommendationNow(recos[0].id, { ...deps, acceptedGuardrails: ["PREVIEW_MANQUANTE"] })).toMatchObject({ merged: true });
   });
 
-  it("site d'essai périmé : un commit ajouté après le test retire la preuve (automatique bloqué, accord demandé en manuel)", async () => {
+  it("site d'essai en échec sur le dernier commit, verdict jamais transmis : la PR correctrice n'est pas fusionnée seule", async () => {
+    const SHA_B = "b".repeat(40);
+    const { applyPrSnapshot, prSnapshotSchema } = await import("../superviseur/pr-status");
     const site = await mkSite();
     await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex");
-    const reco = await mkReco(site.id, 7, { source: "AUDIT", sourceRef: "canonical-to-noindex", pageUrl: "https://exemple.com/tarifs", integrationState: "PREVIEW_READY" });
+    const reco = await mkReco(
+      site.id,
+      7,
+      { source: "AUDIT", sourceRef: "canonical-to-noindex", pageUrl: "https://exemple.com/tarifs", ciState: "SUCCESS", integrationSha: null },
+      { verifiedHeadSha: SHA_B },
+    );
+    const url = "https://github.com/acme/exemple/pull/7";
+    const relay = (headSha: string, integrations: unknown[]) =>
+      applyPrSnapshot(prSnapshotSchema.parse({ version: 1, pullRequests: [{ repo: "acme/exemple", number: 7, url, branch: "claude/seo-7", state: "OPEN", status: "READY_TO_MERGE", headSha }], integrations }));
+    const verdict = (heads?: Record<string, string>) => ({ repo: "acme/exemple", branch: "claude/integration", verdict: "READY_TO_MERGE", pullRequests: [7], ...(heads ? { heads } : {}) });
+    const { fns, port } = makePort({ 7: liveOk({ headSha: SHA_B }) });
+    const deps = { origine: "HUMAN" as const, now: NOW, env: ENV, github: port };
+    const { evaluatePublicationGates } = await import("@/lib/seo/publication/recommendation-gate");
+    const shown = async () => (await evaluatePublicationGates([(await (await import("../superviseur/store")).getRecommendation(reco.id))!], { now: NOW })).get(reco.id)!;
+
+    // Commit A testé avec succès ; puis commit B, en échec sur le site d'essai, mais le lot a changé : le relais n'envoie rien.
+    await relay(SHA, [verdict({ 7: SHA })]);
+    expect((await shown()).resolvedByPr).toHaveLength(1);
+    expect((await run({ github: port })).processed).toBe(0);
+    await relay(SHA_B, []);
+    expect((await reload(reco.id)).integrationState).toBe("PREVIEW_READY");
+    expect((await run({ github: port })).processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", message: expect.stringMatching(/commit actuel/) }] });
+    // Le bandeau n'annonce plus de correction.
+    expect(await shown()).toMatchObject({ blocked: true, resolvedByPr: [], override: { reason: "preview_outdated" } });
+
+    // Ancien relais, qui ne transmet pas le commit testé : rien n'est prouvé.
+    await relay(SHA_B, [verdict()]);
+    expect((await run({ github: port })).processed).toBe(0);
+    // Le commit B est testé avec succès : la fusion part.
+    await relay(SHA_B, [verdict({ 7: SHA_B })]);
+    expect((await run({ github: port })).processed).toBe(1);
+    expect(fns.mergePullRequest).toHaveBeenCalledWith("acme/exemple", 7, { sha: SHA_B, method: "squash" });
+  });
+
+  it("PR correctrice sans site d'essai : l'accord nomme les autres erreurs en ligne, pas celle qu'elle corrige", async () => {
+    const site = await mkSite();
+    const pageUrl = "https://exemple.com/tarifs";
+    const { audit, page } = await seedAuditIssue(site.id, pageUrl, "canonical-to-noindex");
+    await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId: "title-missing", severity: "ERROR" } });
+    const reco = await mkReco(site.id, 7, { source: "AUDIT", sourceRef: "canonical-to-noindex", pageUrl });
+    const { port } = makePort();
+    const res = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(res).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", liveErrors: [expect.stringMatching(/Titres absents/)] }] });
+    if (res.ok) {
+      expect(res.guardrails[0].message).toMatch(/ne corrige pas : .*Titres absents/);
+      expect(res.guardrails[0].message).not.toMatch(/noindex/i);
+    }
+  });
+
+  it("PR d'audit qui ne corrige aucun blocage ouvert : jamais seule, possible avec un accord explicite ; site fermé à Google : jamais", async () => {
+    const site = await mkSite();
+    const { audit } = await seedAuditIssue(site.id, "https://exemple.com/tarifs", "title-missing");
+    const reco = await mkReco(site.id, 7, { source: "AUDIT", sourceRef: "h1-missing", pageUrl: "https://exemple.com/tarifs", integrationState: "PREVIEW_READY" });
     const { fns, port } = makePort();
     const deps = { origine: "HUMAN" as const, now: NOW, env: ENV, github: port };
-    fns.isCommitInBranch.mockResolvedValue(false);
     expect((await run({ github: port })).processed).toBe(0);
-    expect(fns.isCommitInBranch).toHaveBeenCalledWith("acme/exemple", { sha: SHA, branch: "claude/integration" });
-    expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", message: expect.stringMatching(/commit plus ancien/) }] });
-    // GitHub muet : refus, pas d'exception.
-    fns.isCommitInBranch.mockRejectedValue(new Error("GitHub injoignable"));
-    expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: false, code: "BLOQUE", message: expect.stringMatching(/Contrôle impossible.*réessayez/) });
-    fns.isCommitInBranch.mockResolvedValue(true);
-    expect((await run({ github: port })).processed).toBe(1);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+
+    const robots = await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: null, checkId: "robots-blocks-all", severity: "ERROR" } });
+    expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: false, code: "BLOQUE" });
+    await db.prisma.auditIssue.delete({ where: { id: robots.id } });
+
+    expect(await f.mergeRecommendationNow(reco.id, { ...deps, acceptedGuardrails: ["PREVIEW_MANQUANTE"] })).toMatchObject({ merged: false, code: "CONFIRMATION_REQUISE", message: expect.stringMatching(/Titres absents/) });
+    expect(await f.mergeRecommendationNow(reco.id, { ...deps, acceptedGuardrails: ["PAGE_EN_ERREUR"] })).toMatchObject({ merged: true });
+  });
+
+  it("bloquée depuis 3 jours puis en conflit ou en échec de contrôles : le nouveau motif prend la place de l'ancien", async () => {
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "title-missing");
+    const extra = { source: "IDEA", pageUrl: "https://exemple.com/tarifs" };
+    const conflict = await mkReco(site.id, 7, extra, { attentionReason: "PUBLICATION_BLOCKED", attentionAt: NOW });
+    const failing = await mkReco(site.id, 8, extra, { attentionReason: "PUBLICATION_BLOCKED", attentionAt: NOW });
+    const { port } = makePort({ 7: liveOk({ mergeable: false }), 8: liveOk({ number: 8, checks: "FAILURE" }) });
+    await run({ github: port });
+    expect((await e.getRecState(conflict.id))?.attentionReason).toBe("MERGE_CONFLICT");
+    expect((await e.getRecState(failing.id))?.attentionReason).toBe("CI_FAILING");
+  });
+
+  it("l'attention PUBLICATION_BLOCKED disparaît à la fusion par le chat, à la fusion à la main et au rejet, pas une autre attention", async () => {
+    const store = await import("../superviseur/store");
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "title-missing");
+    const blocked = { attentionReason: "PUBLICATION_BLOCKED" as const, attentionAt: NOW };
+    const chat = await mkReco(site.id, 7, { sourceRef: "h1-missing", pageUrl: "https://exemple.com/tarifs", integrationState: "PREVIEW_READY" }, blocked);
+    const byHand = await mkReco(site.id, 8, {}, blocked);
+    const dismissed = await mkReco(site.id, 9, { prUrl: null }, blocked);
+    const other = await mkReco(site.id, 10, { prUrl: null }, { attentionReason: "VERIFIER_REFUSED", attentionAt: NOW });
+    const { port } = makePort();
+    await store.moveRecommendation(byHand.id, "MERGED", {}, NOW);
+    for (const r of [dismissed, other]) await store.dismissRecommendation(r.id, { now: NOW });
+    for (const r of [byHand, dismissed]) expect((await e.getRecState(r.id))?.attentionReason).toBeNull();
+    expect(await f.mergeRecommendationNow(chat.id, { origine: "HUMAN", now: NOW, env: ENV, github: port, acceptedGuardrails: ["PAGE_EN_ERREUR"] })).toMatchObject({ merged: true });
+    expect((await e.getRecState(chat.id))?.attentionReason).toBeNull();
+    expect((await e.getRecState(other.id))?.attentionReason).toBe("VERIFIER_REFUSED");
+    expect((await events("ATTENTION_CLEARED")).map((x) => x.recommendationId).sort()).toEqual([chat.id, byHand.id, dismissed.id].sort());
   });
 
   it("conflit ou contrôles en échec : signalés, même si la page a aussi un problème", async () => {
@@ -1277,12 +1365,12 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     const down = await mkAlert("page_error", pageUrl);
     expect(await assess(down.id, "PREVIEW_READY")).toEqual([]);
     expect(await assess(down.id, null)).toEqual(["PREVIEW_MANQUANTE"]);
-    expect(await assess("alerte-inconnue", "PREVIEW_READY")).toBe("BLOQUE");
+    expect(await assess("alerte-inconnue", "PREVIEW_READY")).toEqual(["PAGE_EN_ERREUR"]);
 
     const blocking = await mkAlert("new_blocking_issue", "canonical-to-noindex");
     expect(await assess(blocking.id, "PREVIEW_READY")).toEqual([]);
     await db.prisma.seoAlert.update({ where: { id: blocking.id }, data: { status: "RESOLVED" } });
-    expect(await assess("alerte-inconnue", "PREVIEW_READY")).toBe("BLOQUE");
+    expect(await assess("alerte-inconnue", "PREVIEW_READY")).toEqual(["PAGE_EN_ERREUR"]);
   });
 
   it("contrôle non abouti : le message demande de recontrôler, sans parler de page cassée", async () => {

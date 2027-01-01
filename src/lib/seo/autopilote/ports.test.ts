@@ -77,7 +77,6 @@ describe("createGithubPort", () => {
         "getDefaultBranchHealth",
         "getMergeInfo",
         "getPullRequest",
-        "isCommitInBranch",
         "listWorkflowRuns",
         "mergePullRequest",
       ].sort(),

@@ -230,6 +230,8 @@ export interface Recommendation {
   previewUrl: string | null;
   /** Branche d'intégration où la PR a été réunie pour le test. */
   integrationBranch: string | null;
+  /** Commit de tête de la PR testé pour `integrationState` ; null si inconnu ou si la PR a reçu un autre commit depuis. */
+  integrationSha: string | null;
   lastError: string | null;
   /** Motif saisi au rejet (500 caractères au plus) ; effacé quand la recommandation est rouverte. */
   dismissReason: string | null;

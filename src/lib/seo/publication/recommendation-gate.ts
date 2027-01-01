@@ -5,14 +5,14 @@
  * Relie `SeoRecommendation` / `SeoEvidence` à `evaluatePublicationBlockers` (PR-4) en gérant l'exception des PR correctrices
  * (issues d'un constat d'audit ou d'une alerte) dont la prévisualisation locale (`smoke.mjs`) est verte.
  *
- * Il ne s'appuie que sur les preuves enregistrées : il ne lit jamais le site. C'est l'appelant qui fusionne qui vérifie, sur GitHub, que
- * le site d'essai porte sur le commit actuel de la PR (`reliesOnPreview`, option `previewOutdated`).
+ * Il ne s'appuie que sur les preuves enregistrées : il ne lit ni le site ni GitHub. Une prévisualisation ne prouve quelque chose que pour
+ * le commit testé (`integrationSha`) : inconnu (ancien relais, nouveau commit) ou différent de `headSha`, elle est tenue pour périmée.
  */
 import { prisma } from "@/lib/db";
 import { maskAndClip } from "@/lib/seo/superviseur/masque";
 import type { IntegrationState, Recommendation, RecommendationStatus } from "@/lib/seo/superviseur/types";
 import { unblockAdvice } from "./advice";
-import { evaluatePublicationBlockers, resolveTargetUrl } from "./blockers";
+import { CORRECTIVE_SOURCES, evaluatePublicationBlockers, isWholeSiteBlock, resolveTargetUrl } from "./blockers";
 import { loadSiteEvidence, siteOriginOf, type SiteEvidence } from "./site-evidence";
 import type { PublicationBlockersReport } from "./types";
 
@@ -32,7 +32,7 @@ const SHOWN_BLOCKERS = 2;
 
 export type RecommendationForGate = Pick<
   Recommendation,
-  "id" | "siteId" | "kind" | "status" | "source" | "sourceRef" | "pageUrl" | "integrationState" | "lastError"
+  "id" | "siteId" | "kind" | "status" | "source" | "sourceRef" | "pageUrl" | "integrationState" | "integrationSha" | "lastError"
 >;
 
 /**
@@ -97,8 +97,8 @@ export function isPreviewGreenForAuditFix(integrationState: IntegrationState | n
 export interface PublicationGateOptions {
   /** Horloge de l'appelant, pour juger l'ancienneté de l'audit. */
   now?: Date;
-  /** La prévisualisation verte enregistrée porte sur un commit plus ancien que celui de la PR : elle ne prouve rien. */
-  previewOutdated?: boolean;
+  /** Commit de tête de la PR lu à l'instant sur GitHub. À fournir pour fusionner ; absent pour un simple affichage. */
+  headSha?: string;
   /** Preuves du site déjà lues pour plusieurs recommandations. */
   evidence?: SiteEvidence;
 }
@@ -118,7 +118,8 @@ export async function evaluateRecommendationPublicationGate(
   if (!pageUrl && !buildFailed && !previewFailed) return null;
 
   const previewGreen = isPreviewGreenForAuditFix(rec.integrationState);
-  const previewValidated = previewGreen && options.previewOutdated !== true;
+  const testedSha = rec.integrationSha?.toLowerCase() ?? null;
+  const previewValidated = previewGreen && testedSha !== null && (options.headSha === undefined || testedSha === options.headSha.toLowerCase());
   const fixesCheckIds = pageUrl ? await extractFixedCheckIds(rec) : [];
   const evaluate = (previewOk: boolean): Promise<PublicationBlockersReport> =>
     pageUrl
@@ -157,9 +158,23 @@ export async function evaluateRecommendationPublicationGate(
     };
   }
 
-  // Ne manque-t-il à cette PR correctrice qu'un site d'essai à jour ? Une personne peut alors choisir de s'en passer.
-  if (report.blocked && !previewValidated && fixesCheckIds.length > 0 && !(await evaluate(true)).blocked) {
-    return { ...report, awaitingPreview: previewGreen ? "outdated" : "missing" };
+  // PR née d'un audit ou d'une alerte : une personne peut passer outre, sauf si tout le site est fermé à Google.
+  if (report.blocked && CORRECTIVE_SOURCES.includes(rec.source)) {
+    const withPreview = !previewValidated && fixesCheckIds.length > 0 ? await evaluate(true) : null;
+    if (withPreview && !withPreview.blocked) {
+      const fixed = new Set(withPreview.resolvedByPr.map((b) => `${b.code}\u0000${b.message}`));
+      return {
+        ...report,
+        override: {
+          reason: previewGreen ? "preview_outdated" : "preview_missing",
+          previewChecked: false,
+          errors: report.blockers.filter((b) => !fixed.has(`${b.code}\u0000${b.message}`)),
+        },
+      };
+    }
+    if (!report.blockers.some(isWholeSiteBlock)) {
+      return { ...report, override: { reason: "unrelated_errors", previewChecked: previewValidated, errors: report.blockers } };
+    }
   }
   return report;
 }

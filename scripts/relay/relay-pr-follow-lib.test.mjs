@@ -267,8 +267,12 @@ describe("selectIntegrations", () => {
 
   it("fiche fraîche : exactement les clés du contrat", () => {
     const r = selectIntegrations([fiche()], prs);
-    expect(r).toEqual([{ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "http://127.0.0.1:4000", notes: ["ok"], pullRequests: [8, 9] }]);
-    expect(Object.keys(r[0])).toEqual(["repo", "branch", "verdict", "previewUrl", "notes", "pullRequests"]);
+    expect(r).toEqual([{ repo: "o/r", branch: "claude/integration", verdict: "READY_TO_MERGE", previewUrl: "http://127.0.0.1:4000", notes: ["ok"], pullRequests: [8, 9], heads: { 8: "aaa", 9: "bbb" } }]);
+    expect(Object.keys(r[0])).toEqual(["repo", "branch", "verdict", "previewUrl", "notes", "pullRequests", "heads"]);
+  });
+  it("heads : seulement les PR réellement intégrées", () => {
+    expect(selectIntegrations([fiche({ pullRequests: [9] })], prs)[0]).toMatchObject({ pullRequests: [9], heads: { 9: "bbb" } });
+    expect(selectIntegrations([fiche({ pullRequests: [9] })], prs)[0].heads).not.toHaveProperty("8");
   });
   it("omet previewUrl nul, notes et pullRequests vides : seulement repo, branch, verdict", () => {
     const r = selectIntegrations([fiche({ previewUrl: null, notes: [], pullRequests: [] })], prs);

@@ -615,7 +615,7 @@ async function processCandidate(run: Run, cand: Candidate, policies: Map<string,
     return false;
   }
   if (rec.pageUrl) {
-    const publicationGate = await evaluateRecommendationPublicationGate(rec);
+    const publicationGate = await evaluateRecommendationPublicationGate(rec, { now });
     if (publicationGate?.blocked) {
       const message = formatPublicationBlockersMessage(publicationGate, prNumber);
       await journalBlock(run, cand, { merge: false, rule: "NOT_MERGEABLE", message, attention: null }, message);
@@ -960,7 +960,7 @@ export async function assessRecommendationMerge(recommendationId: string, deps: 
   const editorial = await editorialPullRequestProblem(rec, info.repo, live, now, { github: { token: mergeToken(run.env) } });
   if (editorial) return refuse("BLOQUE", `${editorial} Fusion refusée.`);
   if (rec.pageUrl) {
-    const publicationGate = await evaluateRecommendationPublicationGate(rec);
+    const publicationGate = await evaluateRecommendationPublicationGate(rec, { now });
     if (publicationGate?.blocked) {
       return refuse("BLOQUE", formatPublicationBlockersMessage(publicationGate, prNumber));
     }

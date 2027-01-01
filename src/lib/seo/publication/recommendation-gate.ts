@@ -2,8 +2,10 @@
  * Garde-fou de publication appliqué aux recommandations de code (PR GitHub) avant fusion.
  *
  * Service en LECTURE SEULE sur Prisma (aucune écriture DB, aucun appel WordPress, aucun appel DataForSEO).
- * Relie `SeoRecommendation` / `SeoEvidence` à `evaluatePublicationBlockers` (PR-4) en gérant l'exception
- * des PR correctrices `AUDIT` dont la prévisualisation locale (`smoke.mjs`) est verte.
+ * Relie `SeoRecommendation` / `SeoEvidence` à `evaluatePublicationBlockers` (PR-4) en gérant l'exception des PR correctrices
+ * (issues d'un constat d'audit ou d'une alerte) dont la prévisualisation locale (`smoke.mjs`) est verte.
+ *
+ * Il ne s'appuie que sur les preuves enregistrées : aucune requête réseau n'est faite pendant une fusion.
  */
 import { prisma } from "@/lib/db";
 import { maskAndClip } from "@/lib/seo/superviseur/masque";
@@ -28,12 +30,24 @@ export type RecommendationForGate = Pick<
 >;
 
 /**
- * Extrait les `checkId` d'audit corrigés par une recommandation `AUDIT` depuis `sourceRef`
- * et les faits enregistrés dans `SeoEvidence`. Renvoie `[]` pour toute autre source.
+ * Contrôle corrigé par une recommandation issue d'une alerte : `page_error`, ou le contrôle d'audit d'une alerte `new_blocking_issue`.
+ * Sans lui, la PR qui répare un problème resterait bloquée par l'alerte qui l'a demandée.
+ */
+async function checkIdsOfAlert(siteId: string, alertId: string | undefined): Promise<string[]> {
+  if (!alertId) return [];
+  const alert = await prisma.seoAlert.findFirst({ where: { id: alertId, siteId }, select: { kind: true, subject: true } });
+  if (alert?.kind === "page_error") return ["page_error"];
+  return alert?.kind === "new_blocking_issue" ? [alert.subject] : [];
+}
+
+/**
+ * Extrait les contrôles corrigés par une recommandation : `AUDIT` (`sourceRef` et faits enregistrés dans `SeoEvidence`) ou
+ * `ALERT` (alerte d'origine). Renvoie `[]` pour toute autre source.
  */
 export async function extractFixedCheckIds(
-  rec: Pick<Recommendation, "id" | "source" | "sourceRef">,
+  rec: Pick<Recommendation, "id" | "siteId" | "source" | "sourceRef">,
 ): Promise<string[]> {
+  if (rec.source === "ALERT") return checkIdsOfAlert(rec.siteId, rec.sourceRef?.trim());
   if (rec.source !== "AUDIT") return [];
 
   const found = new Set<string>();
@@ -77,9 +91,11 @@ export function isPreviewGreenForAuditFix(integrationState: IntegrationState | n
 /**
  * Évalue les blocages techniques avant fusion pour une recommandation ciblant une page (`rec.pageUrl`).
  * Renvoie `null` si la recommandation n'est pas de type `CODE` ou ne cible aucune page précise.
+ * `options.now` : horloge de l'appelant, pour juger l'ancienneté de l'audit.
  */
 export async function evaluateRecommendationPublicationGate(
   rec: RecommendationForGate,
+  options: { now?: Date } = {},
 ): Promise<PublicationBlockersReport | null> {
   if (rec.kind !== "CODE") return null;
   const pageUrl = rec.pageUrl?.trim();
@@ -88,27 +104,27 @@ export async function evaluateRecommendationPublicationGate(
   const fixesCheckIds = await extractFixedCheckIds(rec);
   const previewFailed = rec.integrationState === "PREVIEW_FAILED";
   const buildFailed = rec.integrationState === "BUILD_FAILED";
-  const allowAuditFix =
-    rec.source === "AUDIT" && fixesCheckIds.length > 0 && isPreviewGreenForAuditFix(rec.integrationState);
+  const previewValidated = isPreviewGreenForAuditFix(rec.integrationState);
 
-  const report = await evaluatePublicationBlockers(
-    rec.siteId,
-    pageUrl,
-    allowAuditFix
-      ? { recommendationSource: rec.source, fixesCheckIds }
-      : { recommendationSource: rec.source },
-  );
+  const report = await evaluatePublicationBlockers(rec.siteId, pageUrl, {
+    recommendationSource: rec.source,
+    fixesCheckIds: previewValidated ? fixesCheckIds : [],
+    previewValidated,
+    now: options.now,
+  });
 
   if (previewFailed || buildFailed) {
     const fallbackMessage = buildFailed
-      ? "La construction ou le démarrage de la prévisualisation locale de cette PR a échoué."
-      : "La prévisualisation locale (smoke) de cette PR est en échec.";
+      ? "Le site d'essai de cette PR n'a pas pu être construit ou démarré."
+      : "Le site d'essai (prévisualisation) de cette PR présente des erreurs.";
     const previewMsg =
       rec.lastError && rec.lastError.startsWith(INTEGRATION_ERROR_PREFIX)
         ? maskAndClip(rec.lastError, 300)
         : fallbackMessage;
     return {
+      ...report,
       blocked: true,
+      inconclusive: false,
       blockers: [
         ...report.blockers,
         {
@@ -119,8 +135,6 @@ export async function evaluateRecommendationPublicationGate(
           pageUrl,
         },
       ],
-      warnings: report.warnings,
-      resolvedByPr: report.resolvedByPr,
     };
   }
 
@@ -139,6 +153,9 @@ export function formatPublicationBlockersMessage(
     .join(" ; ");
   const more = count > 3 ? ` et ${count - 3} autre(s)` : "";
   const pr = prNumber ? ` de la PR n°${prNumber}` : "";
+  if (report.inconclusive) {
+    return `Fusion${pr} en attente : page à recontrôler, le contrôle n'a pas pu aboutir (rien ne prouve que la page soit cassée) : ${preview}${more}.`;
+  }
   const plural = count > 1 ? "s" : "";
   return `Fusion${pr} bloquée par ${count} problème${plural} technique${plural} ouvert${plural} : ${preview}${more}.`;
 }

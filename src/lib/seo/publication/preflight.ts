@@ -634,7 +634,7 @@ export async function runPagePreflight(
         {
           message: timedOut
             ? `La page n'a pas répondu dans le délai imparti (${Math.round(mainTimeoutMs / 1000)} s) : à revérifier.`
-            : `Impossible de récupérer la page (${describeFetchError(mainError)}).`,
+            : `Impossible de récupérer la page (${describeFetchError(mainError)})${TRANSIENT_ERROR_CODES.has(code) ? " : à revérifier" : ""}.`,
           details: { timedOut, reason: code },
           ...(TRANSIENT_ERROR_CODES.has(code) ? { inconclusive: true as const } : {}),
         },

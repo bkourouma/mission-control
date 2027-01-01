@@ -1147,4 +1147,58 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     expect(fns.mergePullRequest).not.toHaveBeenCalled();
     expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
   });
+
+  it("audit de plus de 14 jours : ne bloque plus seul la fusion, jugé à l'horloge du passage", async () => {
+    const site = await mkSite();
+    const { audit } = await seedAuditIssue(site.id, "https://exemple.com/tarifs", "title-missing", "ERROR");
+    const reco = await mkReco(site.id, 14, { source: "IDEA", pageUrl: "https://exemple.com/tarifs", integrationState: "PREVIEW_READY" });
+    const { port } = makePort();
+    const assess = () => f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect((await assess()).ok).toBe(false);
+
+    const old = new Date(NOW.getTime() - 15 * 86_400_000);
+    await db.prisma.siteAudit.update({ where: { id: audit.id }, data: { startedAt: old, finishedAt: old } });
+    expect((await assess()).ok).toBe(true);
+  });
+
+  it("PR née d'une alerte : débloquée par sa prévisualisation verte ; celle d'une autre alerte reste bloquée", async () => {
+    const site = await mkSite();
+    const pageUrl = "https://exemple.com/tarifs";
+    const mkAlert = (kind: string, subject: string) =>
+      db.prisma.seoAlert.create({
+        data: { siteId: site.id, kind, dedupKey: `k-${kind}`, subject, title: `Alerte ${kind}`, detail: JSON.stringify({ page: pageUrl, after: 404 }), status: "OPEN" },
+      });
+    const { port } = makePort();
+    let pr = 20;
+    const assess = async (sourceRef: string, integrationState: string | null) => {
+      const reco = await mkReco(site.id, ++pr, { source: "ALERT", sourceRef, pageUrl, integrationState });
+      return (await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port })).ok;
+    };
+
+    const down = await mkAlert("page_error", pageUrl);
+    expect(await assess(down.id, "PREVIEW_READY")).toBe(true);
+    expect(await assess(down.id, null)).toBe(false);
+    expect(await assess("alerte-inconnue", "PREVIEW_READY")).toBe(false);
+
+    const blocking = await mkAlert("new_blocking_issue", "canonical-to-noindex");
+    expect(await assess(blocking.id, "PREVIEW_READY")).toBe(false); // la page reste en erreur par ailleurs
+    await db.prisma.seoAlert.update({ where: { id: down.id }, data: { status: "RESOLVED" } });
+    expect(await assess(blocking.id, "PREVIEW_READY")).toBe(true);
+  });
+
+  it("contrôle non abouti : le message demande de recontrôler, sans parler de page cassée", async () => {
+    const { formatPublicationBlockersMessage } = await import("@/lib/seo/publication/recommendation-gate");
+    const message = formatPublicationBlockersMessage(
+      {
+        blocked: true,
+        inconclusive: true,
+        blockers: [{ source: "preflight", severity: "error", code: "http_status", message: "Le site n'a pas répondu.", inconclusive: true }],
+        warnings: [],
+        resolvedByPr: [],
+      },
+      7,
+    );
+    expect(message).toMatch(/^Fusion de la PR n°7 en attente : page à recontrôler/);
+    expect(message).not.toMatch(/bloquée/);
+  });
 });

@@ -14,7 +14,8 @@ export const BLOCKER_SOURCE_LABELS: Record<BlockerSource, string> = {
 
 export const RESOLVED_BY_PR_LABEL = "Corrigé par cette PR — validé sur la prévisualisation";
 
-export type PublicationGateTone = "blocked" | "warning" | "resolved" | "none";
+/** `recheck` : la fusion attend, mais seulement parce que le contrôle n'a pas pu aboutir (site injoignable). */
+export type PublicationGateTone = "blocked" | "recheck" | "warning" | "resolved" | "none";
 
 export interface PublicationGateViewModel {
   tone: PublicationGateTone;
@@ -25,6 +26,8 @@ export interface PublicationGateViewModel {
   warnings: BlockerItem[];
   resolvedByPr: BlockerItem[];
   resolvedNote: string | null;
+  /** Date et âge de l'audit sur lequel reposent les constats affichés ; null s'ils n'en viennent pas. */
+  auditNote: string | null;
 }
 
 export interface PublicationGateCarrier {
@@ -61,9 +64,31 @@ export function extractPublicationGateReport(
   };
 }
 
+/** Jour d'une date ISO au format français (UTC), ou null si elle est illisible. */
+function jourFr(iso: string): string | null {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
+}
+
+function buildAuditNote(report: PublicationBlockersReport): string | null {
+  const { audit } = report;
+  const jour = audit ? jourFr(audit.date) : null;
+  if (!audit || !jour) return null;
+  const items = [...(report.blockers ?? []), ...(report.warnings ?? []), ...(report.resolvedByPr ?? [])];
+  const fromAudit = items.some(
+    (i) => i.source === "audit_issue" || i.source === "structured_issue" || i.code.startsWith("new_blocking_issue"),
+  );
+  if (!fromAudit) return null;
+  const age = audit.ageDays === 0 ? "aujourd'hui" : audit.ageDays === 1 ? "hier" : `il y a ${audit.ageDays} jours`;
+  return audit.stale
+    ? `Dernier audit du site : ${jour} (${age}). Il est trop ancien pour bloquer la fusion : relancez un audit pour confirmer ces constats.`
+    : `Dernier audit du site : ${jour} (${age}).`;
+}
+
 /**
  * Transforme un `PublicationBlockersReport` en modèle de vue pour `PublicationGateBanner` :
  * - `blocked` (rouge, `role="alert"`) si `blocked === true` ou au moins un bloqueur ;
+ * - `recheck` (ambre, `role="status"`) si la fusion attend un contrôle qui n'a pas pu aboutir : ce n'est pas une page cassée ;
  * - `warning` (ambre, `role="status"`) si avertissements sans blocage ;
  * - `resolved` (vert rassurant, `role="status"`) si au moins un problème prod est corrigé par cette PR ;
  * - `none` sinon (rien à afficher).
@@ -81,6 +106,7 @@ export function buildPublicationGateView(
       warnings: [],
       resolvedByPr: [],
       resolvedNote: null,
+      auditNote: null,
     };
   }
 
@@ -89,6 +115,21 @@ export function buildPublicationGateView(
   const resolvedByPr = report.resolvedByPr ?? [];
   const isBlocked = report.blocked || blockers.length > 0;
   const resolvedNote = resolvedByPr.length > 0 ? RESOLVED_BY_PR_LABEL : null;
+  const auditNote = buildAuditNote(report);
+
+  if (isBlocked && report.inconclusive) {
+    return {
+      tone: "recheck",
+      role: "status",
+      title: "Fusion en attente : page à recontrôler",
+      summary: "Le contrôle n'a pas pu aboutir (site injoignable ou accès refusé). Rien ne prouve que la page soit cassée.",
+      blockers,
+      warnings,
+      resolvedByPr,
+      resolvedNote,
+      auditNote,
+    };
+  }
 
   if (isBlocked) {
     const count = blockers.length;
@@ -107,6 +148,7 @@ export function buildPublicationGateView(
       warnings,
       resolvedByPr,
       resolvedNote,
+      auditNote,
     };
   }
 
@@ -125,6 +167,7 @@ export function buildPublicationGateView(
       warnings,
       resolvedByPr,
       resolvedNote,
+      auditNote,
     };
   }
 
@@ -143,6 +186,7 @@ export function buildPublicationGateView(
       warnings: [],
       resolvedByPr,
       resolvedNote,
+      auditNote,
     };
   }
 
@@ -155,5 +199,6 @@ export function buildPublicationGateView(
     warnings: [],
     resolvedByPr: [],
     resolvedNote: null,
+    auditNote: null,
   };
 }

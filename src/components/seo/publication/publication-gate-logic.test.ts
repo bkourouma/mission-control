@@ -98,6 +98,40 @@ describe("publication-gate-logic", () => {
     expect(rendered).toContain("Meta description absente");
   });
 
+  it("audit ancien : affiche sa date et son âge, et dit qu'il ne bloque plus ; récent : date seule", () => {
+    const warning = item({ severity: "warning", message: "Titres absents : relevé le 16/12/2026" });
+    const base: PublicationBlockersReport = { blocked: false, blockers: [], warnings: [warning], resolvedByPr: [] };
+    const date = "2026-12-16T12:00:00.000Z";
+    for (const compact of [false, true]) {
+      const stale = html({ ...base, audit: { date, ageDays: 15, stale: true } }, compact);
+      expect(stale).toContain("Dernier audit du site : 16/12/2026 (il y a 15 jours). Il est trop ancien pour bloquer la fusion");
+      expect(stale).toContain("relevé le 16/12/2026");
+    }
+    const fresh = html({ ...base, audit: { date, ageDays: 0, stale: false } });
+    expect(fresh).toContain("Dernier audit du site : 16/12/2026 (aujourd'hui).");
+    expect(fresh).not.toContain("trop ancien");
+    // Aucun constat tiré de l'audit, ou aucun audit : pas de mention.
+    const other = item({ source: "seo_alert", code: "page_error" });
+    expect(html({ ...base, warnings: [other], audit: { date, ageDays: 15, stale: true } })).not.toContain("Dernier audit");
+    expect(html(base)).not.toContain("Dernier audit");
+  });
+
+  it("contrôle non abouti : « à recontrôler » en ambre, jamais « bloquée » ni page cassée", () => {
+    const rendered = html({
+      blocked: true,
+      inconclusive: true,
+      blockers: [item({ source: "preflight", code: "http_status", message: "Le site n'a pas répondu", inconclusive: true })],
+      warnings: [item({ severity: "warning" })],
+      resolvedByPr: [],
+    });
+    expect(rendered).toContain('data-publication-gate="recheck"');
+    expect(rendered).toContain('role="status"');
+    expect(rendered).toContain("page à recontrôler");
+    expect(rendered).toContain("Le site n'a pas répondu");
+    expect(rendered).toContain("1 avertissement complémentaire");
+    expect(rendered).not.toContain("Fusion bloquée");
+  });
+
   it("affiche la mention rassurante quand la PR corrige un problème prod validé sur la prévisualisation", () => {
     const report: PublicationBlockersReport = {
       blocked: false,

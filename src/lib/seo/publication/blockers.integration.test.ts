@@ -438,7 +438,7 @@ describe("evaluatePublicationBlockers (SQLite)", () => {
     expect(limit.warnings).toHaveLength(3);
     for (const w of limit.warnings) {
       expect(w).toMatchObject({ severity: "warning", observedAt: "2026-12-16T12:00:00.000Z" });
-      expect(w.message).toMatch(/2026-12-16.*revérifier/);
+      expect(w.message).toMatch(/relevé le 16\/12\/2026, il y a plus de 14 jours, à revérifier/);
     }
 
     const fresh = await evaluate(site.id, { now: new Date("2026-12-30T12:00:00.000Z") }); // 14 jours juste

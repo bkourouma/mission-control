@@ -312,7 +312,8 @@ describe("GET /recommandations/[id]", () => {
 
   it("expose publicationGate / publicationBlockers / publicationWarnings sur READY_TO_MERGE et détail PR CODE (jamais WordPress)", async () => {
     const audit = await db.prisma.siteAudit.create({
-      data: { siteId: seed.alpha, status: "SUCCESS", trigger: "MANUAL", startedAt: T(15), finishedAt: T(15) },
+      // Récent par rapport à l'horloge réelle : au-delà de 14 jours, un constat d'audit ne bloque plus.
+      data: { siteId: seed.alpha, status: "SUCCESS", trigger: "MANUAL", startedAt: new Date(), finishedAt: new Date() },
     });
     const page = await db.prisma.auditPage.create({
       data: { auditId: audit.id, url: "https://alpha.test/tarifs", statusCode: 200 },
@@ -335,6 +336,7 @@ describe("GET /recommandations/[id]", () => {
     const { body } = await list("status=READY_TO_MERGE");
     const codeItem = body.items.find((i) => i.id === seed.ids.a2)!;
     expect(codeItem.publicationGate?.blocked).toBe(true);
+    expect(codeItem.publicationGate?.audit).toMatchObject({ ageDays: 0, stale: false });
     expect(codeItem.publicationBlockers?.map((b) => b.code)).toEqual(["title-missing"]);
     expect(codeItem.publicationWarnings?.map((w) => w.code)).toEqual(["description-missing"]);
 

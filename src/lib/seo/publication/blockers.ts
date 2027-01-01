@@ -334,11 +334,11 @@ export async function evaluatePublicationBlockers(
         });
       }
     } else if (stale) {
-      const date = item.observedAt ? ` du ${item.observedAt.slice(0, 10)}` : "";
+      const date = item.observedAt ? ` le ${item.observedAt.slice(0, 10).split("-").reverse().join("/")}` : "";
       pushUnique(warnings, {
         ...item,
         severity: "warning",
-        message: `${item.message.replace(/\.$/, "")} : constat${date}, de plus de ${STALE_AUDIT_DAYS} jours, à revérifier.`,
+        message: `${item.message.replace(/\.$/, "")} : relevé${date}, il y a plus de ${STALE_AUDIT_DAYS} jours, à revérifier.`,
       });
     } else {
       pushUnique(blockers, item);

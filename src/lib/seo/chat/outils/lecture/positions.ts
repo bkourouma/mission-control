@@ -19,6 +19,7 @@
  *   à ce lieu sont évaluées pour les baisses à confirmer (sinon toutes, comme le repli des alertes) ;
  * - quand le plafond de lecture est atteint, ce sont les semaines les plus ANCIENNES qui sautent (`releves.tronque`).
  */
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import { z } from "zod";
 import { assessDecline, leftTop10, lostAtLeast, type RankPair } from "@/lib/seo/alerts/rank-rules";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -86,6 +87,9 @@ interface Releve {
   checkedAt: Date;
   position: number | null;
   url: string | null;
+  status: string;
+  confirmStatus: string;
+  depthRead: number | null;
 }
 
 interface Serie {
@@ -129,7 +133,7 @@ async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, mots
   let tronque = false;
   for (let i = 0; i < motsCles.length; i += MOTS_CLES_ID_PAR_REQUETE) {
     const ids = motsCles.slice(i, i + MOTS_CLES_ID_PAR_REQUETE).map((m) => m.id);
-    // Semaine courante par appareil : relevés écartés compris (comme `loadRankData`).
+    // Semaine courante par appareil : relevés écartés et en échec compris, pour que la série soit dite en retard.
     const maxima = await prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId, keywordId: { in: ids } }, _max: { weekStart: true } });
     for (const m of maxima) {
       if (!estAppareil(m.device) || !m._max.weekStart) continue;
@@ -147,14 +151,15 @@ async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, mots
         keywordId: { in: ids },
         weekStart: { gte: depuisSemaine },
         ...(appareil ? { device: appareil } : {}),
+        ...READABLE_CHECK,
         NOT: { position: null, results: { in: ["", "[]"] } },
       },
-      select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true },
+      select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true, status: true, confirmStatus: true, depthRead: true },
       orderBy: [{ weekStart: "desc" }, { checkedAt: "desc" }],
       take: reste + 1,
     });
     if (lignes.length > reste) tronque = true;
-    for (const l of lignes.slice(0, reste)) if (estAppareil(l.device)) sortie.push({ ...l, device: l.device });
+    for (const l of lignes.slice(0, reste)) if (estAppareil(l.device) && measureCheck(l) !== "unknown") sortie.push({ ...l, device: l.device });
   }
   // Ordre chronologique pour le calcul (à semaine égale, le relevé le plus récent en dernier : il l'emporte dans `construireSeries`).
   sortie.sort((a, b) => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : a.checkedAt.getTime() - b.checkedAt.getTime()));
@@ -311,7 +316,7 @@ function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, 
     positionDepart: ev.depart,
     evolutionPlaces: ev.places,
     tendance: ev.tendance,
-    ...(aConfirmer.has(serie) ? { aConfirmer: true as const } : {}),
+    ...(aConfirmer.has(serie) || (actuel.status === "SUSPECT" && actuel.confirmStatus !== "CONFIRMED") ? { aConfirmer: true as const } : {}),
   };
 }
 

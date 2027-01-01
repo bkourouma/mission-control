@@ -65,6 +65,7 @@ export type VisibilityBlock =
       observedAveragePosition?: number | null;
       /** Nombre de mots-clés non classés / hors top 100. */
       unrankedCount?: number;
+      excludedCount?: number;
       /** Trafic estimé mensuel (visites) ; null si inconnu. */
       estimatedTraffic: number | null;
       /** Part de visibilité semaine par semaine (12 semaines au plus), du plus ancien au plus récent. */

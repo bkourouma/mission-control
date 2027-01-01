@@ -70,6 +70,7 @@ export function planEditorialAction(input: EditorialOpportunity): {
     reason: "Demande ou lacune de couverture insuffisamment documentée",
   };
 }
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { getValidatedBusinessFacts } from "./connaissances";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -124,7 +125,7 @@ export async function getEditorialDecision(
       }),
       prisma.seoRankCheck.findMany({
         where: {
-          siteId,
+          siteId, ...READABLE_CHECK,
           keyword: { query: keyword },
           checkedAt: {
             gte: new Date(now.getTime() - 14 * 86400_000),

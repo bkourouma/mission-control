@@ -1,3 +1,4 @@
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import { z } from "zod";
 import type { Prisma, SeoKeyword } from "@/generated/prisma/client";
 import { readMaxKeywordsPerSite } from "@/lib/dataforseo/caps";
@@ -345,7 +346,7 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
     prisma.seoKeyword.groupBy({ by: ["status"], where: { seoSiteId: siteId }, _count: { _all: true } }),
     countOrphanKeywords(),
     countAttachableOrphans(site),
-    prisma.seoRankCheck.findFirst({ where: { siteId }, orderBy: { weekStart: "desc" }, select: { weekStart: true } }),
+    prisma.seoRankCheck.findFirst({ where: { siteId, ...READABLE_CHECK }, orderBy: { weekStart: "desc" }, select: { weekStart: true } }),
   ]);
   const keywords = tag ? rows.filter((r) => parseTags(r.tags).includes(tag)) : rows;
 
@@ -361,11 +362,11 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
   const metricByKey = new Map(metricRows.map((m) => [`${m.query}|${m.locationCode}|${m.languageCode}`, m]));
 
   // Dernière semaine relevée du site : lignes légères (jamais la colonne `results`).
-  const ranks = new Map<string, { locationCode: number; device: string; position: number | null }[]>();
+  const ranks = new Map<string, { locationCode: number; device: string; position: number | null; status: string; depthRead: number | null }[]>();
   if (lastWeek) {
     const checks = await prisma.seoRankCheck.findMany({
-      where: { siteId, weekStart: lastWeek.weekStart },
-      select: { keywordId: true, device: true, locationCode: true, position: true },
+      where: { siteId, weekStart: lastWeek.weekStart, ...READABLE_CHECK },
+      select: { keywordId: true, device: true, locationCode: true, position: true, status: true, depthRead: true },
     });
     for (const c of checks) {
       const list = ranks.get(c.keywordId) ?? [];
@@ -376,7 +377,8 @@ export async function listSiteKeywords(siteId: string, filter: { status?: Keywor
   const rankFor = (keywordId: string, device: RankDevice, locationCode: number | undefined): number | null | undefined => {
     const list = (ranks.get(keywordId) ?? []).filter((c) => c.device === device);
     const hit = list.find((c) => c.locationCode === locationCode) ?? list[0];
-    return hit ? hit.position : undefined;
+    // Non mesuré : « pas relevé », jamais « hors top 100 ».
+    return hit && measureCheck(hit) !== "unknown" ? hit.position : undefined;
   };
 
   const dtos = keywords.map((k): SiteKeywordDto => {

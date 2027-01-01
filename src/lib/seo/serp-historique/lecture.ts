@@ -1,3 +1,4 @@
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { RANK_DEVICES, weekStartOf, type RankDevice } from "@/lib/seo/rank-types";
@@ -89,7 +90,7 @@ export async function lireTop10MotCle(opts: OptionsLectureTop10): Promise<Lectur
       select: { checkedAt: true, appareil: true, codeLieu: true, ownPosition: true, ownUrl: true, blocs: true, results: true },
     }),
     prisma.seoRankCheck.findMany({
-      where: { keywordId: motCle.id, source: "dataforseo", checkedAt: fenetre, ...(appareil ? { device: appareil } : {}) },
+      where: { keywordId: motCle.id, source: "dataforseo", ...READABLE_CHECK, checkedAt: fenetre, ...(appareil ? { device: appareil } : {}) },
       orderBy: { checkedAt: "desc" },
       take: MAX_RELEVES_TOP10,
       select: { checkedAt: true, device: true, locationCode: true, position: true, url: true, features: true, featureHolders: true, results: true },

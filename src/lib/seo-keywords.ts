@@ -1,3 +1,4 @@
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import type { Prisma, SeoKeyword, SerpCheck } from "@/generated/prisma/client";
 import type { SiteInfo } from "@/lib/analytics";
 import { isDataForSeoConfigured } from "@/lib/dataforseo/config";
@@ -108,8 +109,8 @@ async function loadRankChecks(site: SiteRef, keywords: readonly SeoKeyword[], de
   if (!keywords.length) return out;
   const wanted = new Map(keywords.map((k) => [k.id, resolveKeywordPlace(k, site)?.locationCode ?? null]));
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId: site.id, keywordId: { in: [...wanted.keys()] }, device: { in: [...devices] }, weekStart: { gte: weekStartOf(new Date(now - HISTORY * 7 * 86_400_000)) } },
-    select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true, results: true },
+    where: { siteId: site.id, keywordId: { in: [...wanted.keys()] }, device: { in: [...devices] }, weekStart: { gte: weekStartOf(new Date(now - HISTORY * 7 * 86_400_000)) }, ...READABLE_CHECK },
+    select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true, results: true, status: true, depthRead: true },
     orderBy: { checkedAt: "desc" },
   });
   // Une seule ligne par (mot-clé, appareil, semaine) : le lieu du mot-clé l'emporte sur un lieu inconnu.
@@ -117,6 +118,7 @@ async function loadRankChecks(site: SiteRef, keywords: readonly SeoKeyword[], de
   for (const r of rows) {
     const code = wanted.get(r.keywordId);
     if (r.locationCode !== code && r.locationCode !== UNKNOWN_LOCATION_CODE) continue;
+    if (measureCheck(r) === "unknown") continue;
     const key = `${r.keywordId}|${r.device}|${r.weekStart}`;
     const cur = kept.get(key);
     if (!cur || (cur.locationCode === UNKNOWN_LOCATION_CODE && r.locationCode === code)) kept.set(key, r);

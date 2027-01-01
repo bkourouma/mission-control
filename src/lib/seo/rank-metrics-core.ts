@@ -15,6 +15,7 @@
  *   (`demand`, voir `RankDataset.demand`), sinon aucune (le mot-clé ne compte pas dans le trafic). Les POIDS de visibilité et de part
  *   de voix restent fondés sur le seul volume (`keywordWeights`, inchangé).
  */
+import { CONFIRM_WAIT_MS, isFullDepth } from "@/lib/seo/rank-measure";
 import { daysBetween, shiftDays } from "@/lib/seo/period";
 import { ctrAt, type CtrFn } from "@/lib/seo/rank-ctr";
 import { rankedAverage } from "@/lib/seo/rank-metrics-average";
@@ -61,6 +62,26 @@ export interface IndicatorInput {
   volume: number | null;
   /** Demande mensuelle d'après les impressions Google, utilisée seulement si le volume est inconnu (trafic estimé). Absent = aucune. */
   demand?: number | null;
+  /** Vrai : absence non établie (`isExcludedRankPoint`), le mot-clé n'entre dans aucun chiffre. */
+  excluded?: boolean;
+}
+
+/** Relevé sans rang dont l'absence n'est pas établie (inconnue ou faible) : ni 100, ni « disparu ». Un rang trouvé compte toujours. */
+export function isExcludedRankPoint(point: Pick<RankPoint, "position" | "measure" | "weak">): boolean {
+  return point.position === null && (point.measure === "unknown" || point.weak === true);
+}
+
+/** Libellé d'un relevé incertain ; undefined pour un relevé sûr. `asOf` : instant de la lecture (ISO). */
+export function positionNoteOf(point: Pick<RankPoint, "position" | "measure" | "weak" | "status" | "confirmStatus" | "depthRead" | "checkedAt">, asOf: string): string | undefined {
+  const excluded = isExcludedRankPoint(point);
+  const suspect = point.status === "SUSPECT" && point.confirmStatus !== "CONFIRMED";
+  if (!excluded && !suspect) return undefined;
+  const recent = !point.checkedAt || Date.parse(asOf) - Date.parse(point.checkedAt) < CONFIRM_WAIT_MS;
+  if (point.confirmStatus === "PENDING" && recent) return "À confirmer";
+  if (point.position === null && !isFullDepth(point.depthRead)) {
+    return `Non mesuré au-delà du rang ${point.depthRead}`;
+  }
+  return "Non confirmé";
 }
 
 /** Fenêtre (jours de données Search Console) des impressions qui servent de demande, et longueur moyenne d'un mois. */
@@ -116,8 +137,11 @@ export function emptyIndicators(): RankIndicators {
  * reste null. `ctrOf` : courbe de taux de clic (défaut : courbe standard).
  */
 export function computeIndicators(rows: readonly IndicatorInput[], ctrOf: CtrFn = ctrAt): RankIndicators {
+  const excludedCount = rows.filter((r) => r.excluded).length;
+  if (excludedCount > 0) rows = rows.filter((r) => !r.excluded);
+  const excludedField = excludedCount > 0 ? { excludedCount } : {};
   const checked = rows.length;
-  if (checked === 0) return emptyIndicators();
+  if (checked === 0) return { ...emptyIndicators(), ...excludedField };
   const weights = keywordWeights(rows);
   let weightSum = 0;
   let weightedCtr = 0;
@@ -150,6 +174,7 @@ export function computeIndicators(rows: readonly IndicatorInput[], ctrOf: CtrFn 
     ranked,
     top3,
     top10,
+    ...excludedField,
   };
 }
 
@@ -252,13 +277,16 @@ export function selectLatest(idx: RankIndex, endWeek: IsoDay | null, lowerWeek: 
     if (i < 0) continue;
     const point = pts[i];
     if (lowerWeek !== null && point.weekStart < lowerWeek) continue;
-    out.push({ keyword, point, previous: i > 0 ? pts[i - 1] : null, volume: idx.volumeOf(keyword.id), demand: idx.demandOf(keyword.id) });
+    // Un relevé sans absence établie ne sert jamais de référence.
+    let j = i - 1;
+    while (j >= 0 && isExcludedRankPoint(pts[j])) j--;
+    out.push({ keyword, point, previous: j >= 0 ? pts[j] : null, volume: idx.volumeOf(keyword.id), demand: idx.demandOf(keyword.id) });
   }
   return out;
 }
 
 export const toIndicatorInputs = (sel: readonly Selected[]): IndicatorInput[] =>
-  sel.map((s) => ({ position: s.point.position, volume: s.volume, demand: s.demand ?? null }));
+  sel.map((s) => ({ position: s.point.position, volume: s.volume, demand: s.demand ?? null, ...(isExcludedRankPoint(s.point) ? { excluded: true } : {}) }));
 
 /** Options des séries : courbe de taux de clic (défaut standard) et demande d'après les impressions (défaut : aucune). */
 export interface SeriesOptions {
@@ -268,7 +296,7 @@ export interface SeriesOptions {
 
 /** Indicateurs de chaque semaine présente dans `points` (les relevés `ERREUR` sont exclus ; chaque semaine ne compte que les mots-clés relevés cette semaine-là). */
 export function weeklySeries(
-  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position" | "status">[],
+  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position" | "status" | "measure" | "weak">[],
   volumeOf: (keywordId: string) => number | null,
   options: SeriesOptions = {},
 ): WeeklyIndicators[] {
@@ -276,7 +304,7 @@ export function weeklySeries(
   const byWeek = new Map<IsoDay, IndicatorInput[]>();
   for (const p of points) {
     if (!isUsableRankPoint(p)) continue;
-    const row: IndicatorInput = { position: p.position, volume: volumeOf(p.keywordId), demand: options.demandOf?.(p.keywordId) ?? null };
+    const row: IndicatorInput = { position: p.position, volume: volumeOf(p.keywordId), demand: options.demandOf?.(p.keywordId) ?? null, ...(isExcludedRankPoint(p) ? { excluded: true } : {}) };
     const list = byWeek.get(p.weekStart);
     if (list) list.push(row);
     else byWeek.set(p.weekStart, [row]);
@@ -307,10 +335,11 @@ export function classifyMove(hasPrevious: boolean, previous: number | null, curr
 export function moveOf(sel: Selected, ctrOf: CtrFn = ctrAt): KeywordMove {
   const position = sel.point.position;
   const previousPosition = sel.previous ? sel.previous.position : null;
-  const kind = classifyMove(sel.previous !== null, previousPosition, position);
+  const excluded = isExcludedRankPoint(sel.point);
+  const kind = excluded ? "same" : classifyMove(sel.previous !== null, previousPosition, position);
   const places = position !== null && previousPosition !== null ? previousPosition - position : null;
   const demand = demandOf(sel.volume, sel.demand);
-  const trafficImpact = kind === "new" || demand === null ? null : Math.round(demand * (ctrOf(position) - ctrOf(previousPosition)));
+  const trafficImpact = excluded || kind === "new" || demand === null ? null : Math.round(demand * (ctrOf(position) - ctrOf(previousPosition)));
   return {
     keywordId: sel.keyword.id,
     query: sel.keyword.query,
@@ -379,7 +408,7 @@ export function computeVariation(idx: RankIndex, endWeek: IsoDay | null, days: 7
   for (const [id, pts] of idx.byKeyword) {
     const a = pts.find((p) => p.weekStart === endWeek);
     const b = pts.find((p) => p.weekStart === ref);
-    if (!a || !b) continue;
+    if (!a || !b || isExcludedRankPoint(a) || isExcludedRankPoint(b)) continue;
     const volume = idx.volumeOf(id);
     const demand = idx.demandOf(id);
     now.push({ position: a.position, volume, demand });

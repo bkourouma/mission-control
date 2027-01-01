@@ -149,6 +149,18 @@ describe("validatePreflightTargetUrl", () => {
     expect(validatePreflightTargetUrl(SITE, "https://user:pass@exemple.test/guide").ok).toBe(false);
     expect(validatePreflightTargetUrl(SITE, "https://exemple.test:8443/guide").ok).toBe(false);
     expect(validatePreflightTargetUrl({ domain: "127.0.0.1" }, "http://127.0.0.1/guide").ok).toBe(false);
+    // allowNonStandardPort seul ne doit jamais désactiver le blocage des IP privées.
+    expect(
+      validatePreflightTargetUrl({ domain: "127.0.0.1" }, "http://127.0.0.1:4321/guide", {
+        allowNonStandardPort: true,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validatePreflightTargetUrl({ domain: "127.0.0.1" }, "http://127.0.0.1:4321/guide", {
+        allowNonStandardPort: true,
+        allowPrivateAddress: true,
+      }).ok,
+    ).toBe(true);
   });
 });
 
@@ -344,6 +356,26 @@ describe("runPagePreflight — indexabilité (noindex meta, X-Robots-Tag, canoni
     expect(rWarn.passed).toBe(true);
     expect(checkOf(rWarn, "canonical")).toMatchObject({ status: "warn", details: { reason: "points_elsewhere" } });
     expect(rWarn.summary.warnings).toBe(1);
+
+    // Cible qui redirige hors domaine sans renseigner leftDomain (finalUrl externe) => error
+    const fCrossDomain = createMockFetcher({
+      "https://exemple.test/guide": { status: 200, body: htmlPage({ canonical: "https://exemple.test/redir" }) },
+      "https://exemple.test/redir": {
+        status: 200,
+        finalUrl: "https://externe.org/cible",
+        leftDomain: null,
+        body: htmlPage({ canonical: "https://externe.org/cible" }),
+      },
+    });
+    const rCrossDomain = await runPagePreflight(SITE, "https://exemple.test/guide", {
+      fetcher: fCrossDomain.fetcher,
+      sitemapUrls: ["https://exemple.test/guide"],
+    });
+    expect(rCrossDomain.passed).toBe(false);
+    expect(checkOf(rCrossDomain, "canonical")).toMatchObject({
+      status: "error",
+      details: { reason: "target_out_of_domain" },
+    });
   });
 });
 
@@ -659,6 +691,35 @@ describe("runPagePreflight — timeout global", () => {
     expect(checkOf(report, "internal_links")).toMatchObject({
       status: "error",
       details: { timedOut: true },
+    });
+  });
+
+  it("remonte error + timedOut + truncated si un sitemap enfant expire après lecture d'un sitemap_index.xml", async () => {
+    const { fetcher } = createMockFetcher({
+      "https://exemple.test/guide": { status: 200, body: htmlPage() },
+      "https://exemple.test/robots.txt": { status: 404, headers: { "content-type": "text/plain" }, body: "" },
+      "https://exemple.test/sitemap.xml": {
+        status: 200,
+        headers: { "content-type": "application/xml" },
+        body: `<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://exemple.test/sitemap-enfant.xml</loc></sitemap></sitemapindex>`,
+      },
+      "https://exemple.test/sitemap-enfant.xml": async () => new Promise<MockSpec>(() => {}),
+    });
+
+    const started = Date.now();
+    const report = await runPagePreflight(SITE, "https://exemple.test/guide", {
+      fetcher,
+      timeoutMs: 80,
+      allowNewPageNotYetInSitemap: true,
+    });
+    const elapsed = Date.now() - started;
+
+    expect(elapsed).toBeLessThan(1500);
+    expect(report.passed).toBe(false);
+    expect(report.truncated).toBe(true);
+    expect(checkOf(report, "sitemap")).toMatchObject({
+      status: "error",
+      details: { timedOut: true, truncated: true },
     });
   });
 });

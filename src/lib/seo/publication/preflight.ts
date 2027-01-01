@@ -163,7 +163,7 @@ export function validatePreflightTargetUrl(
 
   const bareHost = parsed.hostname.replace(/^\[|\]$/g, "");
   if (!bareHost) return { ok: false, reason: "Nom d'hôte absent de l'URL." };
-  if (!opts.allowPrivateAddress && !opts.allowNonStandardPort) {
+  if (!opts.allowPrivateAddress) {
     // Bloque les IP littérales non publiques dès la validation d'entrée (complète le garde DNS).
     if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(bareHost) || bareHost.includes(":")) {
       if (isBlockedAddress(bareHost)) {
@@ -487,7 +487,7 @@ export async function runPagePreflight(
   ): Promise<FollowResult> {
     if (opts.fetcher) {
       const wrapped = wrapWithDeadline(opts.fetcher);
-      return wrapped.fetchFollow({ url: rawUrl, ...req }, { maxHops });
+      return wrapped.fetchFollow({ ...req, url: rawUrl }, { maxHops });
     }
 
     const totalChain: FollowResult["chain"] = [];
@@ -502,7 +502,7 @@ export async function runPagePreflight(
       visited.add(current);
       const hopsLeft = Math.max(0, maxHops - totalChain.length);
       const wrapped = wrapWithDeadline(getDefaultFetcherForHost(h));
-      const result = await wrapped.fetchFollow({ url: current, ...req }, { maxHops: hopsLeft });
+      const result = await wrapped.fetchFollow({ ...req, url: current }, { maxHops: hopsLeft });
       totalChain.push(...result.chain);
 
       if (result.leftDomain) {
@@ -811,12 +811,22 @@ export async function runPagePreflight(
           maxBytes: PREFLIGHT_HTML_MAX_BYTES,
         });
         const tStatus = targetFollow.response.status;
-        if (targetFollow.leftDomain || targetFollow.loop || targetFollow.tooManyRedirects) {
+        const tFinalHost = hostOfUrl(targetFollow.finalUrl);
+        const tLeftDomain =
+          targetFollow.leftDomain !== null || (tFinalHost !== null && !allowedHosts.has(tFinalHost));
+        if (tLeftDomain || targetFollow.loop || targetFollow.tooManyRedirects) {
           return {
             id: "canonical",
             status: "error",
-            message: "La cible de la balise canonique redirige de manière invalide.",
-            details: { reason: "target_redirect_error", canonical: clipUrl(canonicalHref), status: tStatus },
+            message: tLeftDomain
+              ? "La cible de la balise canonique redirige hors du domaine du site."
+              : "La cible de la balise canonique redirige de manière invalide.",
+            details: {
+              reason: tLeftDomain ? "target_out_of_domain" : "target_redirect_error",
+              canonical: clipUrl(canonicalHref),
+              status: tStatus,
+              ...(tLeftDomain ? { leftDomain: clipUrl(targetFollow.leftDomain ?? targetFollow.finalUrl) } : {}),
+            },
           };
         }
         if (tStatus !== 200) {
@@ -894,6 +904,7 @@ export async function runPagePreflight(
       }
 
       if (isAborted()) {
+        truncated = true;
         return {
           id: "sitemap",
           status: "error",
@@ -914,7 +925,8 @@ export async function runPagePreflight(
               return wrapWithDeadline(getDefaultFetcherForHost(h)).fetchOnce(req);
             },
             fetchFollow(req: FetchRequest, followOpts?: { maxHops?: number }): Promise<FollowResult> {
-              return fetchWithinAllowedHosts(req.url, req, followOpts?.maxHops ?? PREFLIGHT_MAX_REDIRECTS);
+              const { url, ...rest } = req;
+              return fetchWithinAllowedHosts(url, rest, followOpts?.maxHops ?? PREFLIGHT_MAX_REDIRECTS);
             },
             assertAllowed(url: string): Promise<void> {
               const h = hostOfUrl(url);
@@ -928,6 +940,7 @@ export async function runPagePreflight(
       try {
         const robots = await loadRobots(sitemapFetcher, originUrl);
         if (isAborted()) {
+          truncated = true;
           return {
             id: "sitemap",
             status: "error",
@@ -952,6 +965,7 @@ export async function runPagePreflight(
         const foundSitemaps = loaded.sitemaps.filter((s) => s.found);
         if (foundSitemaps.length === 0) {
           if (globalTimedOut || isAborted()) {
+            truncated = true;
             return {
               id: "sitemap",
               status: "error",
@@ -981,6 +995,20 @@ export async function runPagePreflight(
             break;
           }
         }
+        if (!present && (globalTimedOut || isAborted())) {
+          truncated = true;
+          return {
+            id: "sitemap",
+            status: "error",
+            message: "La vérification du sitemap a dépassé le délai global.",
+            details: {
+              timedOut: true,
+              sitemapsFound: foundSitemaps.length,
+              urlCount: loaded.urls.size,
+              truncated: true,
+            },
+          };
+        }
         return present
           ? {
               id: "sitemap",
@@ -1000,6 +1028,7 @@ export async function runPagePreflight(
             };
       } catch (err) {
         const timedOut = globalTimedOut || isTimeoutError(err);
+        if (timedOut) truncated = true;
         return {
           id: "sitemap",
           status: "error",

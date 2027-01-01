@@ -12,7 +12,7 @@
  *   derniers jours de données ramenés au mois). Une lecture qui échoue retombe sur la courbe standard / aucune demande : l'écran ne
  *   tombe jamais pour cela. `loadRankDataset` seul ne lit ni l'une ni l'autre (rapports, générateurs d'actions : chiffres inchangés).
  */
-import { isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
+import { isWeakCheck, measureCheck, isFullDepth } from "@/lib/seo/rank-measure";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
@@ -495,13 +495,13 @@ export async function loadCompetitorRanks(ctx: RankContext, keywordIds: readonly
   const wanted = new Set(keywordIds);
   const rows = await prisma.seoRankCheck.findMany({
     where: { siteId: ctx.site.id, status: { not: "ERREUR" }, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: { in: [...weeks] } },
-    select: { keywordId: true, weekStart: true, results: true },
+    select: { keywordId: true, weekStart: true, results: true, depthRead: true },
   });
   const out: CompetitorRanks[] = [];
   for (const row of rows) {
     if (!wanted.has(row.keywordId)) continue;
     const results = parseRankResults(row.results);
-    out.push({ keywordId: row.keywordId, weekStart: row.weekStart, ranks: bestRanksByDomain(results, domains), hasResults: results.length > 0 });
+    out.push({ keywordId: row.keywordId, weekStart: row.weekStart, ranks: bestRanksByDomain(results, domains), hasResults: results.length > 0, ...(isFullDepth(row.depthRead) ? {} : { depthRead: row.depthRead }) });
   }
   return out;
 }
@@ -743,6 +743,20 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
     const curve = curveForRankDevice(curvesBySite.get(siteId), device);
     const series = weeklySeries(points.map((p) => ({ keywordId: p.keywordId, weekStart: p.weekStart, position: p.position, ...reading(p, now) })), volumeOf, { ctr: curve ? ctrFromCurve(curve.points) : undefined, demandOf });
     const last = series[series.length - 1];
+    // Dernière semaine relevée sans aucun mot-clé mesuré : le dire, sans reprendre les chiffres d'une semaine antérieure.
+    const lastRead = points.filter((p) => p.status !== "ERREUR").reduce((max, p) => (p.weekStart > max ? p.weekStart : max), "");
+    if (lastRead !== "" && (!last || lastRead > last.week)) {
+      Object.assign(block, {
+        device,
+        lastWeek: lastRead,
+        excludedCount: new Set(points.filter((p) => p.weekStart === lastRead && p.status !== "ERREUR").map((p) => p.keywordId)).size,
+        sparkline: series
+          .slice(-BLOCK_SPARKLINE_WEEKS)
+          .map((w) => w.visibilityPct)
+          .filter((v): v is number => v !== null),
+      } satisfies Partial<SiteRankBlockData>);
+      continue;
+    }
     if (!last) {
       block.device = device;
       continue;

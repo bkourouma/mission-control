@@ -309,7 +309,11 @@ export function weeklySeries(
     if (list) list.push(row);
     else byWeek.set(p.weekStart, [row]);
   }
-  return [...byWeek.keys()].sort().map((week) => ({ week, ...computeIndicators(byWeek.get(week) ?? [], ctr) }));
+  // Une semaine sans aucun mot-clé mesuré n'a pas de valeurs : elle sort de la série (jamais des zéros).
+  return [...byWeek.keys()]
+    .sort()
+    .map((week) => ({ week, ...computeIndicators(byWeek.get(week) ?? [], ctr) }))
+    .filter((w) => w.checked > 0);
 }
 
 // ─────────────────────────────────────────────────────────────

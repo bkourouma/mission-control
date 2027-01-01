@@ -231,6 +231,11 @@ export function competitorPosition(row: OverviewRow, domain: string): number | n
   return row.competitorPositions[domain] ?? null;
 }
 
+/** Concurrent non trouvé sur une page tronquée : « Non mesuré au-delà du rang N » ; null sinon. */
+export function competitorNote(row: OverviewRow, domain: string): string | null {
+  return row.competitorNotes?.[domain] ?? null;
+}
+
 export function trackedCountLabel(tracked: number, max: number): string {
   return `${tracked} / ${max} mots-clés suivis`;
 }

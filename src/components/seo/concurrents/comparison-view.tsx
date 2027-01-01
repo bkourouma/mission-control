@@ -83,7 +83,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
           <KpiCard
             label="Position moyenne"
             value={formatPosition(cur?.averagePosition)}
-            hint={cur ? rankedBasisLabel({ ranked: cur.ranked, total: cur.keywords }) : undefined}
+            hint={cur ? rankedBasisLabel({ ranked: cur.ranked, total: cur.keywords, excluded: report.excludedCount }) : undefined}
             change={hasPrevious ? posGain : undefined}
             deltaMode="absolute"
             deltaAbsolute={hasPrevious ? posGain : undefined}

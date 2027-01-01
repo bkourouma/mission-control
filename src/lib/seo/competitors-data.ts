@@ -5,6 +5,7 @@
  * Performance : le JSON `results` pèse lourd ; on ne le charge jamais pour plusieurs semaines à la fois. Chaque semaine
  * est lue par UNE requête (colonnes minimales), agrégée, puis jetée.
  */
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { hostMatchesDomain, normalizeDomain } from "@/lib/dataforseo/domain";
 import { languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -87,7 +88,7 @@ async function loadSite(siteId: string): Promise<SiteScope | null> {
 
 /** Semaines (lundis) ayant des relevés pour cet appareil, ordre croissant. Lecture légère : aucune colonne lourde. */
 async function listWeeks(siteId: string, device: RankDevice): Promise<IsoDay[]> {
-  const rows = await prisma.seoRankCheck.groupBy({ by: ["weekStart"], where: { siteId, device } });
+  const rows = await prisma.seoRankCheck.groupBy({ by: ["weekStart"], where: { siteId, device, ...READABLE_CHECK } });
   return rows.map((r) => r.weekStart).sort();
 }
 
@@ -138,10 +139,12 @@ interface WeekCheck extends CheckInput {
  * Relevés d'une semaine pour un appareil : UNE requête, colonnes minimales, dédoublonnés par mot-clé (le plus récent),
  * requête jointe, volume résolu (lieu du relevé, ou lieu du site s'il est inconnu).
  */
-async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volumes: VolumeCache, withFeatures: boolean): Promise<WeekCheck[]> {
+async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volumes: VolumeCache, withFeatures: boolean, onExcluded?: (count: number) => void): Promise<WeekCheck[]> {
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId: site.id, device, weekStart: week },
+    where: { siteId: site.id, device, weekStart: week, ...READABLE_CHECK },
     select: {
+      status: true,
+      depthRead: true,
       keywordId: true,
       locationCode: true,
       languageCode: true,
@@ -155,7 +158,10 @@ async function loadWeek(site: SiteScope, device: RankDevice, week: IsoDay, volum
       keyword: { select: { query: true } },
     },
   });
-  const kept = dedupeByKeyword(rows);
+  const latestRows = dedupeByKeyword(rows);
+  // Absence du site non établie : le mot-clé sort des calculs, pour le site comme pour les concurrents.
+  const kept = latestRows.filter((r) => measureCheck(r) !== "unknown");
+  onExcluded?.(latestRows.length - kept.length);
   const siteLoc = site.locationCode ?? 0;
   const resolved = kept.map((r) => ({
     row: r,
@@ -187,7 +193,7 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
   if (!site) return null;
 
   const [grouped, trackedKeywords] = await Promise.all([
-    prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId } }),
+    prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId, ...READABLE_CHECK } }),
     // Mots-clés suivis du site : même définition que Positions (rattachés au site, statut TRACKED).
     prisma.seoKeyword.count({ where: { seoSiteId: siteId, status: "TRACKED" } }),
   ]);
@@ -199,7 +205,7 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
   const latest = devicesWithData.includes(device) ? ((await listWeeks(siteId, device)).at(-1) ?? null) : null;
   // Mots-clés (lignes SeoKeyword) relevés cette semaine : une ligne relevée à deux lieux (historique) compte une fois ; une requête
   // suivie dans deux lieux, ce sont deux mots-clés, comptés deux fois (chaque lieu suivi compte comme un mot-clé, comme dans Positions).
-  const keywordCount = latest ? (await prisma.seoRankCheck.groupBy({ by: ["keywordId"], where: { siteId, device, weekStart: latest } })).length : 0;
+  const keywordCount = latest ? (await prisma.seoRankCheck.groupBy({ by: ["keywordId"], where: { siteId, device, weekStart: latest, ...READABLE_CHECK } })).length : 0;
 
   return {
     site: {
@@ -258,11 +264,14 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
   const metricsByWeek = new Map<IsoDay, Map<string, DomainMetrics>>();
   let latestChecks: WeekCheck[] = [];
   let latestWeights = computeWeights([]);
+  let excludedCount = 0;
 
   // Une requête par semaine ; la semaine est agrégée puis jetée (seule la dernière garde ses éléments SERP).
   const toRead = [...new Set([...weeks, ...(previousWeek ? [previousWeek] : [])])].sort();
   for (const week of toRead) {
-    const checks = await loadWeek(site, opts.device, week, volumes, week === latestWeek);
+    const checks = await loadWeek(site, opts.device, week, volumes, week === latestWeek, (n) => {
+      if (week === latestWeek) excludedCount = n;
+    });
     const weights = computeWeights(checks);
     const perDomain = new Map<string, DomainMetrics>();
     for (const t of targets) perDomain.set(t.domain, metricsForDomain(checks, weights, t, ctr));
@@ -295,6 +304,7 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     latestWeek,
     previousWeek,
     keywordCount: latestChecks.length,
+    ...(excludedCount ? { excludedCount } : {}),
     volumeWeighted: latestWeights.volumeWeighted,
     keywordsWithVolume: latestWeights.keywordsWithVolume,
     rows,
@@ -419,7 +429,7 @@ export async function loadSerpGap(siteId: string, opts: { competitors: string[];
   // 400 si aucun concurrent ne reste (tous égaux au site ou à ses sous-domaines), avant toute lecture des relevés.
   const competitors = serpGapCompetitors(site.domain, opts.competitors);
 
-  const grouped = await prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId } });
+  const grouped = await prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId, ...READABLE_CHECK } });
   const present = new Set(grouped.map((g) => g.device));
   const devicesWithData = RANK_DEVICES.filter((d) => present.has(d));
   const requested: RankDevice = opts.device ?? "mobile";

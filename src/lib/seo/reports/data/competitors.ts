@@ -19,13 +19,13 @@
  */
 import { formatDayFr } from "@/lib/seo/period";
 import type { CtrFn } from "@/lib/seo/rank-ctr";
-import { computeIndicators, keywordWeights, round1, type Selected } from "@/lib/seo/rank-metrics-core";
+import { computeIndicators, isExcludedRankPoint, keywordWeights, round1, type Selected } from "@/lib/seo/rank-metrics-core";
 import { loadCompetitorRanks } from "@/lib/seo/rank-queries";
 import { shareOfVoicePct } from "@/lib/seo/rank-share-of-voice";
 import { NOT_RANKED_POSITION } from "@/lib/seo/rank-types";
 import { dataBlockTitle, periodLength, type BarBlock, type DataBlock, type DonutBlock, type LineBlock, type MetricBlock, type ReportPeriod, type TableBlock } from "../types";
 import { blockPeriods, changeOf, columnFor, emptyDataBlock, noDataNote } from "./helpers";
-import { alignPrevious, assembleGrouped, lastWeekIn, loadRankSource, mondaysIn, NO_WEEKLY_READING_NOTE, readingsAt, type GroupRow, type RankSource } from "./ranks";
+import { alignPrevious, assembleGrouped, excludedNote, lastWeekIn, loadRankSource, mondaysIn, NO_WEEKLY_READING_NOTE, readingsAt, type GroupRow, type RankSource } from "./ranks";
 import type { ResolveContext, ResolvedDataBlock, ResolvedLine, ResolvedMetric, ResolvedSeriesPoint } from "./types";
 
 const SOURCE_LABEL = "Concurrents";
@@ -47,6 +47,8 @@ interface CompWeek {
   known: boolean;
   /** Courbe de taux de clic des écrans Positions (calibrée du site si elle existe), la même pour le site et les concurrents. */
   ctr: CtrFn;
+  /** « 1 non mesuré, exclu du calcul. » (absence du site non établie) ; null quand rien n'est exclu. */
+  excluded: string | null;
 }
 
 type CompValues = Record<"share_of_voice" | "avg_position" | "keywords_ahead", number | null>;
@@ -56,13 +58,15 @@ const NO_VALUES: CompValues = { share_of_voice: null, avg_position: null, keywor
 const isAhead = (site: number | null, competitor: number | null): boolean => competitor !== null && (site === null || competitor < site);
 
 async function loadWeek(source: RankSource, week: string): Promise<CompWeek> {
-  const sel: Selected[] = readingsAt(source.idx, week);
+  const all: Selected[] = readingsAt(source.idx, week);
+  const sel = all.filter((s) => !isExcludedRankPoint(s.point));
   const domains = source.rctx.site.competitors.map((c) => c.domain);
   const ranks = await loadCompetitorRanks(source.rctx, sel.map((s) => s.keyword.id), [week]);
   const byKeyword = new Map(ranks.map((r) => [r.keywordId, r]));
   return {
     known: ranks.some((r) => r.hasResults),
     ctr: source.ctr,
+    excluded: excludedNote(all),
     rows: sel.map((s) => ({
       query: s.keyword.query,
       position: s.point.position,
@@ -167,7 +171,7 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
     value,
     previous: prev,
     change: changeOf(value, prev, column.lowerIsBetter),
-    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, !data.known && block.measure !== "avg_position" ? NO_DETAIL_NOTE : null, previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null]
+    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, data.excluded, !data.known && block.measure !== "avg_position" ? NO_DETAIL_NOTE : null, previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null]
       .filter(Boolean)
       .join(" "),
   };
@@ -219,7 +223,7 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
   const week = lastWeekIn(source.idx.weeks, current);
   if (week === null) return { empty: NO_WEEKLY_READING_NOTE };
   const data = await loadWeek(source, week);
-  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, data.known ? null : NO_DETAIL_NOTE].filter(Boolean).join(" ");
+  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, data.excluded, data.known ? null : NO_DETAIL_NOTE].filter(Boolean).join(" ");
   if (block.dimension === "domain") return { rows: domainRows(data, `${source.rctx.site.domain} (votre site)`, domains), note };
   if (block.dimension === "keyword") return { rows: keywordRows(data), note };
   return { empty: "Cette dimension n'existe pas pour les concurrents." };

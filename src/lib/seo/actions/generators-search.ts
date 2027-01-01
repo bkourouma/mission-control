@@ -58,6 +58,7 @@
  *    nombre de mots-clés puis volume cumulé décroissants ;
  *  - rationale : élément, nombre de mots-clés, 3 exemples au plus, volume cumulé (null si aucun volume connu).
  */
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import {
   capCandidates,
@@ -539,7 +540,7 @@ async function loadSerpFeatureGapIdeas(siteId: string, now: Date): Promise<IdeaC
   if (keywords.length === 0) return [];
   const byId = new Map(keywords.map((k) => [k.id, k.query]));
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId, weekStart: { gte: oldest } },
+    where: { siteId, weekStart: { gte: oldest }, ...READABLE_CHECK },
     select: { id: true, keywordId: true, weekStart: true, checkedAt: true, features: true, ownFeatures: true, locationCode: true, languageCode: true },
     orderBy: [{ weekStart: "desc" }, { checkedAt: "desc" }, { id: "desc" }],
   });

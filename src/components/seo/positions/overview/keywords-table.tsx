@@ -2,7 +2,7 @@
 
 import { ListFilter } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { FeatureChips, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { FeatureChips, PlacesChange, PositionValue, positionNoteTitle } from "@/components/seo/rank/cells";
 import { ImpressionsMention } from "@/components/seo/rank/estimation-note";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
@@ -46,10 +46,7 @@ function StaleMark({ row }: { row: OverviewRow }) {
 function SuspectMark({ row }: { row: OverviewRow }) {
   const text = rowSuspectText(row);
   if (!text) return null;
-  const title =
-    row.confirmStatus === "PENDING"
-      ? "Variation inhabituelle détectée : une vérification automatique est planifiée."
-      : "Variation inhabituelle détectée et non confirmée (plafond ou délai dépassé).";
+  const title = positionNoteTitle(text);
   return (
     <span
       className="ml-1 inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
@@ -109,7 +106,7 @@ export function buildColumns(
         const both = devicesText(r, device);
         return (
           <div className="min-w-0">
-            <PositionValue position={r.position} checked={r.checked} />
+            <PositionValue position={r.position} checked={r.checked} note={r.positionNote} />
             <SuspectMark row={r} />
             {both ? <span className="block text-[11px] leading-tight whitespace-nowrap text-muted-foreground">{both}</span> : null}
             {/* Téléphone : la colonne « Dernier relevé » est masquée, sa date passe sous la position. */}

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import Link from "next/link";
 import { KeyRound, Hourglass } from "lucide-react";
 import { formatRelativeFr } from "@/components/seo/search-console/logic";
@@ -100,6 +101,7 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
           ) : (
             "—"
           )}
+          {block.excludedCount ? <span className="block text-xs font-normal text-muted-foreground">{excludedLabel(block.excludedCount)}</span> : null}
         </Stat>
         {block.estimatedTraffic !== null && (
           <Stat label="Trafic estimé">

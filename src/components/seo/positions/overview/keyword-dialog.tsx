@@ -154,7 +154,7 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
         <TabsContent value="details" className="space-y-4">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <Detail label="Position">
-              <PositionValue position={row.position} checked={row.checked} />
+              <PositionValue position={row.position} checked={row.checked} note={row.positionNote} />
               {devicesText(row, device) ? <span className="mt-0.5 block text-xs text-muted-foreground">{devicesText(row, device)}</span> : null}
             </Detail>
             <Detail label="Variation">

@@ -115,12 +115,16 @@ export function OverviewPositions({ block, links, nowIso }: { block: VisibilityB
           )}
           {block.excludedCount ? <span className="block text-xs font-normal text-muted-foreground">{excludedLabel(block.excludedCount)}</span> : null}
         </Stat>
-        {block.estimatedTraffic !== null && (
-          <Stat label="Trafic estimé">
-            {formatCount(block.estimatedTraffic)}
-            <span className="text-xs font-normal text-muted-foreground"> visites / mois</span>
-          </Stat>
-        )}
+        <Stat label="Trafic estimé">
+          {block.estimatedTraffic === null ? (
+            "—"
+          ) : (
+            <>
+              {formatCount(block.estimatedTraffic)}
+              <span className="text-xs font-normal text-muted-foreground"> visites / mois</span>
+            </>
+          )}
+        </Stat>
         <Stat label="Top 3 / Top 10">
           {formatCount(block.top3)} / {formatCount(block.top10)}
           <span className="block text-xs font-normal text-muted-foreground">

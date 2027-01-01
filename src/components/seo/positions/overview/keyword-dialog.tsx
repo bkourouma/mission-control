@@ -70,7 +70,7 @@ type Onglet = "details" | "top10";
 function Contenu(props: { row: OverviewRow; device?: RankDevice; asOf?: string; siteId: string; competitors: { domain: string; name: string | null }[]; readOnly: boolean; onClose: () => void }) {
   const [onglet, setOnglet] = useState<Onglet>("details");
   return (
-    <DialogContent className={`max-h-[90vh] overflow-y-auto ${onglet === "top10" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
+    <DialogContent className={`max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto ${onglet === "top10" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
       <Body {...props} onglet={onglet} onOnglet={setOnglet} />
     </DialogContent>
   );

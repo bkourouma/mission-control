@@ -109,7 +109,7 @@ export function buildColumns(
           <div className="min-w-0">
             <PositionValue position={r.position} checked={r.checked} note={r.positionNote} />
             <SuspectMark row={r} />
-            {both ? <span className="block text-[11px] leading-tight whitespace-nowrap text-muted-foreground">{both}</span> : null}
+            {both ? <span className="block text-[11px] leading-tight whitespace-normal text-muted-foreground">{both}</span> : null}
             {/* Téléphone : la colonne « Dernier relevé » est masquée, sa date passe sous la position. */}
             {r.checked ? (
               <span className="block text-[11px] leading-tight text-muted-foreground md:hidden">
@@ -150,7 +150,7 @@ export function buildColumns(
       accessor: (r) => otherDeviceSortValue(r),
       render: (r) => {
         const text = otherDeviceText(r);
-        return text === null ? dash : <span className="text-xs whitespace-nowrap">{`${otherDeviceName(r)} ${text}`}</span>;
+        return text === null ? dash : <span className="text-xs whitespace-normal">{`${otherDeviceName(r)} ${text}`}</span>;
       },
       csv: (r) => otherDeviceText(r),
     },

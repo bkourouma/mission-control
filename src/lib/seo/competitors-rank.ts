@@ -187,6 +187,7 @@ export function computeDomainMetrics(checks: readonly CheckInput[], _weights: We
   let top10 = 0;
   let ranked = 0;
   let traffic = 0;
+  let hasVolume = false;
   const positions: (number | null)[] = [];
   const items: { position: number | null }[] = [];
   for (const c of checks) {
@@ -194,6 +195,7 @@ export function computeDomainMetrics(checks: readonly CheckInput[], _weights: We
     items.push({ position: p });
     positions.push(p);
     traffic += Math.max(0, c.volume ?? 0) * ctr(p);
+    if (c.volume !== null && c.volume !== undefined) hasVolume = true;
     if (p != null) {
       ranked += 1;
       if (p <= 3) top3 += 1;
@@ -203,7 +205,7 @@ export function computeDomainMetrics(checks: readonly CheckInput[], _weights: We
   return {
     visibilityPct: computeIndicators(checks.map((c, i) => ({ position: items[i].position, volume: c.volume })), ctr).visibilityPct ?? 0,
     averagePosition: rankedAverage(positions).value,
-    estimatedTraffic: Math.round(traffic),
+    estimatedTraffic: hasVolume ? Math.round(traffic) : null,
     top3,
     top10,
     ranked,

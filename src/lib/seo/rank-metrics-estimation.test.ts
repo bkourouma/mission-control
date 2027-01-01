@@ -41,7 +41,7 @@ describe("trafic estimé : demande = volume, à défaut impressions Google", () 
 
   it("sans aucune demande : null pour le mot-clé, 0 dans le total", () => {
     expect(estimatedTrafficOf(2, null, ctrAt, null)).toBeNull();
-    expect(computeIndicators([{ position: 2, volume: null }]).estimatedTraffic).toBe(0);
+    expect(computeIndicators([{ position: 2, volume: null }]).estimatedTraffic).toBeNull();
   });
 
   it("la demande d'après les impressions ne change PAS les poids de visibilité (volume seul)", () => {

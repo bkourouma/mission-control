@@ -349,13 +349,17 @@ function groupByPage(sel: readonly Selected[]): Group[] {
   return [...groups.values()];
 }
 
-function trafficOfItems(items: readonly Selected[], ctr: CtrFn = ctrAt): number {
+/** null quand aucun de ces mots-clés n'a de demande connue. */
+function trafficOfItems(items: readonly Selected[], ctr: CtrFn = ctrAt): number | null {
   let total = 0;
+  let hasDemand = false;
   for (const s of items) {
     const demand = demandOf(s.volume, s.demand);
-    if (demand !== null) total += demand * ctr(s.point.position);
+    if (demand === null) continue;
+    total += demand * ctr(s.point.position);
+    hasDemand = true;
   }
-  return Math.round(total);
+  return hasDemand ? Math.round(total) : null;
 }
 
 /**
@@ -385,7 +389,7 @@ function landingPagesOf(sel: readonly Selected[], ctr: CtrFn = ctrAt, limit = 10
   const mismatched = mismatchCounts(sel, groups);
   return groups
     .map((group) => ({ group, traffic: trafficOfItems(group.items, ctr) }))
-    .sort((a, b) => b.traffic - a.traffic || b.group.items.length - a.group.items.length || a.group.key.localeCompare(b.group.key))
+    .sort((a, b) => trafficDesc(a.traffic, b.traffic) || b.group.items.length - a.group.items.length || a.group.key.localeCompare(b.group.key))
     .slice(0, limit)
     .map(({ group: g, traffic }): LandingPage => {
       const best = g.items[0];
@@ -715,7 +719,7 @@ export function buildPagesView(ds: RankDataset): PagesView {
         top10: g.items.filter((s) => s.point.position <= 10).length,
       };
     })
-    .sort((a, b) => b.estimatedTraffic - a.estimatedTraffic || b.keywords.length - a.keywords.length || a.url.localeCompare(b.url));
+    .sort((a, b) => trafficDesc(a.estimatedTraffic, b.estimatedTraffic) || b.keywords.length - a.keywords.length || a.url.localeCompare(b.url));
 
   const states: Record<TargetState, number> = { match: 0, mismatch: 0, "no-target": 0, unranked: 0 };
   const targets: TargetRow[] = sel

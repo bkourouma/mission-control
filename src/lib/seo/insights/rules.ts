@@ -164,6 +164,8 @@ export function ctrDropRule(totals: { current: GscTotals; previous: GscTotals } 
 
 // ── 4. Sorties du top 10 ─────────────────────────────────────
 
+const deviceSuffix = (device: KeywordExit["device"]) => (device ? ` sur ${device === "mobile" ? "mobile" : "ordinateur"}` : "");
+
 export function top10ExitRule(pages: PageExit[] | null, keywords: KeywordExit[] | null, links: InsightLinks): InsightCandidate | null {
   const outPages = (pages ?? []).filter((p) => p.previousPosition <= EXIT_TOP && p.position > EXIT_TOP && p.previousImpressions >= EXIT_MIN_PREVIOUS_IMPRESSIONS);
   const outKeywords = (keywords ?? []).filter((k) => k.previousPosition <= EXIT_TOP && (k.position === null || k.position > EXIT_TOP));
@@ -176,13 +178,14 @@ export function top10ExitRule(pages: PageExit[] | null, keywords: KeywordExit[] 
     .slice(0, LISTED_PAGES)
     .map((p) => `${pagePath(p.page)} (position ${nf(p.previousPosition, 1)} → ${nf(p.position, 1)})`);
   if (examples.length === 0) {
-    examples.push(...outKeywords.slice(0, LISTED_PAGES).map((k) => `« ${k.query} » (position ${nf(k.previousPosition)} → ${k.position === null ? "hors du top 100" : nf(k.position)})`));
+    examples.push(...outKeywords.slice(0, LISTED_PAGES).map((k) => `« ${k.query} » (position ${nf(k.previousPosition)} → ${k.position === null ? "hors du top 100" : nf(k.position)}${deviceSuffix(k.device)})`));
   }
   const total = outPages.length + outKeywords.length;
+  const others = total - examples.length;
   return {
     id: "top10-exit",
     severity: "warning",
-    title: `${parts.join(" et ")} ${total > 1 ? "ne sont" : "n'est"} plus dans les 10 premiers résultats de Google : ${examples.join(", ")}`,
+    title: `${parts.join(" et ")} ${total > 1 ? "ne sont" : "n'est"} plus dans les 10 premiers résultats de Google : ${examples.join(", ")}${others > 0 ? ` et ${others} ${plural(others, "autre", "autres")}` : ""}`,
     figure: parts.join(" et "),
     period: outPages.length > 0 ? PERIOD_TEXT : "Dernier relevé de positions comparé au précédent",
     action: "Relisez ces pages, étoffez leur contenu et vérifiez qu'elles reçoivent des liens depuis vos autres pages.",

@@ -46,7 +46,7 @@ function ownUrls(page: PageRow): Set<string> {
 const hasHreflang = (page: PageRow): boolean => isHtmlPage(page) && page.hreflang.length > 0;
 
 /** Code hreflang valide : « x-default », ou langue ISO 639-1 [+ script 4 lettres] [+ région 2 lettres ou UN M.49 à 3 chiffres, ex. es-419]. */
-function isValidHreflangCode(code: string): boolean {
+export function isValidHreflangCode(code: string): boolean {
   const c = code.trim().toLowerCase();
   if (c === "x-default") return true;
   const m = /^([a-z]{2})(?:-([a-z]{4}))?(?:-([a-z]{2}|[0-9]{3}))?$/.exec(c);

@@ -1,17 +1,65 @@
-import { hostMatchesDomain, isGoogleHost, normalizeDomain } from "@/lib/dataforseo/domain";
+import { hostMatchesDomain, isGoogleGotoUrl, isGoogleHost, isValidResolvedDomain, normalizeDomain } from "@/lib/dataforseo/domain";
+import { DATAFORSEO_NO_SEARCH_RESULTS_CODE } from "@/lib/dataforseo/errors";
 import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
-import { findOwnRank, ownedFeatures, toRankResults, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
+import { findOwnRank, ownedFeatures, toRankResults, type ParsedOrganic, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { domainAliasesFor } from "@/lib/seo/superviseur/blog/site-profiles";
-import { ON_DEMAND_TAG_SUFFIX } from "@/lib/seo/rank-releve-types";
-import { MAX_HOLDERS_PER_FEATURE, RANK_DEVICES, type FeatureHolders, type IsoDay, type RankDevice } from "@/lib/seo/rank-types";
+import { CONFIRM_TAG_SUFFIX, ON_DEMAND_TAG_SUFFIX } from "@/lib/seo/rank-releve-types";
+import {
+  MAX_HOLDERS_PER_FEATURE,
+  MAX_OWN_URLS,
+  RANK_DEVICES,
+  weekStartOf,
+  type FeatureHolders,
+  type IsoDay,
+  type OwnUrlEntry,
+  type RankCheckStatus,
+  type RankConfirmStatus,
+  type RankDevice,
+  type RankStatusReason,
+} from "@/lib/seo/rank-types";
 import type { SiteScope } from "@/lib/seo/types";
 
 /**
  * Logique pure de la collecte hebdomadaire des positions : étiquettes de tâches, construction d'un relevé depuis une réponse SERP,
- * combinaisons attendues (mot-clé x appareil). Aucun accès à la base ni au réseau ici.
+ * classification qualité (`OK` / `ERREUR` / `SUSPECT`), combinaisons attendues (mot-clé x appareil). Aucun accès à la base ni au réseau ici.
  */
+
+// ─────────────────────────────────────────────────────────────
+// Constantes de qualité SERP et de confirmation `:cf`
+// ─────────────────────────────────────────────────────────────
+
+/** Nombre minimal de résultats organiques résolus (domaine TLD valide hors Google) pour une SERP jugée saine. */
+export const SERP_MIN_RESOLVED_ORGANIC = 10;
+/** Ratio maximal d'items organiques `google.com/goto` non résolus avant de marquer la SERP en `ERREUR`. */
+export const SERP_MAX_GOTO_RATIO = 0.3;
+/** Fenêtre maximale (jours) d'un relevé `OK` précédent pour qualifier une chute brutale en `SUSPECT`. */
+export const SUSPECT_RECENT_WINDOW_DAYS = 14;
+/** Position précédente ≤ 20 passant à `null` -> `SUSPECT`. */
+export const SUSPECT_TOP_POSITION_MAX = 20;
+/** Position précédente ≤ 50 d'un mot-clé prioritaire passant à `null` -> `SUSPECT`. */
+export const SUSPECT_PRIORITY_POSITION_MAX = 50;
+/** Chute numérique > 50 places entre deux relevés récents -> `SUSPECT`. */
+export const SUSPECT_DROP_PLACES_THRESHOLD = 50;
+/** Effet « salve » : au moins 3 mots-clés ou ≥ 30 % (et ≥ 2 mots-clés) des classés de la semaine précédente passent à `null`. */
+export const BURST_DROP_MIN_KEYWORDS = 3;
+export const BURST_DROP_MIN_RATIO = 0.3;
+
+/** Délai minimal avant d'envoyer une confirmation `:cf` (évite de retomber sur le même proxy dégradé). */
+export const CONFIRM_MIN_DELAY_MS = 20 * 60_000;
+/** Plafond hebdomadaire maximal de confirmations `:cf` par site. */
+export const CONFIRM_MAX_PER_SITE_WEEK = 15;
+/** Fraction maximale des mots-clés suivis d'un site confirmables par semaine. */
+export const CONFIRM_SITE_WEEK_RATIO = 0.2;
+/** Réserve budgétaire mensuelle strictement préservée sur le plafond 50 USD (aucun `:cf` si `remainingUsd - batchCostUsd < 5`). */
+export const CONFIRM_BUDGET_RESERVE_USD = 5;
+
+/** Plafond hebdomadaire de confirmations `:cf` autorisées pour un site selon son nombre de mots-clés suivis. */
+export function maxConfirmPerSiteWeek(trackedKeywordsCount: number): number {
+  if (!Number.isFinite(trackedKeywordsCount) || trackedKeywordsCount <= 0) return 0;
+  return Math.min(CONFIRM_MAX_PER_SITE_WEEK, Math.max(1, Math.ceil(CONFIRM_SITE_WEEK_RATIO * trackedKeywordsCount)));
+}
 
 // ─────────────────────────────────────────────────────────────
 // Étiquette de tâche
@@ -26,18 +74,23 @@ export interface RankKey {
   weekStart: IsoDay;
   /** Relevé à la demande : l'étiquette porte le suffixe `:od` (propriété absente pour un relevé hebdomadaire). */
   onDemand?: boolean;
+  /** Relevé de confirmation automatique bornée : l'étiquette porte le suffixe `:cf`. */
+  confirm?: boolean;
 }
 
-const TAG_RE = /^acc:(.+):([dm]):(\d{1,9}):(\d{4}-\d{2}-\d{2})(:od)?$/;
+const TAG_RE = /^acc:(.+):([dm]):(\d{1,9}):(\d{4}-\d{2}-\d{2})(:od|:cf)?$/;
 
-/** `acc:<keywordId>:<d|m>:<locationCode>:<weekStart>` + `:od` pour un relevé à la demande. */
+/** `acc:<keywordId>:<d|m>:<locationCode>:<weekStart>` + `:od` (à la demande) ou `:cf` (confirmation). */
 export function buildRankTag(key: RankKey): string {
-  return `acc:${key.keywordId}:${key.device === "mobile" ? "m" : "d"}:${key.locationCode}:${key.weekStart}${key.onDemand ? ON_DEMAND_TAG_SUFFIX : ""}`;
+  const suffix = key.confirm ? CONFIRM_TAG_SUFFIX : key.onDemand ? ON_DEMAND_TAG_SUFFIX : "";
+  return `acc:${key.keywordId}:${key.device === "mobile" ? "m" : "d"}:${key.locationCode}:${key.weekStart}${suffix}`;
 }
 
-/** Étiquette hebdomadaire équivalente (sans le suffixe `:od`). */
+/** Étiquette hebdomadaire équivalente (sans le suffixe `:od` ni `:cf`). */
 export function baseRankTag(tag: string): string {
-  return tag.endsWith(ON_DEMAND_TAG_SUFFIX) ? tag.slice(0, -ON_DEMAND_TAG_SUFFIX.length) : tag;
+  if (tag.endsWith(ON_DEMAND_TAG_SUFFIX)) return tag.slice(0, -ON_DEMAND_TAG_SUFFIX.length);
+  if (tag.endsWith(CONFIRM_TAG_SUFFIX)) return tag.slice(0, -CONFIRM_TAG_SUFFIX.length);
+  return tag;
 }
 
 /** Clé d'un relevé depuis une étiquette ; null pour toute étiquette qui n'est pas la nôtre ou qui est malformée. */
@@ -49,7 +102,8 @@ export function parseRankTag(tag: string | null | undefined): RankKey | null {
   const date = new Date(`${weekStart}T00:00:00Z`);
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== weekStart) return null;
   const key: RankKey = { keywordId: m[1]!, device: m[2] === "m" ? "mobile" : "desktop", locationCode: Number(m[3]), weekStart };
-  if (m[5]) key.onDemand = true;
+  if (m[5] === ON_DEMAND_TAG_SUFFIX) key.onDemand = true;
+  else if (m[5] === CONFIRM_TAG_SUFFIX) key.confirm = true;
   return key;
 }
 
@@ -68,9 +122,50 @@ export interface RankSite {
   scopeValue: string;
 }
 
-/** URL propre pour `SeoRankCheck.url` : jamais une redirection Google non déballée (`google.com/goto?...`). */
+/** URL propre pour `SeoRankCheck.url` / `ownUrls` : jamais une redirection Google non déballée (`google.com/goto?...`). */
 function cleanRankedUrl(url: string | null): string | null {
   return url && !isGoogleHost(url) ? url : null;
+}
+
+export type OwnScopeInput = SiteScope | { scope: SiteScope; scopeValue: string };
+
+/**
+ * Jusqu'à 5 couples `[rang, url]` propres du domaine (ou de ses alias officiels) trouvés dans les résultats organiques,
+ * dans l'ordre des rangs, sans jamais inclure `google.com/goto`, en respectant la portée `SUBFOLDER` / `URL`.
+ */
+export function ownUrlsInScope(
+  organic: readonly ParsedOrganic[],
+  domain: string,
+  scope: OwnScopeInput = "DOMAIN",
+  aliases?: readonly string[],
+): OwnUrlEntry[] {
+  const scopeKind: SiteScope = typeof scope === "string" ? scope : scope.scope;
+  const scopeValue = typeof scope === "string" ? domain : scope.scopeValue;
+  const rule = scopeKind === "SUBFOLDER" || scopeKind === "URL" ? pageScopeRule(scopeKind, scopeValue) : null;
+  const domains = rule
+    ? []
+    : aliases !== undefined
+      ? [...new Set([domain, ...aliases].map(normalizeDomain).filter(Boolean))]
+      : scopeKind === "DOMAIN"
+        ? domainAliasesFor(domain)
+        : [normalizeDomain(domain)].filter(Boolean);
+
+  const out: OwnUrlEntry[] = [];
+  const seen = new Set<string>();
+  for (const o of organic) {
+    if (out.length >= MAX_OWN_URLS) break;
+    const url = cleanRankedUrl(o.url);
+    if (!url) continue;
+    if (rule) {
+      if (!matchesGscPage(url, rule)) continue;
+    } else if (!domains.some((d) => hostMatchesDomain(o.domain, d))) {
+      continue;
+    }
+    if (seen.has(url)) continue;
+    seen.add(url);
+    out.push([o.rank, url]);
+  }
+  return out;
 }
 
 /** Position du site : premier résultat naturel du domaine (ou de l'un de ses alias officiels) ; pour un sous-dossier ou une page, premier résultat dont l'URL est dans la portée. */
@@ -90,10 +185,14 @@ export function ownRankInScope(parsed: ParsedSerp, site: RankSite): { rank: numb
   return null;
 }
 
-/** Champs d'une ligne SeoRankCheck (hors clé) déduits d'une réponse SERP. */
+/** Champs d'une ligne SeoRankCheck (hors clé et statut de classification) déduits d'une réponse SERP. */
 export interface RankCheckData {
   position: number | null;
   url: string | null;
+  /** JSON compact : [[rang, url], …] (max 5 URLs propres du domaine dans le top 100, jamais `google.com/goto`). */
+  ownUrls: string;
+  /** Nombre de résultats organiques résolus avec domaine TLD valide hors Google. */
+  organicCount: number;
   features: string;
   ownFeatures: string;
   /** JSON compact : { <élément>: [domaines occupants] }, éléments présents avec au moins un domaine seulement. */
@@ -125,11 +224,24 @@ export function buildFeatureHolders(parsed: ParsedSerp, siteDomain: string): Fea
   return out;
 }
 
+function resolvedOrganicCountOf(parsed: ParsedSerp): number {
+  return parsed.resolvedOrganicCount ?? parsed.organic.filter((o) => isValidResolvedDomain(o.domain)).length;
+}
+
+function gotoStatsOf(parsed: ParsedSerp): { gotoCount: number; gotoRatio: number } {
+  const gotoCount = parsed.gotoCount ?? parsed.organic.filter((o) => isGoogleGotoUrl(o.url)).length;
+  const gotoRatio = parsed.gotoRatio ?? (parsed.organic.length > 0 ? gotoCount / parsed.organic.length : 0);
+  return { gotoCount, gotoRatio };
+}
+
 export function buildRankData(parsed: ParsedSerp, site: RankSite, taskId: string, fallbackLanguage: string): RankCheckData {
   const own = ownRankInScope(parsed, site);
+  const ownUrls = ownUrlsInScope(parsed.organic, site.domain, { scope: site.scope, scopeValue: site.scopeValue });
   return {
     position: own ? own.rank : null,
     url: own ? cleanRankedUrl(own.url) : null,
+    ownUrls: JSON.stringify(ownUrls),
+    organicCount: resolvedOrganicCountOf(parsed),
     features: JSON.stringify(parsed.features),
     ownFeatures: JSON.stringify(ownedFeatures(parsed, site.domain)),
     featureHolders: JSON.stringify(buildFeatureHolders(parsed, site.domain)),
@@ -138,6 +250,182 @@ export function buildRankData(parsed: ParsedSerp, site: RankSite, taskId: string
     languageCode: parsed.languageCode || fallbackLanguage,
     source: "dataforseo",
     taskId,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────
+// Classification qualité d'une réponse SERP (OK / ERREUR / SUSPECT)
+// ─────────────────────────────────────────────────────────────
+
+export interface BurstContext {
+  /** Nombre de mots-clés (ce relevé compris s'il est null) passés de classé la semaine précédente à `null` cette semaine. */
+  droppedToNullCount: number;
+  /** Nombre de mots-clés classés (`status = OK, position != null`) la semaine précédente pour le même `(siteId, device)`. */
+  previousRankedCount: number;
+}
+
+export interface ClassifySerpInput {
+  parsed: ParsedSerp;
+  /** Position trouvée pour le site (1..100 ou null). */
+  position: number | null;
+  /** URL propre trouvée pour le site (null si absent ou `google.com/goto` non résolu). */
+  url: string | null;
+  /** Dernier relevé `OK` récent (≤ 14 j) du même `(keywordId, device, locationCode)`. */
+  previousOk?: {
+    position: number | null;
+    checkedAt?: Date | null;
+    weekStart?: IsoDay | null;
+  } | null;
+  /** Horloge de référence pour l'âge du relevé précédent et `confirmedAt`. Défaut : `parsed.checkedAt`. */
+  now?: Date;
+  /** Mot-clé prioritaire (seuil Top 50 → `null` au lieu de Top 20 → `null`). */
+  isPriority?: boolean;
+  /** Contexte d'effet « salve » pour le même `(siteId, device, weekStart)`. */
+  burst?: BurstContext | null;
+  /** Vrai lors de l'ingestion d'une tâche de confirmation `:cf`. */
+  isConfirmation?: boolean;
+  /** Code API explicite (par défaut `parsed.statusCode`). */
+  apiStatusCode?: number | null;
+}
+
+export interface SerpClassification {
+  status: RankCheckStatus;
+  statusReason: RankStatusReason | null;
+  organicCount: number;
+  gotoCount: number;
+  gotoRatio: number;
+  confirmStatus: RankConfirmStatus;
+  confirmedAt: Date | null;
+}
+
+/** Vrai si le nombre de mots-clés passés simultanément à `null` caractérise un effet « salve ». */
+export function isBurstDrop(droppedToNullCount: number, previousRankedCount: number): boolean {
+  if (droppedToNullCount >= BURST_DROP_MIN_KEYWORDS) return true;
+  if (droppedToNullCount >= 2 && previousRankedCount > 0 && droppedToNullCount / previousRankedCount >= BURST_DROP_MIN_RATIO) {
+    return true;
+  }
+  return false;
+}
+
+function recentPreviousOkPosition(previousOk: ClassifySerpInput["previousOk"], refNow: Date): number | null {
+  if (!previousOk || previousOk.position === null || !Number.isFinite(previousOk.position)) return null;
+  const maxAgeMs = SUSPECT_RECENT_WINDOW_DAYS * 86_400_000;
+  if (previousOk.checkedAt) {
+    if (refNow.getTime() - previousOk.checkedAt.getTime() > maxAgeMs) return null;
+  } else if (previousOk.weekStart) {
+    const prevMs = new Date(`${previousOk.weekStart}T00:00:00Z`).getTime();
+    const refMs = new Date(`${weekStartOf(refNow)}T00:00:00Z`).getTime();
+    if (Number.isFinite(prevMs) && Number.isFinite(refMs) && refMs - prevMs > maxAgeMs) return null;
+  }
+  return previousOk.position;
+}
+
+/**
+ * Classifie un relevé SERP en `OK`, `ERREUR` ou `SUSPECT`, et détermine son état initial de confirmation (`confirmStatus`).
+ * Pure : aucun accès base ni réseau.
+ */
+export function classifySerpCheck(input: ClassifySerpInput): SerpClassification {
+  const { parsed, position, isConfirmation = false } = input;
+  const cleanUrl = cleanRankedUrl(input.url);
+  const refNow = input.now ?? parsed.checkedAt;
+  const organicCount = resolvedOrganicCountOf(parsed);
+  const { gotoCount, gotoRatio } = gotoStatsOf(parsed);
+  const apiCode = input.apiStatusCode ?? parsed.statusCode ?? null;
+  const prevPos = recentPreviousOkPosition(input.previousOk, refNow);
+  const hasCleanOwnRank = position !== null && cleanUrl !== null;
+
+  const base = { organicCount, gotoCount, gotoRatio };
+
+  // 1. ERREUR : réponse vide, 40102, trop de redirections google.com/goto non résolues, ou SERP dégradée (< 10 organiques sans rang propre)
+  if (apiCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE) {
+    const eligibleRetry = !isConfirmation && prevPos !== null && prevPos <= SUSPECT_TOP_POSITION_MAX;
+    return {
+      ...base,
+      status: "ERREUR",
+      statusReason: "no_results_40102",
+      confirmStatus: isConfirmation ? "EXPIRED" : eligibleRetry ? "PENDING" : "NONE",
+      confirmedAt: null,
+    };
+  }
+  if (parsed.organic.length === 0) {
+    return {
+      ...base,
+      status: "ERREUR",
+      statusReason: "empty_serp",
+      confirmStatus: isConfirmation ? "EXPIRED" : "PENDING",
+      confirmedAt: null,
+    };
+  }
+  if (gotoRatio > SERP_MAX_GOTO_RATIO) {
+    return {
+      ...base,
+      status: "ERREUR",
+      statusReason: "goto_unresolved",
+      confirmStatus: isConfirmation ? "EXPIRED" : "PENDING",
+      confirmedAt: null,
+    };
+  }
+  if (organicCount < SERP_MIN_RESOLVED_ORGANIC && !hasCleanOwnRank) {
+    return {
+      ...base,
+      status: "ERREUR",
+      statusReason: "degraded_serp",
+      confirmStatus: isConfirmation ? "EXPIRED" : "PENDING",
+      confirmedAt: null,
+    };
+  }
+
+  // 2. Confirmation `:cf` saine : convergence terminale vers OK / CONFIRMED (jamais de boucle SUSPECT)
+  if (isConfirmation) {
+    return {
+      ...base,
+      status: "OK",
+      statusReason: position === null ? "confirmed_null" : null,
+      confirmStatus: "CONFIRMED",
+      confirmedAt: refNow,
+    };
+  }
+
+  // 3. SUSPECT : chute brutale ou effet « salve » sur SERP formellement saine
+  if (position === null) {
+    if (input.burst && isBurstDrop(input.burst.droppedToNullCount, input.burst.previousRankedCount)) {
+      return {
+        ...base,
+        status: "SUSPECT",
+        statusReason: "burst_drop",
+        confirmStatus: "PENDING",
+        confirmedAt: null,
+      };
+    }
+    if (
+      prevPos !== null &&
+      (prevPos <= SUSPECT_TOP_POSITION_MAX || (input.isPriority === true && prevPos <= SUSPECT_PRIORITY_POSITION_MAX))
+    ) {
+      return {
+        ...base,
+        status: "SUSPECT",
+        statusReason: "sudden_drop",
+        confirmStatus: "PENDING",
+        confirmedAt: null,
+      };
+    }
+  } else if (prevPos !== null && position - prevPos > SUSPECT_DROP_PLACES_THRESHOLD) {
+    return {
+      ...base,
+      status: "SUSPECT",
+      statusReason: "sudden_drop",
+      confirmStatus: "PENDING",
+      confirmedAt: null,
+    };
+  }
+
+  // 4. OK
+  return {
+    ...base,
+    status: "OK",
+    statusReason: null,
+    confirmStatus: "NONE",
+    confirmedAt: null,
   };
 }
 

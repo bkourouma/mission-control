@@ -290,6 +290,8 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     }
   }
 
+  // Dernière semaine sans aucun mot-clé mesuré : les éléments occupés sont inconnus, pas nuls.
+  const unmeasured = latestChecks.length === 0 && excludedCount > 0;
   const rows: ComparisonRow[] = targets.map((t) => ({
     domain: t.domain,
     name: t.name,
@@ -298,7 +300,7 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
     previous: previousWeek ? (metricsByWeek.get(previousWeek)?.get(t.domain) ?? null) : null,
     // Site : ownFeatures (cohérent avec featureHolders). Concurrent : lu dans featureHolders ; null si aucun relevé de la semaine
     // n'a enregistré les occupants (relevés anciens : donnée absente, pas zéro).
-    occupiedFeatures: t.isSite ? occupiedFeatureCount(latestChecks) : occupiedFeatureTotal(latestChecks, t.domain),
+    occupiedFeatures: unmeasured ? null : t.isSite ? occupiedFeatureCount(latestChecks) : occupiedFeatureTotal(latestChecks, t.domain),
   }));
   const series: VisibilitySeries[] = targets.map((t) => ({
     domain: t.domain,

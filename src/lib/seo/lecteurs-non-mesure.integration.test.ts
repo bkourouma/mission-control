@@ -126,3 +126,21 @@ describe("Concurrents : onglets Découverte et Variations", () => {
     expect(await loadVariations(SITE, { device: "mobile", windowDays: 7, domain: "exemple.com" })).toMatchObject({ comparedKeywords: 0, excludedCount: 2 });
   });
 });
+
+describe("restes d'affichage d'une semaine non mesurée", () => {
+  it("état des lieux : « non mesuré (2 exclus) », comptes vides et jamais 0", async () => {
+    const { generateStatusReport, renderStatusReportMarkdown } = await import("@/lib/seo/autopilote/etat-des-lieux");
+    const data = await generateStatusReport(SITE, NOW);
+    expect(data.positions).toMatchObject({ tracked: 2, top3: null, top10: null, top100: null, notMeasured: 2 });
+    const text = renderStatusReportMarkdown(data).replace(/\s/g, " ");
+    expect(text).toContain("3 et 10 premiers : non mesuré (2 exclus)");
+    expect(text).not.toContain("0 dans les 3 premiers");
+    expect(text).toMatch(/Dans les 100 premiers \| non mesuré \(2 exclus\)/);
+  });
+
+  it("Concurrents, comparaison : éléments occupés inconnus et non « 0 »", async () => {
+    const { loadComparison } = await import("@/lib/seo/competitors-data");
+    const report = await loadComparison(SITE, { device: "mobile", weeks: 4 });
+    expect(report.rows.map((r) => r.occupiedFeatures)).toEqual([null, null]);
+  });
+});

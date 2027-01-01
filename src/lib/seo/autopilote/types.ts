@@ -518,7 +518,8 @@ export interface StatusReportData {
   generatedAt: string;
   health: { score: number | null; previous: number | null; errors: number; warnings: number };
   search: { clicks28d: number | null; clicksPrevious28d: number | null; impressions28d: number | null; averagePosition: number | null };
-  positions: { tracked: number; top3: number; top10: number; top100: number; visibilityDelta: number | null };
+  /** `notMeasured` : dernière semaine sans aucun mot-clé mesuré ; les comptes sont alors vides (jamais des zéros). */
+  positions: { tracked: number; top3: number | null; top10: number | null; top100: number | null; visibilityDelta: number | null; notMeasured?: number };
   recommendations: Record<string, number>;
   actionsOfTheWeek: { at: string; type: AutopilotEventType; message: string; prUrl: string | null }[];
   waitingForYou: { id: string; title: string; reason: AttentionReason | null; prUrl: string | null }[];

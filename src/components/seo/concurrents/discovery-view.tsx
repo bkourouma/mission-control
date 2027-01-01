@@ -16,6 +16,8 @@ export function DiscoveryView({ siteId, state, report }: { siteId: string; state
   const common = { siteId, trackedCount: report.trackedCount, maxTracked: report.maxTracked };
   const toggleHref = concurrentsHref(siteId, { ...state, vue: "decouverte" }, { generiques: !state.generiques });
   const noReference = report.referenceWeek === null;
+  // Semaine entièrement non mesurée : des tableaux vides diraient « aucun domaine », ce qu'on ignore.
+  const unmeasured = report.keywordCount === 0 && !!report.excludedCount;
 
   return (
     <div className="space-y-6">
@@ -35,57 +37,63 @@ export function DiscoveryView({ siteId, state, report }: { siteId: string; state
         <RankMethodBreakNotice show={straddlesRankBreak(report.referenceWeek, report.latestWeek)} />
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <Link
-          href={toggleHref}
-          className="inline-flex min-h-7 items-center gap-2 rounded-md border border-border px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
-        >
-          <span aria-hidden className="inline-flex size-3.5 items-center justify-center rounded-sm border border-border text-[0.65rem] leading-none">
-            {state.generiques ? "✓" : ""}
-          </span>
-          {state.generiques
-            ? "Afficher les grands sites généralistes"
-            : `Afficher les grands sites généralistes (${report.hiddenGeneric} masqué${report.hiddenGeneric > 1 ? "s" : ""})`}
-        </Link>
-        <span className="text-xs text-muted-foreground">Réseaux sociaux, encyclopédies, places de marché : masqués par défaut.</span>
-      </div>
+      {unmeasured ? (
+        <InlineNote>{"Aucune position mesurée cette semaine : les domaines présents ne sont pas connus. Ils reviendront dès qu'un relevé lira les résultats assez loin."}</InlineNote>
+      ) : (
+        <>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <Link
+            href={toggleHref}
+            className="inline-flex min-h-7 items-center gap-2 rounded-md border border-border px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+          >
+            <span aria-hidden className="inline-flex size-3.5 items-center justify-center rounded-sm border border-border text-[0.65rem] leading-none">
+              {state.generiques ? "✓" : ""}
+            </span>
+            {state.generiques
+              ? "Afficher les grands sites généralistes"
+              : `Afficher les grands sites généralistes (${report.hiddenGeneric} masqué${report.hiddenGeneric > 1 ? "s" : ""})`}
+          </Link>
+          <span className="text-xs text-muted-foreground">Réseaux sociaux, encyclopédies, places de marché : masqués par défaut.</span>
+        </div>
 
-      <section aria-labelledby="dec-present" className="space-y-3">
-        <h2 id="dec-present" className="text-sm font-semibold">
-          Les plus présents
-        </h2>
-        <DiscoveryTable {...common} rows={report.mostPresent} fileName="decouverte-plus-presents" caption="Domaines les plus présents" showDelta emptyLabel="Aucun autre domaine dans les résultats suivis." />
-      </section>
+        <section aria-labelledby="dec-present" className="space-y-3">
+          <h2 id="dec-present" className="text-sm font-semibold">
+            Les plus présents
+          </h2>
+          <DiscoveryTable {...common} rows={report.mostPresent} fileName="decouverte-plus-presents" caption="Domaines les plus présents" showDelta emptyLabel="Aucun autre domaine dans les résultats suivis." />
+        </section>
 
-      <section aria-labelledby="dec-new" className="space-y-3">
-        <h2 id="dec-new" className="text-sm font-semibold">
-          Nouveaux venus
-        </h2>
-        <p className="text-xs text-muted-foreground">Domaines présents cette semaine et absents à la semaine de référence.</p>
-        <DiscoveryTable
-          {...common}
-          rows={report.newcomers}
-          fileName="decouverte-nouveaux-venus"
-          caption="Nouveaux venus"
-          showDelta={false}
-          emptyLabel={noReference ? "Pas de semaine de référence pour repérer les nouveaux venus." : "Aucun nouveau venu sur cette fenêtre."}
-        />
-      </section>
+        <section aria-labelledby="dec-new" className="space-y-3">
+          <h2 id="dec-new" className="text-sm font-semibold">
+            Nouveaux venus
+          </h2>
+          <p className="text-xs text-muted-foreground">Domaines présents cette semaine et absents à la semaine de référence.</p>
+          <DiscoveryTable
+            {...common}
+            rows={report.newcomers}
+            fileName="decouverte-nouveaux-venus"
+            caption="Nouveaux venus"
+            showDelta={false}
+            emptyLabel={noReference ? "Pas de semaine de référence pour repérer les nouveaux venus." : "Aucun nouveau venu sur cette fenêtre."}
+          />
+        </section>
 
-      <section aria-labelledby="dec-rise" className="space-y-3">
-        <h2 id="dec-rise" className="text-sm font-semibold">
-          Plus fortes progressions
-        </h2>
-        <DiscoveryTable
-          {...common}
-          rows={report.risers}
-          fileName="decouverte-progressions"
-          caption="Plus fortes progressions"
-          sortKey="delta"
-          showDelta
-          emptyLabel={noReference ? "Pas de semaine de référence pour mesurer les progressions." : "Aucune progression sur cette fenêtre."}
-        />
-      </section>
+        <section aria-labelledby="dec-rise" className="space-y-3">
+          <h2 id="dec-rise" className="text-sm font-semibold">
+            Plus fortes progressions
+          </h2>
+          <DiscoveryTable
+            {...common}
+            rows={report.risers}
+            fileName="decouverte-progressions"
+            caption="Plus fortes progressions"
+            sortKey="delta"
+            showDelta
+            emptyLabel={noReference ? "Pas de semaine de référence pour mesurer les progressions." : "Aucune progression sur cette fenêtre."}
+          />
+        </section>
+        </>
+      )}
     </div>
   );
 }

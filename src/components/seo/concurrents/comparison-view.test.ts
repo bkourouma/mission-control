@@ -64,3 +64,14 @@ describe("ComparisonView : position moyenne", () => {
     expect(h).toContain(`tabular-nums">—</p>`);
   });
 });
+
+describe("ComparisonView : semaine entièrement non mesurée", () => {
+  it("pas de note sur d'anciens relevés", () => {
+    const competitor = { ...row(null, null), domain: "x.com", isSite: false, occupiedFeatures: null };
+    const base = report(row(null, null));
+    const h = norm(renderToStaticMarkup(createElement(ComparisonView, { siteId: "s", context, report: { ...base, keywordCount: 0, excludedCount: 2, rows: [...base.rows, competitor] } })));
+    expect(h).toContain("aucun mot-clé mesuré cette semaine");
+    expect(h).not.toContain("avant l&#x27;enregistrement des occupants");
+    expect(h).not.toContain("avant l'enregistrement des occupants");
+  });
+});

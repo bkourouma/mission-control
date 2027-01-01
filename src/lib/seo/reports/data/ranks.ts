@@ -22,8 +22,9 @@
 import { formatDayFr, shiftDays } from "@/lib/seo/period";
 import { ctrAt, type CtrFn } from "@/lib/seo/rank-ctr";
 import { ctrOfDataset } from "@/lib/seo/rank-metrics";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { loadEstimatedRankDataset, loadRankContext } from "@/lib/seo/rank-queries";
-import { buildIndex, computeIndicators, moveOf, normalizeUrl, pathKey, selectLatest, toIndicatorInputs, type RankIndex, type Selected } from "@/lib/seo/rank-metrics-core";
+import { buildIndex, computeIndicators, isExcludedRankPoint, moveOf, normalizeUrl, pathKey, selectLatest, toIndicatorInputs, type RankIndex, type Selected } from "@/lib/seo/rank-metrics-core";
 import type { RankContext, RankDataset } from "@/lib/seo/rank-metrics-types";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import type { ResolvedPeriod } from "@/lib/seo/types";
@@ -100,6 +101,12 @@ export function mondaysIn(period: ReportPeriod): string[] {
 /** Relevés de la semaine donnée (un par mot-clé relevé cette semaine-là), avec le relevé précédent de chacun. */
 export function readingsAt(idx: RankIndex, week: string): Selected[] {
   return selectLatest(idx, week, week);
+}
+
+/** « 1 non mesuré, exclu du calcul. » pour les relevés d'une semaine ; null quand rien n'est exclu. */
+export function excludedNote(sel: readonly Selected[]): string | null {
+  const label = excludedLabel(sel.filter((s) => isExcludedRankPoint(s.point)).length);
+  return label ? `${label}.` : null;
 }
 
 /** Les mesures du contrat pour un ensemble de relevés d'une même semaine ; tout à null sans relevé. */
@@ -233,7 +240,7 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
     value,
     previous: prev,
     change: changeOf(value, prev, column.lowerIsBetter),
-    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null].filter(Boolean).join(" "),
+    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, excludedNote(readingsAt(idx, week)), previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null].filter(Boolean).join(" "),
   };
   return result;
 }
@@ -261,7 +268,8 @@ async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<Resol
     previousPoints: prevWeeks ? pointsFor(prevWeeks, m) : null,
   }));
   if (!series.some((s) => s.points.some((p) => p.value !== null))) return emptyDataBlock(block, ctx, NO_WEEKLY_READING_NOTE);
-  return { id: block.id, title: dataBlockTitle(block), source: "ranks", period: current, previousPeriod: previous, type: "line", series, note: "Une valeur par semaine (relevés hebdomadaires)." };
+  const latest = lastWeekIn(idx.weeks, current);
+  return { id: block.id, title: dataBlockTitle(block), source: "ranks", period: current, previousPeriod: previous, type: "line", series, note: ["Une valeur par semaine (relevés hebdomadaires).", latest ? excludedNote(readingsAt(idx, latest)) : null].filter(Boolean).join(" ") };
 }
 
 async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: ResolveContext, current: ReportPeriod): Promise<{ rows: GroupRow[]; note: string | null } | { empty: string }> {
@@ -289,7 +297,7 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
   const week = lastWeekIn(idx.weeks, current);
   if (week === null) return { empty: NO_WEEKLY_READING_NOTE };
   const sel = readingsAt(idx, week);
-  const note = `Relevé de la semaine du ${formatDayFr(week)}.`;
+  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, excludedNote(sel)].filter(Boolean).join(" ");
   if (block.dimension === "keyword") {
     return { rows: sel.map((s) => ({ label: s.keyword.query, values: { ...keywordValues(s, ctr) } as Record<string, number | null> })), note };
   }

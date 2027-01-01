@@ -1,3 +1,4 @@
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { domainePrincipal } from "@/lib/seo/superviseur/blog/site-profiles";
 
@@ -104,12 +105,13 @@ interface PlanSerie {
 }
 
 async function planifierSerie(db: ChangementsDb, serie: SerieChangements): Promise<PlanSerie> {
-  const lus = await db.seoRankCheck.findMany({
-    where: { keywordId: serie.keywordId, device: serie.device, locationCode: serie.locationCode },
-    select: { weekStart: true, url: true, position: true },
+  const bruts = await db.seoRankCheck.findMany({
+    where: { keywordId: serie.keywordId, device: serie.device, locationCode: serie.locationCode, ...READABLE_CHECK },
+    select: { weekStart: true, url: true, position: true, status: true, depthRead: true },
     orderBy: { weekStart: "desc" },
     take: RELEVES_MAX_PAR_SERIE,
   });
+  const lus = bruts.filter((r) => measureCheck(r) !== "unknown");
   const attendus = detecterChangementsPage(lus);
   const evaluables = datesEvaluables(lus);
   const plusAncienne = lus.length > 0 ? [...lus].map((r) => r.weekStart).sort()[0]! : null;

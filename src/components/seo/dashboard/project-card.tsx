@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { AlertTriangle, Archive } from "lucide-react";
 import type { ReactNode } from "react";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
@@ -132,7 +133,8 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
               <> · aucune position observée ({visibility.unrankedCount} Hors top 100)</>
             ) : visibility.averagePosition !== null ? (
               ` · position moyenne (pénalisée) ${formatDecimal(visibility.averagePosition, 1)}`
-            ) : null} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
+            ) : null}
+            {visibility.excludedCount ? ` · ${excludedLabel(visibility.excludedCount)}` : ""} · top 3 : {visibility.top3} · top 10 : {visibility.top10}
           </p>
         </Metric>
       );

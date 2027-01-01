@@ -12,6 +12,7 @@
  *   derniers jours de données ramenés au mois). Une lecture qui échoue retombe sur la courbe standard / aucune demande : l'écran ne
  *   tombe jamais pour cela. `loadRankDataset` seul ne lit ni l'une ni l'autre (rapports, générateurs d'actions : chiffres inchangés).
  */
+import { isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
@@ -278,6 +279,18 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
 // Jeu de données
 // ─────────────────────────────────────────────────────────────
 
+/** Champs de lecture d'un relevé, seulement quand ils s'écartent du cas sûr. */
+function reading(
+  c: { position: number | null; status: string; confirmStatus: string; checkedAt: Date; depthRead: number | null },
+  now: Date,
+): Pick<RankPoint, "measure" | "weak" | "depthRead"> {
+  return {
+    ...(measureCheck(c) === "unknown" ? { measure: "unknown" as const } : {}),
+    ...(isWeakCheck(c, now) ? { weak: true } : {}),
+    ...(c.depthRead === null ? {} : { depthRead: c.depthRead }),
+  };
+}
+
 const metricKey = (query: string, languageCode: string): string => `${query}\u0000${languageCode}`;
 
 /**
@@ -309,7 +322,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
           where: { siteId: site.id, status: { not: "ERREUR" }, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
-          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true, ownUrls: true, status: true, confirmStatus: true },
+          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true, ownUrls: true, status: true, confirmStatus: true, depthRead: true },
           orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
         }),
     keywords.length === 0
@@ -320,6 +333,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
         }),
   ]);
 
+  const asOfDate = ctx.asOf ? new Date(ctx.asOf) : new Date();
   const points: RankPoint[] = [];
   const otherPoints: RankPoint[] = [];
   const weeks = new Set<IsoDay>();
@@ -339,6 +353,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       ...(c.ownUrls && c.ownUrls !== "[]" ? { ownUrls: parseOwnUrls(c.ownUrls) } : {}),
       status: isRankCheckStatus(c.status) ? c.status : "OK",
       confirmStatus: isRankConfirmStatus(c.confirmStatus) ? c.confirmStatus : "NONE",
+      ...reading(c, asOfDate),
     });
   }
 
@@ -612,7 +627,7 @@ function emptyBlock(siteId: string, trackedKeywords: number, hasData: boolean): 
  * demande d'après les impressions pour les mots-clés sans volume (une lecture groupée, seulement s'il y en a). Erreur : repli standard.
  */
 export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date()): Promise<Map<string, SiteRankBlockData>> {
-  void now; // la fenêtre se compte depuis la dernière semaine de chaque site, pas depuis aujourd'hui
+  // `now` ne sert qu'à l'âge des vérifications : la fenêtre se compte depuis la dernière semaine de chaque site.
   const out = new Map<string, SiteRankBlockData>();
   const ids = [...new Set(siteIds)];
   if (ids.length === 0) return out;
@@ -638,7 +653,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
           where: { siteId: { in: [...startBySite.keys()] }, status: { not: "ERREUR" }, weekStart: { gte: globalStart } },
-          select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true },
+          select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, status: true, confirmStatus: true, checkedAt: true, depthRead: true },
         }),
     keywordRows.length === 0
       ? Promise.resolve([])
@@ -726,7 +741,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       return k && siteDemand ? (siteDemand.get(normalizeQuery(k.query)) ?? null) : null;
     };
     const curve = curveForRankDevice(curvesBySite.get(siteId), device);
-    const series = weeklySeries(points, volumeOf, { ctr: curve ? ctrFromCurve(curve.points) : undefined, demandOf });
+    const series = weeklySeries(points.map((p) => ({ keywordId: p.keywordId, weekStart: p.weekStart, position: p.position, ...reading(p, now) })), volumeOf, { ctr: curve ? ctrFromCurve(curve.points) : undefined, demandOf });
     const last = series[series.length - 1];
     if (!last) {
       block.device = device;
@@ -741,6 +756,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       averagePosition: last.averagePosition,
       observedAveragePosition: last.observedAveragePosition ?? null,
       unrankedCount: last.unrankedCount ?? 0,
+      ...(last.excludedCount ? { excludedCount: last.excludedCount } : {}),
       previousAveragePosition: before?.averagePosition ?? null,
       estimatedTraffic: last.estimatedTraffic,
       checkedKeywords: last.checked,

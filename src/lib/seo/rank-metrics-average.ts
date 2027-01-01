@@ -32,8 +32,16 @@ export function rankedAverage(positions: readonly (number | null | undefined)[])
   return { value: ranked > 0 ? round1(sum / ranked) : null, ranked, total: positions.length };
 }
 
+/** « 2 non mesurés, exclus du calcul » ; chaîne vide quand rien n'est exclu. */
+export function excludedLabel(count: number | undefined): string {
+  if (!count) return "";
+  return count > 1 ? `${count} non mesurés, exclus du calcul` : "1 non mesuré, exclu du calcul";
+}
+
 /** « 3 classés sur 5 » ; « aucun classé sur 5 » ; « aucun mot-clé relevé » quand `total` est nul. */
-export function rankedBasisLabel(basis: { ranked: number; total: number }): string {
+export function rankedBasisLabel(basis: { ranked: number; total: number; excluded?: number }): string {
+  const excluded = excludedLabel(basis.excluded);
+  if (excluded) return basis.total <= 0 ? excluded : `${rankedBasisLabel({ ranked: basis.ranked, total: basis.total })} · ${excluded}`;
   if (basis.total <= 0) return "aucun mot-clé relevé";
   if (basis.ranked <= 0) return `aucun classé sur ${basis.total}`;
   return `${basis.ranked} ${basis.ranked > 1 ? "classés" : "classé"} sur ${basis.total}`;

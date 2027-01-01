@@ -187,6 +187,12 @@ export interface RankPoint {
   status?: RankCheckStatus;
   /** État de confirmation automatique (`:cf`) du relevé. Absent = « NONE ». */
   confirmStatus?: RankConfirmStatus;
+  /** Lecture du relevé (`measureCheck`). « unknown » = absence non établie. Absent = établie. */
+  measure?: "ranked" | "absent" | "unknown";
+  /** Relevé faible (`isWeakCheck`) : sans rang, il n'entre dans aucun calcul. */
+  weak?: boolean;
+  /** Dernier rang réellement lu dans la page de résultats ; null ou absent = inconnu. */
+  depthRead?: number | null;
 }
 
 /** Métriques d'un mot-clé (SeoKeywordMetric), champs inconnus = null. */
@@ -285,6 +291,8 @@ export interface RankIndicators {
   observedAveragePosition?: number | null;
   /** Nombre de mots-clés non classés (hors top 100). */
   unrankedCount?: number;
+  /** Mots-clés relevés sans rang dont l'absence n'est pas établie : exclus de tous les chiffres ci-dessus. Absent = aucun. */
+  excludedCount?: number;
   /**
    * Part de voix en % (0-100, 1 décimale) : part des clics estimés du site parmi lui et les concurrents suivis (voir
    * `rank-share-of-voice.ts`). `computeIndicators` la laisse à null : elle dépend des positions des concurrents, que seules
@@ -374,8 +382,10 @@ export interface OtherDevicePosition {
   device: RankDevice;
   /** Faux = aucun relevé de cet appareil dans la fenêtre (afficher « pas relevé », pas « Hors top 100 »). */
   checked: boolean;
-  /** null = hors top 100 (si `checked`). */
+  /** null = hors top 100 (si `checked` et sans `positionNote`). */
   position: number | null;
+  /** « À confirmer », « Non confirmé » ou « Non mesuré au-delà du rang N » ; absent = relevé sûr. */
+  positionNote?: string;
   /** Date réelle de ce relevé (ISO) ; null si inconnue ou non relevé. */
   checkedAt: string | null;
 }
@@ -502,7 +512,7 @@ export interface LandscapeView {
    */
   averagePosition: KpiSeries;
   /** Base de la moyenne : « `ranked` classés sur `total` ». */
-  averagePositionBasis: { ranked: number; total: number };
+  averagePositionBasis: { ranked: number; total: number; excluded?: number };
   observedAveragePosition?: number | null;
   unrankedCount?: number;
   /**
@@ -548,6 +558,8 @@ export interface OverviewRow {
   position: number | null;
   /** Le mot-clé a-t-il au moins un relevé ? Faux = « pas encore relevé ». */
   checked: boolean;
+  /** « À confirmer », « Non confirmé » ou « Non mesuré au-delà du rang N » ; absent = relevé sûr. */
+  positionNote?: string;
   previousPosition: number | null;
   places: number | null;
   kind: MoveKind | null;
@@ -698,6 +710,7 @@ export interface CannibalizedKeyword {
   query: string;
   volume: number | null;
   position: number | null;
+  positionNote?: string;
   targetPage: string | null;
   /** Au moins 2 URL, de la plus récente à la plus ancienne. */
   urls: CannibalizingUrl[];
@@ -726,6 +739,7 @@ export interface SerpFeatureKeyword {
   keywordId: string;
   query: string;
   position: number | null;
+  positionNote?: string;
   volume: number | null;
   /** Le site occupe cet élément sur ce mot-clé. */
   owned: boolean;
@@ -762,6 +776,7 @@ export interface SerpMatrixRow {
   keywordId: string;
   query: string;
   position: number | null;
+  positionNote?: string;
   volume: number | null;
   features: SerpFeature[];
   ownFeatures: SerpFeature[];
@@ -806,4 +821,6 @@ export interface SiteRankBlockData extends SiteRankSummary {
   observedAveragePosition?: number | null;
   /** Nombre de mots-clés non classés / hors top 100. */
   unrankedCount?: number;
+  /** Relevés exclus de la dernière semaine (absence non établie). Absent = aucun. */
+  excludedCount?: number;
 }

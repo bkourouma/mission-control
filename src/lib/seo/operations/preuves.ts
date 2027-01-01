@@ -1,3 +1,4 @@
+import { READABLE_CHECK, isAwaitingConfirmation, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { getAuditIssues, listIssuePages } from "@/lib/seo/audit/score-issues";
@@ -242,6 +243,7 @@ export async function ensureRecommendationEvidence(
           ? { keywordId: { in: keywords.map((keyword) => keyword.id) } }
           : {}),
         checkedAt: { lte: now },
+        ...READABLE_CHECK,
       },
       orderBy: { checkedAt: "desc" },
       take: keywords.length ? 12 : 1,
@@ -257,8 +259,12 @@ export async function ensureRecommendationEvidence(
         device: true,
         locationCode: true,
         languageCode: true,
+        status: true,
+        confirmStatus: true,
+        depthRead: true,
       },
     });
+    const uncertain = checks.length > 0 && (measureCheck(checks[0]) === "unknown" || isWeakCheck(checks[0], now) || isAwaitingConfirmation(checks[0], now));
     if (checks.length)
       observation = {
         source: "POSITIONS",
@@ -272,9 +278,10 @@ export async function ensureRecommendationEvidence(
           checks,
           requestedPage: rec.pageUrl,
         },
-        confidence: keywords.length === 1 && checks.length >= 2 ? 0.85 : 0.5,
+        confidence: keywords.length === 1 && checks.length >= 2 && !uncertain ? 0.85 : 0.5,
         blockers: [
           "POSITION_CHANGE_REQUIRES_QUALIFIED_DIAGNOSIS",
+          ...(uncertain ? ["LATEST_POSITION_CHECK_UNCONFIRMED"] : []),
           ...(keywords.length === 1
             ? []
             : ["EXACT_RECOMMENDATION_MEASUREMENT_LINK_MISSING"]),

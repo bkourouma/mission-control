@@ -1,3 +1,4 @@
+import { READABLE_CHECK, isAwaitingConfirmation, measureCheck } from "@/lib/seo/rank-measure";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { PENDING_MAX_AGE_MS, PENDING_SERVICE } from "@/lib/seo/rank-collect";
@@ -72,7 +73,13 @@ interface Check {
   checkedAt: Date;
   position: number | null;
   url: string | null;
+  status: string;
+  confirmStatus: string;
+  depthRead: number | null;
 }
+
+/** Relevé `SUSPECT` que rien n'a confirmé : jamais le fondement d'une action sur le code. */
+const isUnconfirmed = (c: Check) => c.status === "SUSPECT" && c.confirmStatus !== "CONFIRMED";
 
 /** Série retenue d'un mot-clé : celle du relevé le plus récent (égalité : mobile, puis lieu le plus petit), semaines décroissantes. */
 function pickSeries(checks: Check[]): Check[] {
@@ -106,7 +113,7 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
   if (keywords.length === 0) return { source: "POSITIONS", unchanged: false, candidates: [] };
 
   const ids = keywords.map((k) => k.id);
-  const latest = await prisma.seoRankCheck.aggregate({ where: { keywordId: { in: ids } }, _max: { checkedAt: true } });
+  const latest = await prisma.seoRankCheck.aggregate({ where: { keywordId: { in: ids }, ...READABLE_CHECK }, _max: { checkedAt: true } });
   const lastCheckedAt = latest._max.checkedAt ?? null;
   const stale = lastCheckedAt === null || ctx.now.getTime() - lastCheckedAt.getTime() > STALE_CHECK_MS;
   // La règle « relevé ancien » dépend de l'heure : tant qu'elle s'applique, on relit même sans nouveau relevé.
@@ -114,8 +121,8 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
 
   // Relevés sans le gros JSON `results` (relu plus bas pour les seuls relevés à position nulle qui en ont besoin).
   const checks = await prisma.seoRankCheck.findMany({
-    where: { keywordId: { in: ids } },
-    select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true },
+    where: { keywordId: { in: ids }, ...READABLE_CHECK },
+    select: { id: true, keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true, status: true, confirmStatus: true, depthRead: true },
   });
   const byKeyword = new Map<string, Check[]>();
   for (const c of checks) {
@@ -145,7 +152,7 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
     const rows = await prisma.seoRankCheck.findMany({ where: { id: { in: needList.slice(i, i + IN_CHUNK) } }, select: { id: true, results: true } });
     for (const r of rows) if (hasResults(r.results)) withResults.add(r.id);
   }
-  const isValid = (c: Check | undefined): c is Check => c !== undefined && (c.position !== null || withResults.has(c.id));
+  const isValid = (c: Check | undefined): c is Check => c !== undefined && measureCheck(c) !== "unknown" && (c.position !== null || withResults.has(c.id));
 
   // Mots-clés avec un relevé en attente (marqueur récent) ou un échec hebdomadaire ouvert : on n'alerte pas dessus.
   const busy = new Set<string>();
@@ -169,6 +176,7 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
     const valid = other.filter(isValid);
     if (valid.length < 2) return null;
     const [recent, previous] = valid;
+    if (isUnconfirmed(recent) || isUnconfirmed(previous)) return null;
     if (!isFresh(recent) || gapDays(recent.weekStart, previous.weekStart) > MAX_WEEK_GAP_DAYS) return null;
     return isDecline(type, previous.position, recent.position) ? { device: recent.device, from: previous.position, to: recent.position } : null;
   };
@@ -180,6 +188,8 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
     if (!entry || busy.has(kw.id)) continue;
     const { series, other } = entry;
     const [now, before, older] = series;
+    // Vérification automatique encore attendue (moins de 24 h) sur l'un des appareils : ne rien conclure.
+    if ([...series.slice(0, 2), ...other.slice(0, 2)].some((c) => isAwaitingConfirmation(c, ctx.now))) continue;
     if (!isValid(now) || !isValid(before)) continue;
     if (gapDays(now.weekStart, before.weekStart) > MAX_WEEK_GAP_DAYS || !isFresh(now)) continue;
     const p1 = before.position;
@@ -196,7 +206,7 @@ export const collectePositions: Collector = async (ctx): Promise<CollectResult> 
       if (isDrop && p0 !== null && p2 !== null && p2 - p0 < DROP_MIN_PLACES) continue;
     }
 
-    const confirmed = confirmation(other, exitsTopTen ? "exit" : "drop");
+    const confirmed = isUnconfirmed(now) || isUnconfirmed(before) ? null : confirmation(other, exitsTopTen ? "exit" : "drop");
     const pageUrl = kw.page?.trim() || now.url || before.url || null;
     // Baisse non confirmée : rien à modifier sur le site tant qu'un second relevé ne l'a pas établie.
     const base = { siteId, source: "POSITIONS" as const, pageUrl, effort: "MEDIUM" as const, kind: confirmed ? content : ("EXTERNAL_MANUAL" as const) };

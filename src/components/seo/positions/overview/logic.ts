@@ -82,18 +82,18 @@ export function hasEnoughWeeks(series: WeeklyIndicators[]): boolean {
 /** Position exportée : nombre, « Hors top 100 » (jamais « >100 ») ou « pas relevé ». */
 export function positionCsv(row: OverviewRow): string | number {
   if (!row.checked) return "pas relevé";
-  return row.position ?? NOT_RANKED_LABEL;
+  return row.position ?? row.positionNote ?? NOT_RANKED_LABEL;
 }
 
 /** Base de la position moyenne de la DERNIÈRE semaine : « 3 classés sur 5 » (classés sur relevés) ; null sans semaine. */
 export function lastWeekBasisLabel(series: readonly WeeklyIndicators[]): string | null {
   const last = series.at(-1);
-  return last ? rankedBasisLabel({ ranked: last.ranked, total: last.checked }) : null;
+  return last ? rankedBasisLabel({ ranked: last.ranked, total: last.checked, excluded: last.excludedCount }) : null;
 }
 
 /** Position de l'autre appareil, en texte (« 4 », « Hors top 100 », « pas relevé ») ; null si l'autre appareil n'est pas fourni. */
 export function otherDeviceText(row: OverviewRow): string | null {
-  return row.otherDevice ? positionText(row.otherDevice.position, row.otherDevice.checked) : null;
+  return row.otherDevice ? positionText(row.otherDevice.position, row.otherDevice.checked, row.otherDevice.positionNote) : null;
 }
 
 /** Valeur triable de l'autre appareil : sa position, null si hors top 100, non relevé ou absent. */
@@ -110,7 +110,7 @@ export function otherDeviceName(row: OverviewRow): string | null {
 /** Comparaison des deux appareils (« Desktop 4 · Mobile 1 ») ; chaîne vide sans autre appareil. `device` = appareil de la série affichée. */
 export function devicesText(row: OverviewRow, device: RankDevice | undefined): string {
   if (!device || !row.otherDevice) return "";
-  return devicesComparisonLabel({ device, checked: row.checked, position: row.position }, row.otherDevice);
+  return devicesComparisonLabel({ device, checked: row.checked, position: row.position, positionNote: row.positionNote }, row.otherDevice);
 }
 
 /** Relevé « ancien » : l'indicateur fourni par le serveur, sinon déduit de l'âge. */
@@ -131,9 +131,13 @@ export function rowStaleText(row: OverviewRow): string | null {
   return row.checked && isRowStale(row) ? "ancien" : null;
 }
 
-/** Texte « À confirmer » (jamais la couleur seule) pour un relevé `SUSPECT` ; null sinon. */
-export function rowSuspectText(row: Pick<OverviewRow, "checked" | "status">): string | null {
-  return row.checked && row.status === "SUSPECT" ? "À confirmer" : null;
+/**
+ * Pastille à côté d'un RANG incertain (jamais la couleur seule) : « À confirmer » (vérification en cours) ou « Non confirmé » ;
+ * null sinon. Sans rang, le libellé prend la place de la position (voir `PositionValue`).
+ */
+export function rowSuspectText(row: Pick<OverviewRow, "checked" | "status" | "positionNote"> & { position?: number | null }): string | null {
+  if (!row.checked || (row.positionNote && row.position === null)) return null;
+  return row.positionNote ?? (row.status === "SUSPECT" ? "À confirmer" : null);
 }
 
 /** « dernier relevé connu du 2 nov. (il y a 16 j) » quand le relevé vient d'une semaine précédente ; null sinon. */

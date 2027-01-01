@@ -2,6 +2,7 @@
  * Référence d'une mise en ligne : les positions DÉJÀ en base avant elle, pour les mots-clés suivis dont la page est concernée.
  * Aucun relevé n'est demandé (aucune dépense). L'instantané est écrit une seule fois et ne change plus ; `results` n'est jamais copié.
  */
+import { measureCheck } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { RANK_DEVICES, UNKNOWN_LOCATION_CODE } from "@/lib/seo/rank-types";
 import { releasePageKey, type DetectedRelease } from "./detect";
@@ -23,7 +24,7 @@ export async function buildBaseline(release: Pick<DetectedRelease, "siteId" | "p
       status: { not: "ERREUR" },
       checkedAt: { lte: release.releasedAt, gte: new Date(release.releasedAt.getTime() - BASELINE_MAX_AGE_DAYS * DAY_MS) },
     },
-    select: { keywordId: true, device: true, locationCode: true, languageCode: true, checkedAt: true, position: true, url: true, status: true },
+    select: { keywordId: true, device: true, locationCode: true, languageCode: true, checkedAt: true, position: true, url: true, status: true, depthRead: true },
     orderBy: [{ checkedAt: "desc" }, { id: "desc" }],
   });
   const byKeyword = new Map<string, typeof checks>();
@@ -45,7 +46,8 @@ export async function buildBaseline(release: Pick<DetectedRelease, "siteId" | "p
     // Les deux appareils sont comparés au même lieu : celui du mot-clé, sinon celui de son dernier relevé.
     const locationCode = keyword.locationCode ?? own[0]?.locationCode ?? UNKNOWN_LOCATION_CODE;
     for (const device of RANK_DEVICES) {
-      const check = own.find((c) => c.device === device && c.locationCode === locationCode);
+      // Un relevé non mesuré ne devient jamais un « hors top 100 » de référence.
+      const check = own.find((c) => c.device === device && c.locationCode === locationCode && measureCheck(c) !== "unknown");
       entries.push({
         keywordId: keyword.id,
         query: keyword.query,

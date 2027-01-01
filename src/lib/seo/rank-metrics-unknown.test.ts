@@ -53,6 +53,7 @@ describe("relevé d'absence non établie", () => {
 
   it("Pages : la cible du mot-clé non mesuré n'est pas dite « Hors top 100 »", () => {
     expect(buildPagesView(truncated).states.unranked).toBe(0);
+    expect(buildPagesView(truncated).excludedTargets).toBe(1);
   });
 
   it("une absence établie compte toujours", () => {

@@ -29,6 +29,8 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.seoRankCheck.deleteMany();
   await db.seoKeyword.deleteMany();
+  await db.serpCheck.deleteMany();
+  await db.seoRecommendation.deleteMany();
   await db.dataForSeoSpend.deleteMany();
   await db.site.deleteMany();
   await db.site.create({ data: { id: SITE, name: "Exemple", domain: "exemple.com", scopeValue: "exemple.com", country: "CI" } });
@@ -300,5 +302,73 @@ describe("autres lecteurs : un échec ne remplace pas le dernier relevé lu", ()
     );
     expect(out).toMatchObject({ value: 4 });
     expect(out.note).toContain("1 non mesuré, exclu du calcul.");
+  });
+});
+
+describe("un relevé ERREUR plus récent qu'un OK ne change pas le résultat", () => {
+  /** Calcule, ajoute une mesure en erreur la semaine suivante, recalcule. */
+  async function avantApres<T>(lire: () => Promise<T>): Promise<[T, T]> {
+    const k = await mkKeyword("tarifs");
+    await check(k.id, W2, 4);
+    const avant = await lire();
+    await check(k.id, W3, null, ERREUR);
+    return [avant, await lire()];
+  }
+
+  it("centre de pilotage : date du dernier relevé", async () => {
+    const { lireEtatCentre } = await import("@/lib/seo/superviseur/centre/etat");
+    const [avant, apres] = await avantApres(async () => (await lireEtatCentre({ siteIds: [SITE], now: NOW })).find((e) => e.actionId === "POSITIONS_RELEVE"));
+    expect(avant?.dernierSucces).toBe(`${W2}T06:00:00.000Z`);
+    expect(apres).toEqual(avant);
+  });
+
+  it("outil du superviseur : lire_centre_pilotage", async () => {
+    const { lireCentrePilotage } = await import("@/lib/seo/chat/outils/lecture/superviseur");
+    const [avant, apres] = await avantApres(() => donneesDe(lireCentrePilotage, { siteId: SITE }, base.contexte({ maintenant: () => NOW })));
+    expect(JSON.stringify(avant)).toContain(W2);
+    expect(apres).toEqual(avant);
+  });
+
+  it("décision éditoriale", async () => {
+    const { getEditorialDecision } = await import("@/lib/seo/operations/editorial");
+    const [avant, apres] = await avantApres(() => getEditorialDecision(SITE, "tarifs", NOW));
+    expect(avant.source).toBe("POSITIONS");
+    expect(apres).toEqual(avant);
+  });
+
+  it("preuve d'une recommandation de positions", async () => {
+    const { ensureRecommendationEvidence } = await import("@/lib/seo/operations/preuves");
+    let n = 0;
+    const [avant, apres] = await avantApres(async () => {
+      const rec = await db.seoRecommendation.create({ data: { siteId: SITE, fingerprint: `p-${++n}`, title: "Position en baisse : « tarifs »", source: "POSITIONS" } });
+      const proof = await ensureRecommendationEvidence(rec.id, NOW);
+      return { sourceRef: proof.sourceRef, confidence: proof.confidence, observedAt: proof.observedAt, facts: proof.facts, blockers: proof.blockers };
+    });
+    expect(avant.facts).toContain(W2);
+    expect(apres).toEqual(avant);
+  });
+
+  it("état des lieux", async () => {
+    const { generateStatusReport } = await import("@/lib/seo/autopilote/etat-des-lieux");
+    const [avant, apres] = await avantApres(() => generateStatusReport(SITE, NOW));
+    expect(avant.positions).toMatchObject({ tracked: 1, top10: 1 });
+    expect(apres).toEqual(avant);
+  });
+});
+
+describe("vue top 10 : page de résultats tronquée", () => {
+  it("le site n'est pas dit non classé au-delà du rang lu", async () => {
+    const k = await mkKeyword("tarifs");
+    await check(k.id, W3, null, { depthRead: 30 });
+    await db.serpCheck.create({ data: { keywordId: k.id, country: "ci", appareil: "mobile", codeLieu: 2384, checkedAt: new Date(`${W3}T06:00:00.000Z`), ownPosition: null, blocs: "[]", results: "[]" } });
+    await check(k.id, W3, null, { depthRead: 30, device: "desktop" });
+
+    const { lireTop10MotCle } = await import("@/lib/seo/serp-historique/lecture");
+    const lecture = await lireTop10MotCle({ siteId: SITE, motCleId: k.id, now: NOW, prisma: db });
+    expect(lecture!.releves.map((r) => r.positionNote)).toEqual(["non mesuré au-delà du rang 30", "non mesuré au-delà du rang 30"]);
+
+    const { lireSerpMotCle } = await import("@/lib/seo/chat/outils/lecture/serp-mot-cle");
+    const out = await donneesDe(lireSerpMotCle, { siteId: SITE, motCleId: k.id, texte: null, appareil: null, semaines: null, limite: null, dateAvant: null, dateApres: null }, base.contexte({ maintenant: () => NOW }));
+    expect(JSON.stringify(out)).toContain('"positionNote":"non mesuré au-delà du rang 30"');
   });
 });

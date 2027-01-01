@@ -1,5 +1,6 @@
 import { Panel } from "@/components/seo/rank/panel";
 import { weekLabel } from "@/components/seo/rank/logic";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import type { PagesView } from "@/lib/seo/rank-metrics-types";
 import { RankedPagesTable, TargetsTable } from "./pages-tables";
 
@@ -14,6 +15,7 @@ export function PagesScreen({ view }: { view: PagesView }) {
         title="Page cible prévue et page réellement classée"
         description="Pour chaque mot-clé, la page que vous aviez prévue est-elle celle que Google classe ? Une autre page peut avoir pris sa place : c'est un signe de cannibalisation ou d'un contenu mal ciblé."
       >
+        {view.excludedTargets > 0 && <p className="mb-3 text-xs text-muted-foreground">{excludedLabel(view.excludedTargets)}</p>}
         <TargetsTable targets={view.targets} states={view.states} />
       </Panel>
     </div>

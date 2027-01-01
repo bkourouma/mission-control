@@ -710,7 +710,7 @@ export function buildPagesView(ds: RankDataset): PagesView {
     })
     .sort(byQuery);
 
-  return { week: win.endWeek, pages, targets, states };
+  return { week: win.endWeek, pages, targets, excludedTargets: sel.length - targets.length, states };
 }
 
 // ─────────────────────────────────────────────────────────────

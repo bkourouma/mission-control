@@ -2,9 +2,11 @@
  * Fonctions pures du panneau « Mises en ligne » : libellés, variation et devis du relevé à la demande (aucun DOM).
  * Le flux payant reçoit `request` en paramètre : le devis (dryRun) n'envoie rien, seul `confirmRefresh` dépense.
  */
+import { releveErrorMessage } from "@/components/seo/positions/overview/releve-api";
 import { formatDateTimeFr } from "@/components/seo/positions/overview/releve-logic";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { formatLongDate, formatShortDate } from "@/components/seo/ui/format";
-import type { RankDevice } from "@/lib/seo/rank-types";
+import { RANK_DEVICE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
 import { ON_DEMAND_MAX_KEYWORDS, type OnDemandRequestBody, type OnDemandResponse } from "@/lib/seo/rank-releve-types";
 import type { GscWindow, ReleaseHorizonView, ReleasePoint } from "@/lib/seo/releases/types";
 
@@ -120,4 +122,15 @@ export async function confirmRefresh(siteId: string, quote: RefreshQuote, reques
     }
   }
   return outcomes;
+}
+
+/** Message d'erreur affichable : celui du serveur, sans nom de réglage. */
+export const refreshErrorMessage = (err: unknown): string => plainServerMessage(releveErrorMessage(err));
+
+/** Notification d'un envoi : réussite ou échec, précédé de l'appareil. */
+export function outcomeNotice({ device, response, error }: RefreshOutcome): { ok: boolean; text: string } {
+  const label = RANK_DEVICE_LABELS[device];
+  if (!response) return { ok: false, text: `${label} : ${refreshErrorMessage(error)}` };
+  const fallback = response.launched ? "relevé lancé." : "aucun relevé n'a été lancé.";
+  return { ok: response.launched, text: `${label} : ${plainServerMessage(response.message || fallback)}` };
 }

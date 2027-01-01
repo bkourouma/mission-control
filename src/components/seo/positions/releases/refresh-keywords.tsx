@@ -1,14 +1,14 @@
 "use client";
 
-import { Gauge, Loader2 } from "lucide-react";
+import { Gauge } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { releveErrorMessage, requestReleve } from "@/components/seo/positions/overview/releve-api";
+import { requestReleve } from "@/components/seo/positions/overview/releve-api";
 import { formatUsd, refusalLabel } from "@/components/seo/positions/overview/releve-logic";
 import { Button } from "@/components/ui/button";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
-import { confirmRefresh, quoteRefresh, type RefreshQuote } from "./logic";
+import { confirmRefresh, outcomeNotice, quoteRefresh, refreshErrorMessage, type RefreshQuote } from "./logic";
 
 /** Devis affiché avant toute dépense : coût, budget, refus, puis confirmation explicite. */
 export function RefreshQuoteView({ quote, sending, onConfirm, onCancel }: { quote: RefreshQuote; sending: boolean; onConfirm: () => void; onCancel: () => void }) {
@@ -45,8 +45,7 @@ export function RefreshQuoteView({ quote, sending, onConfirm, onCancel }: { quot
       ) : null}
       <div className="flex flex-wrap gap-2">
         {quote.accepted > 0 ? (
-          <Button type="button" size="sm" disabled={sending} onClick={onConfirm}>
-            {sending ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null}
+          <Button type="button" size="sm" loading={sending} disabled={sending} onClick={onConfirm}>
             Confirmer la dépense ({formatUsd(quote.estimatedUsd)})
           </Button>
         ) : (
@@ -75,7 +74,7 @@ export function RefreshKeywords({ siteId, keywordIds, title }: { siteId: string;
     try {
       setQuote(await quoteRefresh(siteId, keywordIds, requestReleve));
     } catch (err) {
-      toast.error(releveErrorMessage(err));
+      toast.error(refreshErrorMessage(err));
     } finally {
       lock.current = false;
       setBusy(null);
@@ -87,11 +86,9 @@ export function RefreshKeywords({ siteId, keywordIds, title }: { siteId: string;
     lock.current = true;
     setBusy("send");
     try {
-      for (const { device, response, error } of await confirmRefresh(siteId, quote, requestReleve)) {
-        const label = RANK_DEVICE_LABELS[device];
-        if (!response) toast.error(`${label} : ${releveErrorMessage(error)}`);
-        else if (response.launched) toast.success(`${label} : ${response.message || "relevé lancé."}`);
-        else toast.error(`${label} : ${response.message || "aucun relevé n'a été lancé."}`);
+      for (const outcome of await confirmRefresh(siteId, quote, requestReleve)) {
+        const { ok, text } = outcomeNotice(outcome);
+        (ok ? toast.success : toast.error)(text);
       }
       // Le devis est consommé : une nouvelle dépense demande un nouveau devis.
       setQuote(null);
@@ -107,8 +104,8 @@ export function RefreshKeywords({ siteId, keywordIds, title }: { siteId: string;
       {quote ? (
         <RefreshQuoteView quote={quote} sending={busy === "send"} onConfirm={() => void confirm()} onCancel={() => setQuote(null)} />
       ) : (
-        <Button type="button" size="sm" variant="outline" disabled={busy !== null} onClick={() => void askQuote()} aria-label={`Actualiser ces mots-clés (payant) : ${title}`}>
-          {busy === "quote" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Gauge data-icon="inline-start" />}
+        <Button type="button" size="sm" variant="outline" loading={busy === "quote"} disabled={busy !== null} onClick={() => void askQuote()} aria-label={`Actualiser ces mots-clés (payant) : ${title}`}>
+          <Gauge data-icon="inline-start" />
           Actualiser ces mots-clés (payant)
         </Button>
       )}

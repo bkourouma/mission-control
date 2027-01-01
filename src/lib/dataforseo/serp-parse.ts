@@ -1,7 +1,7 @@
 import type { RankDevice, RankResult, SerpFeature } from "@/lib/seo/rank-types";
 import { estTypeBlocSerp, type TypeBlocSerp } from "@/lib/seo/serp-historique/types";
 import { hostMatchesDomain, isGoogleGotoUrl, isGoogleHost, isValidResolvedDomain, resolveOrganicLink } from "./domain";
-import { DATAFORSEO_NO_SEARCH_RESULTS_CODE } from "./errors";
+import { DATAFORSEO_NO_SEARCH_RESULTS_CODE, DATAFORSEO_PARTIAL_RESULTS_CODE } from "./errors";
 import { asArray, asRecord, num, str } from "./util";
 
 /** Lecture d'une réponse SERP « advanced » de DataForSEO, défensive : jamais d'exception de parsing. */
@@ -44,12 +44,14 @@ export interface ParsedSerp {
   blocks?: ParsedBlock[];
   /** Nombre d'items organiques résolus avec un domaine TLD valide hors Google. */
   resolvedOrganicCount?: number;
-  /** Nombre d'items organiques dont l'URL brute était `google.com/goto` non résolue. */
+  /** Nombre d'items organiques dont le site est inconnu : URL brute `google.com/goto` non résolue ET domaine introuvable. */
   gotoCount?: number;
   /** Ratio `gotoCount / organic.length` (0 si `organic.length === 0`). */
   gotoRatio?: number;
-  /** Code d'état de tâche DataForSEO particulier (ex. 40102 « No Search Results ») lorsqu'il est signalé. */
+  /** Code d'état de tâche DataForSEO particulier lorsqu'il est signalé : 40102 « No Search Results », 40106 « résultats partiels ». */
   statusCode?: number;
+  /** Nombre de pages de résultats réellement lues par DataForSEO (`pages_count`) ; absent si la réponse ne le dit pas. */
+  pagesCount?: number;
 }
 
 const MAX_DESCRIPTION = 1000;
@@ -159,7 +161,7 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
       const entry: ParsedOrganic = { rank, absoluteRank: num(item.rank_absolute), domain, url: cleanUrl, title: rawTitle };
       const description = (str(item.description) ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_DESCRIPTION).trim();
       if (description) entry.description = description;
-      organicRows.push({ entry, unresolvedGoto: cleanUrl === null && isGoogleGotoUrl(rawUrl) });
+      organicRows.push({ entry, unresolvedGoto: cleanUrl === null && isGoogleGotoUrl(rawUrl) && !isValidResolvedDomain(domain) });
       continue;
     }
     const feature = FEATURE_BY_TYPE[type];
@@ -204,7 +206,9 @@ export function parseSerpTask(task: unknown, fallbackNow: Date): ParsedSerp | nu
     gotoCount,
     gotoRatio,
   };
-  if (apiStatusCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE) parsed.statusCode = apiStatusCode;
+  if (apiStatusCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE || apiStatusCode === DATAFORSEO_PARTIAL_RESULTS_CODE) parsed.statusCode = apiStatusCode;
+  const pagesCount = num(result.pages_count);
+  if (pagesCount !== null) parsed.pagesCount = pagesCount;
   if (total !== null) parsed.totalResults = total;
   if (paaQuestions.length > 0) parsed.paaQuestions = paaQuestions;
   if (blocks.length > 0) parsed.blocks = blocks;

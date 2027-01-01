@@ -177,7 +177,11 @@ describe("traduction des erreurs", () => {
 
   it.each([
     [401, undefined, "auth", false],
-    [200, 40101, "auth", false],
+    [200, 40100, "auth", false],
+    [200, 40101, "engine_error", true],
+    [200, 40103, "task_failed", false],
+    [200, 40401, "not_found", false],
+    [200, 40403, "not_found", false],
     [200, 40102, "no_results", false],
     [402, undefined, "balance", false],
     [200, 40200, "balance", false],

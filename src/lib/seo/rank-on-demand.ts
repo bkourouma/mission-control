@@ -9,7 +9,7 @@ import type { DataForSeoClient, SerpTaskInput } from "@/lib/dataforseo/client";
 import { HttpError } from "@/lib/http";
 import { PENDING_MAX_AGE_MS, PENDING_SERVICE, NOT_CONFIGURED_MESSAGE } from "@/lib/seo/rank-collect";
 import { baseRankTag, buildRankTag, type RankKey } from "@/lib/seo/rank-collect-logic";
-import { recordRankEvent } from "@/lib/seo/rank-events";
+import { loadOnDemandOutcomes, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import {
   ON_DEMAND_MAX_KEYWORDS,
@@ -240,12 +240,14 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       select: { keywordId: true, device: true, locationCode: true, weekStart: true },
     });
     const recent = new Set(recentChecks.map((r) => `${r.keywordId}|${r.device}|${r.locationCode}|${r.weekStart}`));
+    // Un relevé payé dont la page était illisible laisse la ligne de la semaine telle quelle : sa date n'est que dans le journal.
+    const outcomes = await loadOnDemandOutcomes(db, { siteId: site.id, since: new Date(now.getTime() - ON_DEMAND_MIN_INTERVAL_MS + 1) });
     for (let i = candidates.length - 1; i >= 0; i--) {
       const c = candidates[i]!;
       if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag) || pendingTags.has(c.confirmTag)) {
         refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending, c.key.device);
         candidates.splice(i, 1);
-      } else if (recent.has(keyString(c.key))) {
+      } else if (recent.has(keyString(c.key)) || outcomes.get(c.tag)?.expired === false) {
         refuse(c.keywordId, c.query, "recent", MESSAGES.recent, c.key.device);
         candidates.splice(i, 1);
       }

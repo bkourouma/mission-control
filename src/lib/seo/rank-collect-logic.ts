@@ -1,14 +1,16 @@
 import { hostMatchesDomain, isGoogleGotoUrl, isGoogleHost, isValidResolvedDomain, normalizeDomain } from "@/lib/dataforseo/domain";
-import { DATAFORSEO_NO_SEARCH_RESULTS_CODE } from "@/lib/dataforseo/errors";
+import { DATAFORSEO_NO_SEARCH_RESULTS_CODE, DATAFORSEO_PARTIAL_RESULTS_CODE } from "@/lib/dataforseo/errors";
 import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { findOwnRank, ownedFeatures, toRankResults, type ParsedOrganic, type ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { matchesGscPage, pageScopeRule } from "@/lib/seo/scope-filter";
+import { isFullDepth } from "@/lib/seo/rank-measure";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { domainAliasesFor } from "@/lib/seo/superviseur/blog/site-profiles";
 import { CONFIRM_TAG_SUFFIX, ON_DEMAND_TAG_SUFFIX } from "@/lib/seo/rank-releve-types";
 import {
   MAX_HOLDERS_PER_FEATURE,
   MAX_OWN_URLS,
+  RANK_DEPTH,
   RANK_DEVICES,
   weekStartOf,
   type FeatureHolders,
@@ -40,6 +42,12 @@ export const SUSPECT_RECENT_WINDOW_DAYS = 14;
 export const SUSPECT_TOP_POSITION_MAX = 20;
 /** Position précédente ≤ 50 d'un mot-clé prioritaire passant à `null` -> `SUSPECT`. */
 export const SUSPECT_PRIORITY_POSITION_MAX = 50;
+/** Au-delà de ce rang, la disparition d'un mot-clé non prioritaire ne vaut pas une confirmation payante. */
+export const CONFIRM_PREVIOUS_POSITION_MAX = 50;
+/** Résultats rendus par page demandée à DataForSEO (100 rangs = 10 pages). */
+const RESULTS_PER_PAGE = 10;
+/** Même si toutes les pages sont annoncées lues, moins de rangs que cela ne prouve pas que la page de résultats est complète. */
+const COMPLETE_MIN_DEPTH = 50;
 /** Chute numérique > 50 places entre deux relevés récents -> `SUSPECT`. */
 export const SUSPECT_DROP_PLACES_THRESHOLD = 50;
 /** Effet « salve » : au moins 3 mots-clés ou ≥ 30 % (et ≥ 2 mots-clés) des classés de la semaine précédente passent à `null`. */
@@ -59,6 +67,30 @@ export const CONFIRM_BUDGET_RESERVE_USD = 5;
 export function maxConfirmPerSiteWeek(trackedKeywordsCount: number): number {
   if (!Number.isFinite(trackedKeywordsCount) || trackedKeywordsCount <= 0) return 0;
   return Math.min(CONFIRM_MAX_PER_SITE_WEEK, Math.max(1, Math.ceil(CONFIRM_SITE_WEEK_RATIO * trackedKeywordsCount)));
+}
+
+export interface ConfirmRankInput {
+  status: string;
+  /** Dernier rang sûr (moins de 15 jours) avant ce relevé ; null = aucun. */
+  previousPosition: number | null;
+  /** Mot-clé portant l'étiquette prioritaire du site. */
+  isPriority: boolean;
+}
+
+/**
+ * Ordre de passage des confirmations quand le plafond ne suffit pas (le plus petit d'abord) ; null = ne vaut pas une confirmation.
+ *  0. chute d'un mot-clé prioritaire ; 1, 2, 3. ancien rang dans le top 3, le top 10, le top 20 ; 4. relevé illisible d'un mot-clé
+ *  du top 20 ; 5. le reste. Un ancien rang au-delà de 50 sans étiquette prioritaire n'est jamais confirmé.
+ */
+export function confirmTier({ status, previousPosition: prev, isPriority }: ConfirmRankInput): number | null {
+  if (!isPriority && prev !== null && prev > CONFIRM_PREVIOUS_POSITION_MAX) return null;
+  if (status === "SUSPECT") {
+    if (isPriority) return 0;
+    if (prev !== null && prev <= 3) return 1;
+    if (prev !== null && prev <= 10) return 2;
+    if (prev !== null && prev <= SUSPECT_TOP_POSITION_MAX) return 3;
+  } else if (prev !== null && prev <= SUSPECT_TOP_POSITION_MAX) return 4;
+  return 5;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -193,6 +225,8 @@ export interface RankCheckData {
   ownUrls: string;
   /** Nombre de résultats organiques résolus avec domaine TLD valide hors Google. */
   organicCount: number;
+  /** Rang jusqu'auquel la page de résultats a été lue (100 = toutes les pages demandées) ; null = aucune ligne lue. */
+  depthRead: number | null;
   features: string;
   ownFeatures: string;
   /** JSON compact : { <élément>: [domaines occupants] }, éléments présents avec au moins un domaine seulement. */
@@ -228,8 +262,20 @@ function resolvedOrganicCountOf(parsed: ParsedSerp): number {
   return parsed.resolvedOrganicCount ?? parsed.organic.filter((o) => isValidResolvedDomain(o.domain)).length;
 }
 
+/**
+ * Profondeur lue : 100 quand DataForSEO dit avoir lu toutes les pages demandées, sinon le plus grand rang organique rendu. Une réponse
+ * partielle (40106) ou très courte n'est jamais comptée comme complète, quoi qu'annonce `pages_count`.
+ */
+export function depthReadOf(parsed: ParsedSerp): number | null {
+  const maxRank = parsed.organic.reduce((max, o) => Math.max(max, o.rank), 0);
+  if (maxRank <= 0) return null;
+  const allPages = parsed.pagesCount !== undefined && parsed.pagesCount >= RANK_DEPTH / RESULTS_PER_PAGE;
+  if (allPages && parsed.statusCode !== DATAFORSEO_PARTIAL_RESULTS_CODE && maxRank >= COMPLETE_MIN_DEPTH) return RANK_DEPTH;
+  return Math.min(maxRank, RANK_DEPTH);
+}
+
 function gotoStatsOf(parsed: ParsedSerp): { gotoCount: number; gotoRatio: number } {
-  const gotoCount = parsed.gotoCount ?? parsed.organic.filter((o) => isGoogleGotoUrl(o.url)).length;
+  const gotoCount = parsed.gotoCount ?? parsed.organic.filter((o) => isGoogleGotoUrl(o.url) && !isValidResolvedDomain(o.domain)).length;
   const gotoRatio = parsed.gotoRatio ?? (parsed.organic.length > 0 ? gotoCount / parsed.organic.length : 0);
   return { gotoCount, gotoRatio };
 }
@@ -242,6 +288,7 @@ export function buildRankData(parsed: ParsedSerp, site: RankSite, taskId: string
     url: own ? cleanRankedUrl(own.url) : null,
     ownUrls: JSON.stringify(ownUrls),
     organicCount: resolvedOrganicCountOf(parsed),
+    depthRead: depthReadOf(parsed),
     features: JSON.stringify(parsed.features),
     ownFeatures: JSON.stringify(ownedFeatures(parsed, site.domain)),
     featureHolders: JSON.stringify(buildFeatureHolders(parsed, site.domain)),
@@ -282,7 +329,7 @@ export interface ClassifySerpInput {
   isPriority?: boolean;
   /** Contexte d'effet « salve » pour le même `(siteId, device, weekStart)`. */
   burst?: BurstContext | null;
-  /** Vrai lors de l'ingestion d'une tâche de confirmation `:cf`. */
+  /** Vrai si ce relevé sert de confirmation : tâche `:cf`, ou relevé à la demande fait après un relevé `SUSPECT`. */
   isConfirmation?: boolean;
   /** Code API explicite (par défaut `parsed.statusCode`). */
   apiStatusCode?: number | null;
@@ -292,6 +339,7 @@ export interface SerpClassification {
   status: RankCheckStatus;
   statusReason: RankStatusReason | null;
   organicCount: number;
+  depthRead: number | null;
   gotoCount: number;
   gotoRatio: number;
   confirmStatus: RankConfirmStatus;
@@ -310,10 +358,10 @@ export function isBurstDrop(droppedToNullCount: number, previousRankedCount: num
 function recentPreviousOkPosition(previousOk: ClassifySerpInput["previousOk"], refNow: Date): number | null {
   if (!previousOk || previousOk.position === null || !Number.isFinite(previousOk.position)) return null;
   const maxAgeMs = SUSPECT_RECENT_WINDOW_DAYS * 86_400_000;
-  if (previousOk.checkedAt) {
-    if (refNow.getTime() - previousOk.checkedAt.getTime() > maxAgeMs) return null;
-  } else if (previousOk.weekStart) {
-    const prevMs = new Date(`${previousOk.weekStart}T00:00:00Z`).getTime();
+  // De semaine à semaine quand elle est connue : l'heure du passage ne décide pas si un relevé d'il y a deux semaines compte.
+  const prevWeek = previousOk.weekStart ?? (previousOk.checkedAt ? weekStartOf(previousOk.checkedAt) : null);
+  if (prevWeek) {
+    const prevMs = new Date(`${prevWeek}T00:00:00Z`).getTime();
     const refMs = new Date(`${weekStartOf(refNow)}T00:00:00Z`).getTime();
     if (Number.isFinite(prevMs) && Number.isFinite(refMs) && refMs - prevMs > maxAgeMs) return null;
   }
@@ -334,7 +382,10 @@ export function classifySerpCheck(input: ClassifySerpInput): SerpClassification 
   const prevPos = recentPreviousOkPosition(input.previousOk, refNow);
   const hasCleanOwnRank = position !== null && cleanUrl !== null;
 
-  const base = { organicCount, gotoCount, gotoRatio };
+  const depthRead = depthReadOf(parsed);
+  const fullDepth = isFullDepth(depthRead);
+
+  const base = { organicCount, depthRead, gotoCount, gotoRatio };
 
   // 1. ERREUR : réponse vide, 40102, trop de redirections google.com/goto non résolues, ou SERP dégradée (< 10 organiques sans rang propre)
   if (apiCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE) {
@@ -356,7 +407,7 @@ export function classifySerpCheck(input: ClassifySerpInput): SerpClassification 
       confirmedAt: null,
     };
   }
-  if (gotoRatio > SERP_MAX_GOTO_RATIO) {
+  if (gotoRatio > SERP_MAX_GOTO_RATIO && !hasCleanOwnRank) {
     return {
       ...base,
       status: "ERREUR",
@@ -375,8 +426,12 @@ export function classifySerpCheck(input: ClassifySerpInput): SerpClassification 
     };
   }
 
-  // 2. Confirmation `:cf` saine : convergence terminale vers OK / CONFIRMED (jamais de boucle SUSPECT)
+  // 2. Confirmation saine : convergence terminale vers OK / CONFIRMED (jamais de boucle SUSPECT). Une absence dans une page lue
+  //    en partie ne confirme rien.
   if (isConfirmation) {
+    if (position === null && !fullDepth) {
+      return { ...base, status: "SUSPECT", statusReason: "truncated_serp", confirmStatus: "EXPIRED", confirmedAt: null };
+    }
     return {
       ...base,
       status: "OK",
@@ -388,27 +443,22 @@ export function classifySerpCheck(input: ClassifySerpInput): SerpClassification 
 
   // 3. SUSPECT : chute brutale ou effet « salve » sur SERP formellement saine
   if (position === null) {
-    if (input.burst && isBurstDrop(input.burst.droppedToNullCount, input.burst.previousRankedCount)) {
+    // Absent d'une page lue jusqu'au rang 18 : cela ne dit rien d'un site qui était 35e, et une confirmation n'apprendrait rien.
+    const informative = fullDepth || (prevPos !== null && prevPos <= depthRead!);
+    const worthConfirming = prevPos === null || prevPos <= CONFIRM_PREVIOUS_POSITION_MAX || input.isPriority === true;
+    const burst = input.burst != null && isBurstDrop(input.burst.droppedToNullCount, input.burst.previousRankedCount) && worthConfirming;
+    const sudden =
+      prevPos !== null && (prevPos <= SUSPECT_TOP_POSITION_MAX || (input.isPriority === true && prevPos <= SUSPECT_PRIORITY_POSITION_MAX));
+    if (informative && (burst || sudden)) {
       return {
         ...base,
         status: "SUSPECT",
-        statusReason: "burst_drop",
+        statusReason: !fullDepth ? "truncated_serp" : burst ? "burst_drop" : "sudden_drop",
         confirmStatus: "PENDING",
         confirmedAt: null,
       };
     }
-    if (
-      prevPos !== null &&
-      (prevPos <= SUSPECT_TOP_POSITION_MAX || (input.isPriority === true && prevPos <= SUSPECT_PRIORITY_POSITION_MAX))
-    ) {
-      return {
-        ...base,
-        status: "SUSPECT",
-        statusReason: "sudden_drop",
-        confirmStatus: "PENDING",
-        confirmedAt: null,
-      };
-    }
+    if (!fullDepth) return { ...base, status: "OK", statusReason: "truncated_serp", confirmStatus: "NONE", confirmedAt: null };
   } else if (prevPos !== null && position - prevPos > SUSPECT_DROP_PLACES_THRESHOLD) {
     return {
       ...base,

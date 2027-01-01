@@ -905,16 +905,16 @@ describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automat
     expect(cur).toHaveLength(2);
     expect(cur.every((r) => r.status === "SUSPECT" && r.statusReason === "sudden_drop" && r.confirmStatus === "PENDING")).toBe(true);
 
-    // 25 min plus tard : collectRanks programme les :cf (max 1 car 1 mot-clé suivi -> ceil(0.2 * 1) = 1), et countOnDemandPending le compte !
+    // 25 min plus tard : un seul des deux appareils est confirmé (l'autre attend son résultat), et countOnDemandPending le compte !
     const t25 = new Date(TEST_NOW.getTime() + 25 * MIN);
     fake.setReady(false);
     const r2 = await pass(fake, t25);
     expect(r2.confirmationsPosted).toBe(1);
-    expect(r2.confirmationsCapped).toBe(1);
+    expect(r2.confirmationsCapped).toBe(0);
     expect(await rc.countOnDemandPending(undefined, t25)).toBe(1);
   });
 
-  it("(2) non-écrasement : une ingestion ERREUR ou SUSPECT n'écrase JAMAIS une ligne déjà OK de la même semaine", async () => {
+  it("(2) non-écrasement : une page illisible n'écrase jamais une ligne OK de la semaine ; une chute relevée à la demande la remplace et attend sa confirmation", async () => {
     await addSite("siteProt");
     await addKeyword("k1", "siteProt", "audit seo");
     await seedPrevOk("siteProt", "k1", "desktop", 3);
@@ -947,14 +947,14 @@ describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automat
     expect(afterErr).toMatchObject({ status: "OK", position: 2, url: "https://www.exemple.com/ok" });
     expect(await markers()).toHaveLength(0);
 
-    // Cas B : une ingestion SUSPECT (chute Top 2 -> null) arrive pour la même semaine -> ligne OK toujours intacte !
+    // Cas B : une ingestion SUSPECT (chute Top 2 -> null) arrive pour la même semaine -> le relevé demandé exprès compte, en attente de confirmation
     const fakeSuspect = fakeServer({ rankFor: () => null });
     await postOnDemand(fakeSuspect, "k1", "audit seo", "desktop", 2384, OD_NOW);
     await rc.ingestPending({ client: newClient(fakeSuspect, OD_NOW), now: OD_NOW });
     const afterSuspect = await db.prisma.seoRankCheck.findUniqueOrThrow({
       where: { keywordId_device_locationCode_weekStart: { keywordId: "k1", device: "desktop", locationCode: 2384, weekStart: WEEK } },
     });
-    expect(afterSuspect).toMatchObject({ status: "OK", position: 2, url: "https://www.exemple.com/ok" });
+    expect(afterSuspect).toMatchObject({ status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING", position: null });
     expect(await markers()).toHaveLength(0);
   });
 
@@ -1038,7 +1038,7 @@ describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automat
     expect(totalSpent._sum.costUsd).toBeCloseTo(45.0, 6);
   });
 
-  it("(5) convergence :cf : rang retrouvé -> OK/CONFIRMED, null sain -> OK(confirmed_null)/CONFIRMED, encore dégradé -> ERREUR/EXPIRED sans boucle", async () => {
+  it("(5) convergence :cf : rang retrouvé -> OK/CONFIRMED, null sain -> OK(confirmed_null)/CONFIRMED, encore dégradé -> ligne SUSPECT gardée, EXPIRED, sans boucle", async () => {
     await addSite("siteConv");
     for (let i = 1; i <= 15; i++) {
       await addKeyword(`kv${i}`, "siteConv", `mot ${i}`);
@@ -1108,7 +1108,7 @@ describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automat
     expect(kv2).toMatchObject({ status: "OK", statusReason: "confirmed_null", confirmStatus: "CONFIRMED", position: null, url: null, organicCount: 100 });
     expect(kv2.confirmedAt).toEqual(t30);
 
-    expect(kv3).toMatchObject({ status: "ERREUR", statusReason: "degraded_serp", confirmStatus: "EXPIRED", confirmedAt: null });
+    expect(kv3).toMatchObject({ status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "EXPIRED", confirmedAt: null });
 
     // Passage 1 h plus tard : ZÉRO 2e relance, aucune boucle !
     const taskPostsBefore = fake.calls.taskPost;

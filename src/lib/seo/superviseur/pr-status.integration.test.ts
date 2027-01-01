@@ -467,6 +467,15 @@ describe("verdicts d'intégration", () => {
     expect(r.lastError).toBe("Test d'intégration : Conflit de fusion avec « claude/issue-7 »");
     expect((await apply(snap([], [e]))).updated).toBe(0);
   });
+  it("conflit d'une autre branche ET page cassée : PREVIEW_FAILED, quel que soit l'ordre des notes", async () => {
+    const { id } = await prepare("READY_TO_MERGE");
+    const notes = ["Conflit de fusion avec « claude/seo-9 » : à résoudre dans la PR.", "SEO : /p — page cassée"];
+    for (const order of [notes, [...notes].reverse()]) {
+      await db.prisma.seoRecommendation.update({ where: { id }, data: { integrationState: null } });
+      await apply(snap([], [entry({ verdict: "NEEDS_FIX", notes: order })]));
+      expect((await row(id)).integrationState).toBe("PREVIEW_FAILED");
+    }
+  });
   it("NEEDS_FIX sans conflit → PREVIEW_FAILED ; FAILED → BUILD_FAILED", async () => {
     const { id } = await prepare("INTEGRATED");
     await apply(snap([], [entry({ verdict: "NEEDS_FIX", notes: ["SEO : /a — erreur"] })]));

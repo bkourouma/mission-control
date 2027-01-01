@@ -380,12 +380,16 @@ const definedOnly = (deps: PrStatusDeps) => ({
 /**
  * États d'intégration retenus (d'après scripts/integration/core.mjs, computeVerdict) :
  * READY_TO_MERGE → PREVIEW_READY ; FAILED (installation, build, démarrage, test de fumée impossible, erreur fatale) → BUILD_FAILED ;
- * NEEDS_FIX → CONFLICT si une note parle de conflit, sinon PREVIEW_FAILED (branche non intégrée, poussée en échec, nouvelles erreurs SEO).
+ * NEEDS_FIX → PREVIEW_FAILED (branche non intégrée, poussée en échec, nouvelles erreurs SEO), sauf si une note parle de conflit sans aucune
+ * note « SEO : » → CONFLICT. Les PR d'une fiche sont celles qui ONT été intégrées : la note de conflit vise une autre branche et ne doit pas
+ * cacher une page cassée.
  */
 export function integrationStateFor(entry: IntegrationEntry): IntegrationState {
   if (entry.verdict === "READY_TO_MERGE") return "PREVIEW_READY";
   if (entry.verdict === "FAILED") return "BUILD_FAILED";
-  return (entry.notes ?? []).some((n) => /conflit/i.test(n)) ? "CONFLICT" : "PREVIEW_FAILED";
+  const notes = entry.notes ?? [];
+  if (notes.some((n) => /^\s*SEO\s*:/i.test(n))) return "PREVIEW_FAILED";
+  return notes.some((n) => /conflit/i.test(n)) ? "CONFLICT" : "PREVIEW_FAILED";
 }
 
 async function applyIntegration(entry: IntegrationEntry, now: Date, touched: Set<string>): Promise<{ matched: number }> {

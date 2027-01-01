@@ -5,6 +5,7 @@
  *
  * Principe : dans le doute, on ne fusionne pas. Une fusion faite à la main (mergedBy différent de AUTOPILOT) n'est jamais touchée.
  */
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { annoterPrFusionnee, raisonSansEffet } from "../annotations/deploiement-pr";
 import { maskSecrets } from "../superviseur/masque";
@@ -27,6 +28,7 @@ import { editorialPullRequestProblem } from "../operations/editorial-plan";
 import {
   evaluateRecommendationPublicationGate,
   formatPublicationBlockersMessage,
+  TRIAL_DEFECT_MESSAGES,
 } from "../publication/recommendation-gate";
 import type { PublicationOverride } from "../publication/types";
 import { loadEffectivePolicy } from "./politique";
@@ -872,7 +874,7 @@ export const HUMAN_MERGE_STATUSES: readonly RecommendationStatus[] = ["PR_OPEN",
 /**
  * Motifs distincts : une confirmation donnée pour l'un ne vaut jamais pour un autre (« aucun verdict » ne couvre pas un REFUS rendu ensuite).
  * ABSENT : aucun verdict pour ce commit ; PERIME : verdict sur un autre commit ; REFUSE : le vérificateur a refusé ce commit.
- * PREVIEW_MANQUANTE : le dernier essai porte sur un autre commit, ou la PR corrige un problème de la page sans essai connu pour ce commit.
+ * PREVIEW_MANQUANTE : le dernier essai porte sur un autre commit ou signale un conflit dans le lot, ou la PR corrige un problème de la page sans essai connu pour ce commit.
  * PAGE_EN_ERREUR : la PR, née d'un audit ou d'une alerte, ne corrige aucune des erreurs ouvertes de la page (jamais avec PREVIEW_MANQUANTE).
  */
 export const MERGE_GUARDRAIL_CODES = ["VERIFIER_ABSENT", "VERIFIER_PERIME", "VERIFIER_REFUSE", "VERIFIER_KNOWLEDGE", "SOURCE_EVIDENCE", "PREVIEW_MANQUANTE", "PAGE_EN_ERREUR"] as const;
@@ -901,27 +903,32 @@ export interface MergeGuardrail {
   message: string;
   /** Erreurs déjà en ligne sur la page que l'accord laisserait passer (déjà citées dans `message`). */
   liveErrors?: string[];
+  /** Empreinte du motif et de TOUTES les erreurs en ligne : un accord ne vaut que pour elle. Présente sur les garde-fous de la page. */
+  fingerprint?: string;
 }
 
 /** Erreurs citées au plus dans un garde-fou. */
 const LIVE_ERRORS_SHOWN = 3;
 
 /** Garde-fou franchissable d'une page encore en erreur : il nomme ce que la personne laisserait passer. */
-function publicationGuardrail({ reason, previewChecked, errors }: PublicationOverride): MergeGuardrail {
-  const labels = [...new Set(errors.map((b) => maskSecrets(b.message).replace(/\s+/g, " ").replace(/\.$/, "").trim()))].map((m) => (m.length > 100 ? `${m.slice(0, 99)}…` : m));
+function publicationGuardrail(override: PublicationOverride): MergeGuardrail {
+  const { reason, previewChecked } = override;
+  const errors = [...new Set(override.errors.map((b) => maskSecrets(b.message).replace(/\s+/g, " ").replace(/\.$/, "").trim()))];
+  const fingerprint = createHash("sha256").update(JSON.stringify([reason, previewChecked, [...errors].sort()])).digest("hex").slice(0, 12);
+  const labels = errors.map((m) => (m.length > 100 ? `${m.slice(0, 99)}…` : m));
   const more = labels.length - LIVE_ERRORS_SHOWN;
   const list = `${labels.slice(0, LIVE_ERRORS_SHOWN).join(" ; ")}${more > 0 ? ` et ${more} autre(s)` : ""}`;
-  const liveErrors = labels.length ? { liveErrors: labels } : {};
+  const pinned = { fingerprint, ...(labels.length ? { liveErrors: labels } : {}) };
   if (reason === "unrelated_errors") {
     const preview = previewChecked ? "" : " Aucun site d'essai n'a contrôlé cette version de la PR.";
-    return { code: "PAGE_EN_ERREUR", message: `La page a des erreurs en ligne que cette PR ne corrige pas : ${list}.${preview}`, ...liveErrors };
+    return { code: "PAGE_EN_ERREUR", message: `La page a des erreurs en ligne que cette PR ne corrige pas : ${list}.${preview}`, ...pinned };
   }
   const others = labels.length ? ` Erreurs en ligne qu'elle ne corrige pas : ${list}.` : "";
-  if (reason === "preview_outdated") {
-    return { code: "PREVIEW_MANQUANTE", message: `Nouvel essai attendu sur le dernier commit : le site d'essai de la PR a contrôlé un commit plus ancien.${others}`, ...liveErrors };
+  if (reason === "preview_outdated" || reason === "integration_conflict") {
+    return { code: "PREVIEW_MANQUANTE", message: `${TRIAL_DEFECT_MESSAGES[reason]}${others}`, ...pinned };
   }
   const why = reason === "preview_unproven" ? "rien ne prouve que son site d'essai porte sur son commit actuel" : "aucun site d'essai n'a contrôlé cette version";
-  return { code: "PREVIEW_MANQUANTE", message: `La PR doit corriger un problème de la page, mais ${why}.${others}`, ...liveErrors };
+  return { code: "PREVIEW_MANQUANTE", message: `La PR doit corriger un problème de la page, mais ${why}.${others}`, ...pinned };
 }
 
 export type HumanMergeRefusalCode = "INTROUVABLE" | "NON_FUSIONNABLE" | "DEJA_FUSIONNEE" | "BLOQUE";
@@ -1085,12 +1092,13 @@ async function assessMerge(recommendationId: string, deps: HumanMergeDeps): Prom
  *
  * Revérifie tout (`assessRecommendationMerge`). Ce que la personne a VU et accepté est épinglé :
  * - `expectedHeadSha` (début du commit, 7 caractères au moins) : si le commit de tête lu maintenant sur GitHub ne commence pas par lui, rien n'est fusionné ;
- * - `acceptedGuardrails` (codes des garde-fous montrés) : tout garde-fou actuel (verdict, preuves) doit en faire partie, sinon `CONFIRMATION_REQUISE`.
+ * - `acceptedGuardrails` (codes des garde-fous montrés) : tout garde-fou actuel (verdict, preuves) doit en faire partie, sinon `CONFIRMATION_REQUISE` ;
+ * - `acceptedFingerprint` (empreinte des erreurs montrées) : une autre liste d'erreurs en ligne demande une nouvelle confirmation.
  * Ne fusionne jamais deux fois : une PR dont l'intention est posée ou qui est fusionnée répond `DEJA_FUSIONNEE`. Ne lève pas pour un refus.
  */
 export async function mergeRecommendationNow(
   recommendationId: string,
-  deps: HumanMergeDeps & { expectedHeadSha?: string | null; acceptedGuardrails?: readonly MergeGuardrail["code"][] | null },
+  deps: HumanMergeDeps & { expectedHeadSha?: string | null; acceptedGuardrails?: readonly MergeGuardrail["code"][] | null; acceptedFingerprint?: string | null },
 ): Promise<HumanMergeResult> {
   if (deps.origine !== "HUMAN") return { merged: false, code: "NON_FUSIONNABLE", message: "Seule une demande d'une personne peut fusionner par ce chemin." };
   const assessment = await assessRecommendationMerge(recommendationId, deps);
@@ -1114,6 +1122,10 @@ export async function mergeRecommendationNow(
       code: "CONFIRMATION_REQUISE",
       message: `Garde-fous à passer, accord explicite requis : ${notAccepted.map((g) => g.message).join(" ")}`,
     };
+  }
+  const changed = assessment.guardrails.find((g) => g.fingerprint !== undefined && g.fingerprint !== deps.acceptedFingerprint);
+  if (changed) {
+    return { merged: false, code: "CONFIRMATION_REQUISE", message: `L'état de la page n'est plus celui qui a été accepté : ${changed.message}` };
   }
   const run = humanRun(deps);
   run.human = { ignoredGuardrails: assessment.guardrails.map((g) => g.message), result: null };

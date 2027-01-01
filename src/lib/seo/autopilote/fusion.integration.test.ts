@@ -144,6 +144,11 @@ async function mkReco(siteId: string, prNumber: number, extra: Record<string, un
   return reco;
 }
 
+/** Empreinte de ce que la carte montrerait maintenant. */
+async function fingerprintOf(id: string, github: AutopilotGithub) {
+  const res = await f.assessRecommendationMerge(id, { origine: "HUMAN", now: NOW, env: ENV, github });
+  return res.ok ? (res.guardrails.find((g) => g.fingerprint)?.fingerprint ?? null) : null;
+}
 const run = (deps: Parameters<typeof f.runAutoMerge>[1]) => f.runAutoMerge({ now: NOW }, { env: ENV, ...deps });
 const reload = (id: string) => db.prisma.seoRecommendation.findUniqueOrThrow({ where: { id } });
 const events = (type?: string) => db.prisma.autopilotEvent.findMany({ where: type ? { type } : {}, orderBy: { createdAt: "asc" } });
@@ -1129,7 +1134,7 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     expect(fns.mergePullRequest).not.toHaveBeenCalled();
     expect((await events("MERGE_BLOCKED"))[0].message).toMatch(/demandez la fusion au superviseur dans le chat/);
 
-    expect(await f.mergeRecommendationNow(recos[0].id, { ...deps, acceptedGuardrails: ["PREVIEW_MANQUANTE"] })).toMatchObject({ merged: true });
+    expect(await f.mergeRecommendationNow(recos[0].id, { ...deps, acceptedGuardrails: ["PREVIEW_MANQUANTE"], acceptedFingerprint: await fingerprintOf(recos[0].id, port) })).toMatchObject({ merged: true });
   });
 
   it("site d'essai en échec sur le dernier commit, verdict jamais transmis : la PR correctrice n'est pas fusionnée seule", async () => {
@@ -1171,6 +1176,19 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     await relay(SHA_B, [verdict({ 7: SHA_B })]);
     expect((await run({ github: port })).processed).toBe(1);
     expect(fns.mergePullRequest).toHaveBeenCalledWith("acme/exemple", 7, { sha: SHA_B, method: "squash" });
+  });
+
+  it("conflit dans le lot essayé : jamais fusionnée sans accord, avec ou sans page visée, commit testé connu ou non", async () => {
+    const site = await mkSite();
+    const { fns, port } = makePort();
+    const deps = { origine: "HUMAN" as const, now: NOW, env: ENV, github: port };
+    for (const [pr, extra] of [[7, { pageUrl: "https://exemple.com/tarifs" }], [8, { pageUrl: null, integrationSha: null }]] as const) {
+      const reco = await mkReco(site.id, pr, { source: "IDEA", integrationState: "CONFLICT", ...extra });
+      expect(await f.assessRecommendationMerge(reco.id, deps)).toMatchObject({ ok: true, guardrails: [{ code: "PREVIEW_MANQUANTE", message: expect.stringMatching(/conflit/) }] });
+      expect(await f.mergeRecommendationNow(reco.id, deps)).toMatchObject({ merged: false, code: "CONFIRMATION_REQUISE" });
+    }
+    expect((await run({ github: port })).processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
   });
 
   describe("page sans blocage : le dernier essai doit porter sur le commit de tête", () => {
@@ -1271,7 +1289,7 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     await db.prisma.auditIssue.delete({ where: { id: robots.id } });
 
     expect(await f.mergeRecommendationNow(reco.id, { ...deps, acceptedGuardrails: ["PREVIEW_MANQUANTE"] })).toMatchObject({ merged: false, code: "CONFIRMATION_REQUISE", message: expect.stringMatching(/Titres absents/) });
-    expect(await f.mergeRecommendationNow(reco.id, { ...deps, acceptedGuardrails: ["PAGE_EN_ERREUR"] })).toMatchObject({ merged: true });
+    expect(await f.mergeRecommendationNow(reco.id, { ...deps, acceptedGuardrails: ["PAGE_EN_ERREUR"], acceptedFingerprint: await fingerprintOf(reco.id, port) })).toMatchObject({ merged: true });
   });
 
   it("bloquée depuis 3 jours puis en conflit ou en échec de contrôles : le nouveau motif prend la place de l'ancien", async () => {
@@ -1299,7 +1317,7 @@ describe("garde-fous techniques avant fusion (PR-5)", () => {
     await store.moveRecommendation(byHand.id, "MERGED", {}, NOW);
     for (const r of [dismissed, other]) await store.dismissRecommendation(r.id, { now: NOW });
     for (const r of [byHand, dismissed]) expect((await e.getRecState(r.id))?.attentionReason).toBeNull();
-    expect(await f.mergeRecommendationNow(chat.id, { origine: "HUMAN", now: NOW, env: ENV, github: port, acceptedGuardrails: ["PAGE_EN_ERREUR"] })).toMatchObject({ merged: true });
+    expect(await f.mergeRecommendationNow(chat.id, { origine: "HUMAN", now: NOW, env: ENV, github: port, acceptedGuardrails: ["PAGE_EN_ERREUR"], acceptedFingerprint: await fingerprintOf(chat.id, port) })).toMatchObject({ merged: true });
     expect((await e.getRecState(chat.id))?.attentionReason).toBeNull();
     expect((await e.getRecState(other.id))?.attentionReason).toBe("VERIFIER_REFUSED");
     expect((await events("ATTENTION_CLEARED")).map((x) => x.recommendationId).sort()).toEqual([chat.id, byHand.id, dismissed.id].sort());

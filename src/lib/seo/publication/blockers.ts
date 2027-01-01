@@ -16,7 +16,7 @@
  *  - l'audit a plus de 14 jours : il passe dans `warnings`, à revérifier.
  *
  * Un constat « la page ne répond pas » ne bloque que s'il est prouvé : un code passager ou propre à notre robot (403, 429, 503…) ou une
- * absence de réponse pendant l'audit passe dans `warnings`, non conclu.
+ * absence de réponse pendant l'audit passe dans `warnings`, non conclu. Même règle pour le code relevé par une alerte `page_error`.
  *
  * Deux règles évitent qu'un problème sans rapport avec la PR bloque tout :
  *  - un problème de portée site n'est qu'un avertissement, sauf `robots-blocks-all` (le site disparaîtrait de Google) ;
@@ -75,11 +75,15 @@ export const CORRECTIVE_SOURCES: readonly string[] = ["AUDIT", "ALERT"];
 export const isWholeSiteBlock = (item: BlockerItem): boolean =>
   item.code === BLOCKING_SITE_CHECK || item.code === `new_blocking_issue:${BLOCKING_SITE_CHECK}`;
 
+/** Pourquoi ce code HTTP ne prouve pas une panne ; null s'il la prouve. */
+const unprovenStatus = (status: number): string | null =>
+  INCONCLUSIVE_PAGE_STATUSES.has(status) ? `réponse HTTP ${status}, passagère ou propre à notre robot` : null;
+
 /** Ce que l'audit a réellement vu quand la réponse de la page ne prouve pas une panne ; null si le constat est prouvé. */
 function unprovenResponse(checkId: string, statusCode: number | null | undefined): string | null {
   if (!PAGE_ERROR_CHECKS.includes(checkId) || statusCode === undefined) return null;
   if (statusCode === null) return "aucune réponse pendant l'audit";
-  return INCONCLUSIVE_PAGE_STATUSES.has(statusCode) ? `réponse HTTP ${statusCode}, passagère ou propre à notre robot` : null;
+  return unprovenStatus(statusCode);
 }
 
 export interface EvaluateBlockersOptions {
@@ -429,11 +433,12 @@ export async function evaluatePublicationBlockers(
         pageUrl: matched,
         observedAt: alert.lastSeenAt.toISOString(),
       };
+      const unproven = httpStatus === null ? null : unprovenStatus(httpStatus);
       // Sans cette exception, la PR qui répare la page resterait bloquée par la panne qu'elle répare.
       if (pageProven && pageErrorDeclaredFixed(httpStatus)) {
-        correctsOpenBlocker = true;
+        if (unproven === null) correctsOpenBlocker = true;
         pushUnique(resolvedByPr, { ...item, ignoredByFix: true });
-      } else pushUnique(blockers, item);
+      } else fileFinding(item, null, false, { unproven });
       continue;
     }
 

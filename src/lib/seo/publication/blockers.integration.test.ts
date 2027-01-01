@@ -631,4 +631,19 @@ describe("evaluatePublicationBlockers (SQLite)", () => {
       }
     }
   });
+
+  it("alerte « page en erreur » fondée sur un 403, 429 ou 503 : avertissement à recontrôler ; 404 et 500 bloquent", async () => {
+    for (const [status, blocked] of [[403, false], [429, false], [503, false], [404, true], [500, true]] as const) {
+      const site = await mkSite(`alerte-${status}.test`);
+      const url = `https://alerte-${status}.test/tarifs`;
+      await db.prisma.seoAlert.create({
+        data: { siteId: site.id, kind: "page_error", dedupKey: `k-${status}`, subject: url, title: `Page en erreur : /tarifs (HTTP ${status})`, detail: JSON.stringify({ before: 200, after: status, unit: "HTTP", page: url }) },
+      });
+      const report = await blockersMod.evaluatePublicationBlockers(site.id, url, { now: NOW });
+      expect(report.blocked, String(status)).toBe(blocked);
+      const [item, ...others] = blocked ? report.blockers : report.warnings;
+      expect(others).toEqual([]);
+      expect(item, String(status)).toMatchObject({ code: "page_error", ...(blocked ? {} : { inconclusive: true, message: expect.stringMatching(/à recontrôler/) }) });
+    }
+  });
 });

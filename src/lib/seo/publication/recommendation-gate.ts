@@ -95,6 +95,12 @@ export function isPreviewGreenForAuditFix(integrationState: IntegrationState | n
   return integrationState === "PREVIEW_READY";
 }
 
+/** Ce qu'une personne lit, sur le bandeau comme sur la carte du chat, quand l'essai ne vaut pas pour la PR. */
+export const TRIAL_DEFECT_MESSAGES = {
+  preview_outdated: "Nouvel essai attendu sur le dernier commit : le site d'essai de la PR a contrôlé un commit plus ancien.",
+  integration_conflict: "Essai non validé : le lot de PR essayé ensemble contient un conflit.",
+} as const;
+
 export interface PublicationGateOptions {
   /** Horloge de l'appelant, pour juger l'ancienneté de l'audit. */
   now?: Date;
@@ -106,7 +112,7 @@ export interface PublicationGateOptions {
 
 /**
  * Évalue les blocages techniques avant fusion d'une recommandation de code. Renvoie `null` s'il n'y a rien à évaluer : autre type que
- * `CODE`, ou aucune page précise et aucun défaut du site d'essai (en échec ou périmé, il bloque même sans page).
+ * `CODE`, ou aucune page précise et aucun défaut du site d'essai (en échec, périmé ou en conflit, il bloque même sans page).
  */
 export async function evaluateRecommendationPublicationGate(
   rec: RecommendationForGate,
@@ -120,7 +126,9 @@ export async function evaluateRecommendationPublicationGate(
   // PENDING avec un commit testé : le suivi a vu la PR recevoir un autre commit depuis l'essai.
   const outdated =
     testedSha !== null && (rec.integrationState === "PENDING" || (options.headSha !== undefined && testedSha !== options.headSha.toLowerCase()));
-  if (!pageUrl && !buildFailed && !previewFailed && !outdated) return null;
+  /** Défaut de l'essai lui-même, franchissable avec un accord explicite. */
+  const trialDefect = outdated ? "preview_outdated" : rec.integrationState === "CONFLICT" ? "integration_conflict" : null;
+  if (!pageUrl && !buildFailed && !previewFailed && !trialDefect) return null;
 
   const previewGreen = isPreviewGreenForAuditFix(rec.integrationState);
   const previewValidated = previewGreen && testedSha !== null && !outdated;
@@ -163,17 +171,17 @@ export async function evaluateRecommendationPublicationGate(
   }
 
   const override = await pageOverride();
-  if (!outdated) return override ? { ...report, override } : report;
+  if (!trialDefect) return override ? { ...report, override } : report;
 
-  const retest: BlockerItem = {
+  const defect: BlockerItem = {
     source: "preflight",
     severity: "error",
-    code: "preview_outdated",
-    message: "Nouvel essai attendu sur le dernier commit : le site d'essai de la PR a contrôlé un commit plus ancien.",
+    code: trialDefect,
+    message: TRIAL_DEFECT_MESSAGES[trialDefect],
     ...(pageUrl ? { pageUrl } : {}),
   };
-  const accepted = report.blocked ? override : { reason: "preview_outdated" as const, previewChecked: false, errors: [] };
-  return { ...report, blocked: true, inconclusive: false, blockers: [retest, ...report.blockers], ...(accepted ? { override: accepted } : {}) };
+  const accepted: PublicationOverride | null = report.blocked ? override : { reason: trialDefect, previewChecked: false, errors: [] };
+  return { ...report, blocked: true, inconclusive: false, blockers: [defect, ...report.blockers], ...(accepted ? { override: accepted } : {}) };
 
   /** PR née d'un audit ou d'une alerte : une personne peut passer outre les problèmes de la page, sauf si tout le site est fermé à Google. */
   async function pageOverride(): Promise<PublicationOverride | null> {
@@ -182,7 +190,7 @@ export async function evaluateRecommendationPublicationGate(
     if (withPreview && !withPreview.blocked) {
       const fixed = new Set(withPreview.resolvedByPr.map((b) => `${b.code}\u0000${b.message}`));
       return {
-        reason: outdated ? "preview_outdated" : previewGreen ? "preview_unproven" : "preview_missing",
+        reason: trialDefect ?? (previewGreen ? "preview_unproven" : "preview_missing"),
         previewChecked: false,
         errors: report.blockers.filter((b) => !fixed.has(`${b.code}\u0000${b.message}`)),
       };

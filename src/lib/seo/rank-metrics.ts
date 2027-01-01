@@ -24,6 +24,7 @@ import { ctrAt, ctrFromCurve, type CtrFn } from "@/lib/seo/rank-ctr";
 import { holdersKnown, holdersOf, topHoldersByFeature, type HoldersCheck } from "@/lib/seo/rank-feature-holders";
 import { ageInDays, freshnessBounds, isStaleAge } from "@/lib/seo/rank-metrics-freshness";
 import { shareOfVoicePct, type ShareOfVoiceRow } from "@/lib/seo/rank-share-of-voice";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import {
   buildIndex,
   computeIndicators,
@@ -34,10 +35,13 @@ import {
   estimatedTrafficOf,
   hasTarget,
   impressionDemandOf,
+  isExcludedRankPoint,
   isRelativeTarget,
+  isUsableRankPoint,
   moveOf,
   normalizeUrl,
   pathKey,
+  positionNoteOf,
   resolveWindow,
   round1,
   selectLatest,
@@ -129,7 +133,7 @@ function demandField(volume: number | null, demand: number | null | undefined): 
 export function weeklyIndicators(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): WeeklyIndicators[] {
   const idx = buildIndex(ds);
   const ctr = ctrOfDataset(ds);
-  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const points = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   return withShareOfVoice(weeklySeries(points, idx.volumeOf, { ctr, demandOf: idx.demandOf }), points, idx, ds, competitorRanks, ctr);
 }
 
@@ -163,7 +167,7 @@ function weeksWithCompetitorData(competitorRanks: readonly CompetitorRanks[]): S
 /** Ajoute la part de voix à chaque semaine d'une série (null sans concurrent suivi). Même formule, semaine par semaine. */
 function withShareOfVoice(
   series: WeeklyIndicators[],
-  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position">[],
+  points: readonly Pick<RankPoint, "keywordId" | "weekStart" | "position" | "measure" | "weak">[],
   idx: RankIndex,
   ds: RankDataset,
   competitorRanks: readonly CompetitorRanks[],
@@ -174,6 +178,7 @@ function withShareOfVoice(
   const known = weeksWithCompetitorData(competitorRanks);
   const byWeek = new Map<IsoDay, ShareOfVoiceRow[]>();
   for (const p of points) {
+    if (isExcludedRankPoint(p)) continue;
     const row = { position: p.position, volume: idx.volumeOf(p.keywordId), competitorRanks: lookup(p.keywordId, p.weekStart) };
     const list = byWeek.get(p.weekStart);
     if (list) list.push(row);
@@ -190,7 +195,7 @@ function selectionShare(sel: readonly Selected[], ds: RankDataset, competitorRan
   if (!weeksWithCompetitorData(competitorRanks).has(latest)) return null;
   const lookup = ranksLookup(ds, competitorRanks);
   return shareOfVoicePct(
-    sel.map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })),
+    sel.filter((s) => !isExcludedRankPoint(s.point)).map((s) => ({ position: s.point.position, volume: s.volume, competitorRanks: lookup(s.keyword.id, s.point.weekStart) })),
     ctr,
   );
 }
@@ -233,6 +238,12 @@ type RankedSelected = Selected & { point: { position: number } };
 
 const ranked = (sel: readonly Selected[]): RankedSelected[] => sel.filter((s): s is RankedSelected => s.point.position !== null);
 
+/** `positionNote` d'une ligne, seulement pour un relevé incertain. */
+function noteField(point: RankPoint, asOf: string): { positionNote?: string } {
+  const note = positionNoteOf(point, asOf);
+  return note ? { positionNote: note } : {};
+}
+
 /** Instant de la lecture : celui du jeu de données, sinon maintenant. Toujours le même pour tous les âges d'une vue. */
 const asOfOf = (ds: RankDataset): string => ds.asOf ?? new Date().toISOString();
 
@@ -260,7 +271,7 @@ function otherDeviceLookup(ds: RankDataset, win: ViewWindow): (keywordId: string
   if (!ds.otherDevice) return () => none;
   const sel = selectLatest(buildIndex({ ...ds, points: ds.otherDevice.points }), win.endWeek, win.weeks[0] ?? null);
   const byId = new Map<string, OtherDevicePosition>(
-    sel.map((s) => [s.keyword.id, { device, checked: true, position: s.point.position, checkedAt: s.point.checkedAt ?? null }]),
+    sel.map((s) => [s.keyword.id, { device, checked: true, position: s.point.position, ...noteField(s.point, asOfOf(ds)), checkedAt: s.point.checkedAt ?? null }]),
   );
   return (id) => byId.get(id) ?? none;
 }
@@ -275,13 +286,14 @@ const trafficDesc = (a: number | null, b: number | null): number => (b ?? -1) - 
 function distributionOf(sel: readonly Selected[]): PositionDistribution {
   const counts = new Map<string, number>();
   let unranked = 0;
-  for (const s of sel) {
+  const measured = sel.filter((s) => !isExcludedRankPoint(s.point));
+  for (const s of measured) {
     const bucket = bucketOf(s.point.position);
     if (bucket === null) unranked++;
     else counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
   }
   const buckets: DistributionBucket[] = POSITION_BUCKETS.map((b) => ({ id: b.id, label: b.label, count: counts.get(b.id) ?? 0 }));
-  return { buckets, unranked, checked: sel.length };
+  return { buckets, unranked, checked: measured.length };
 }
 
 type KpiField = "visibilityPct" | "estimatedTraffic" | "shareOfVoicePct";
@@ -337,13 +349,17 @@ function groupByPage(sel: readonly Selected[]): Group[] {
   return [...groups.values()];
 }
 
-function trafficOfItems(items: readonly Selected[], ctr: CtrFn = ctrAt): number {
+/** null quand aucun de ces mots-clés n'a de demande connue. */
+function trafficOfItems(items: readonly Selected[], ctr: CtrFn = ctrAt): number | null {
   let total = 0;
+  let hasDemand = false;
   for (const s of items) {
     const demand = demandOf(s.volume, s.demand);
-    if (demand !== null) total += demand * ctr(s.point.position);
+    if (demand === null) continue;
+    total += demand * ctr(s.point.position);
+    hasDemand = true;
   }
-  return Math.round(total);
+  return hasDemand ? Math.round(total) : null;
 }
 
 /**
@@ -373,7 +389,7 @@ function landingPagesOf(sel: readonly Selected[], ctr: CtrFn = ctrAt, limit = 10
   const mismatched = mismatchCounts(sel, groups);
   return groups
     .map((group) => ({ group, traffic: trafficOfItems(group.items, ctr) }))
-    .sort((a, b) => b.traffic - a.traffic || b.group.items.length - a.group.items.length || a.group.key.localeCompare(b.group.key))
+    .sort((a, b) => trafficDesc(a.traffic, b.traffic) || b.group.items.length - a.group.items.length || a.group.key.localeCompare(b.group.key))
     .slice(0, limit)
     .map(({ group: g, traffic }): LandingPage => {
       const best = g.items[0];
@@ -422,7 +438,7 @@ function bestKeywordsOf(
  */
 export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly CompetitorRanks[] = []): LandscapeView {
   const { idx, win, sel, ctr } = frame(ds);
-  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const series = all.filter((w) => win.weeks.includes(w.week));
   const previousSeries = all.filter((w) => win.previousWeeks.includes(w.week));
@@ -435,7 +451,7 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
   }
   const competitors = ds.site.competitors.length;
 
-  const moves = sel.map((s) => moveOf(s, ctr));
+  const moves = sel.filter((s) => !isExcludedRankPoint(s.point)).map((s) => moveOf(s, ctr));
   const moveById = new Map(moves.map((m) => [m.keywordId, m]));
   const { gains, losses } = topMovers(moves);
 
@@ -455,7 +471,7 @@ export function buildLandscapeView(ds: RankDataset, competitorRanks: readonly Co
     visibility: kpi("visibilityPct", current, previous, series, previousSeries),
     estimatedTraffic: kpi("estimatedTraffic", current, previous, series, previousSeries),
     averagePosition,
-    averagePositionBasis: { ranked: current.ranked, total: current.checked },
+    averagePositionBasis: { ranked: current.ranked, total: current.checked, ...(current.excludedCount ? { excluded: current.excludedCount } : {}) },
     observedAveragePosition: averagePosition.value,
     unrankedCount: current.unrankedCount ?? 0,
     shareOfVoice: competitors > 0 ? kpi("shareOfVoicePct", current, previous, series, previousSeries) : null,
@@ -514,6 +530,11 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
     return ["Aucun mot-clé n'est suivi pour ces réglages.", "Ajoutez des mots-clés pour suivre la visibilité de votre site dans Google."];
   }
   const visibility = view.visibility.value;
+  const excluded = view.averagePositionBasis?.excluded ?? 0;
+  const measured = view.checkedKeywords - excluded;
+  if (excluded > 0 && measured <= 0) {
+    return [`Aucune position mesurée sur le dernier relevé : ${excludedLabel(excluded)}.`, "Les chiffres reviendront dès qu'un relevé lira les résultats assez loin."];
+  }
   if (view.checkedKeywords === 0 || visibility === null) {
     return [
       `${plural(view.trackedKeywords, "Votre mot-clé suivi n'a", `Vos ${view.trackedKeywords} mots-clés suivis n'ont`)} pas encore de relevé de position sur cette période.`,
@@ -522,8 +543,10 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
   }
 
   const out: string[] = [];
-  const n = view.checkedKeywords;
-  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)}`;
+  const n = measured;
+  let first = `Votre site est visible sur ${fr1(visibility)}${NBSP}% des clics possibles de ${
+    excluded > 0 ? plural(n, "son mot-clé mesuré", `ses ${n} mots-clés mesurés`) : plural(n, "son mot-clé suivi", `ses ${n} mots-clés suivis`)
+  }`;
   const prev = view.visibility.previous;
   if (prev !== null) {
     const delta = round1(visibility - prev);
@@ -554,6 +577,12 @@ export function buildLandscapeSummary(view: LandscapeView): string[] {
 // Vue « Vue d'ensemble »
 // ─────────────────────────────────────────────────────────────
 
+/** Nombre de mots-clés de la sélection sans mesure ; champ absent quand il n'y en a pas. */
+function excludedCountField(sel: readonly Selected[]): { excludedCount?: number } {
+  const n = sel.filter((s) => isExcludedRankPoint(s.point)).length;
+  return n > 0 ? { excludedCount: n } : {};
+}
+
 /** `competitorPositions` : clé = id de mot-clé, valeur = position par domaine concurrent (voir OverviewRow). */
 export function buildOverviewView(
   ds: RankDataset,
@@ -562,12 +591,20 @@ export function buildOverviewView(
   competitorRanks: readonly CompetitorRanks[] = [],
 ): OverviewView {
   const { idx, win, sel, ctr } = frame(ds);
-  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId));
+  const knownPoints = ds.points.filter((p) => idx.keywords.has(p.keywordId) && isUsableRankPoint(p));
   const all = withShareOfVoice(weeklySeries(knownPoints, idx.volumeOf, { ctr, demandOf: idx.demandOf }), knownPoints, idx, ds, competitorRanks, ctr);
   const selById = new Map(sel.map((s) => [s.keyword.id, s]));
   const asOf = asOfOf(ds);
   const otherDevice = otherDeviceLookup(ds, win);
   const blankCompetitors = (): Record<string, number | null> => Object.fromEntries(ds.site.competitors.map((c) => [c.domain, null]));
+  // Même relevé que `competitorPositions` (semaine de la vue) : sur une page tronquée, un concurrent non trouvé n'est pas « absent ».
+  const truncated = new Map(competitorRanks.filter((r) => r.weekStart === win.endWeek && r.hasResults && r.depthRead != null).map((r) => [r.keywordId, r]));
+  const competitorNotesOf = (keywordId: string): { competitorNotes?: Record<string, string> } => {
+    const r = truncated.get(keywordId);
+    if (!r) return {};
+    const notes = ds.site.competitors.filter((c) => (r.ranks[c.domain] ?? null) === null).map((c) => [c.domain, `Non mesuré au-delà du rang ${r.depthRead}`] as const);
+    return notes.length > 0 ? { competitorNotes: Object.fromEntries(notes) } : {};
+  };
 
   const rows: OverviewRow[] = ds.keywords.map((keyword) => {
     const metric = ds.metrics[keyword.id];
@@ -580,6 +617,7 @@ export function buildOverviewView(
       ...(keyword.place ? { place: keyword.place } : {}),
       tags: keyword.tags,
       competitorPositions: { ...blankCompetitors(), ...(competitorPositions.get(keyword.id) ?? {}) },
+      ...competitorNotesOf(keyword.id),
       volume,
       difficulty: metric?.difficulty ?? null,
       intent: metric?.intent ?? null,
@@ -614,14 +652,15 @@ export function buildOverviewView(
     return {
       ...base,
       position: s.point.position,
+      ...noteField(s.point, asOf),
       checked: true,
       previousPosition: move.previousPosition,
       places: move.places,
-      kind: move.kind,
+      kind: isExcludedRankPoint(s.point) ? null : move.kind,
       features: s.point.features,
       ownFeatures: s.point.ownFeatures,
       url: s.point.url,
-      estimatedTraffic: estimatedTrafficOf(s.point.position, volume, ctr, demand),
+      estimatedTraffic: isExcludedRankPoint(s.point) ? null : estimatedTrafficOf(s.point.position, volume, ctr, demand),
       week: s.point.weekStart,
       checkedAt,
       ageDays,
@@ -629,6 +668,8 @@ export function buildOverviewView(
       carried: s.point.weekStart !== win.endWeek,
       previousWeek: s.previous?.weekStart ?? null,
       otherDevice: otherDevice(keyword.id),
+      ...(s.point.status ? { status: s.point.status } : {}),
+      ...(s.point.confirmStatus ? { confirmStatus: s.point.confirmStatus } : {}),
     };
   });
 
@@ -643,6 +684,7 @@ export function buildOverviewView(
     rows,
     competitors: ds.site.competitors,
     proposals: extras.proposals,
+    ...excludedCountField(sel),
     ...estimationFields(ds, sel),
   };
 }
@@ -677,10 +719,11 @@ export function buildPagesView(ds: RankDataset): PagesView {
         top10: g.items.filter((s) => s.point.position <= 10).length,
       };
     })
-    .sort((a, b) => b.estimatedTraffic - a.estimatedTraffic || b.keywords.length - a.keywords.length || a.url.localeCompare(b.url));
+    .sort((a, b) => trafficDesc(a.estimatedTraffic, b.estimatedTraffic) || b.keywords.length - a.keywords.length || a.url.localeCompare(b.url));
 
   const states: Record<TargetState, number> = { match: 0, mismatch: 0, "no-target": 0, unranked: 0 };
   const targets: TargetRow[] = sel
+    .filter((s) => !isExcludedRankPoint(s.point))
     .map((s): TargetRow => {
       const target = hasTarget(s.keyword.targetPage) ? s.keyword.targetPage : null;
       const position = s.point.position;
@@ -695,7 +738,7 @@ export function buildPagesView(ds: RankDataset): PagesView {
     })
     .sort(byQuery);
 
-  return { week: win.endWeek, pages, targets, states };
+  return { week: win.endWeek, pages, targets, excludedTargets: sel.length - targets.length, states };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -707,35 +750,56 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
   const win = resolveWindow(ds, idx);
   const weeks = new Set(win.weeks);
   const ctr = ctrOfDataset(ds);
+  const siteHost = ds.site.domain.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^www\./, "").replace(/[/?#].*$/, "");
+  const urlKeyOf = (raw: string | null | undefined): string | null => {
+    const s = raw?.trim();
+    if (!s) return null;
+    if (s.startsWith("/")) return siteHost ? normalizeUrl(`https://${siteHost}${s}`) : pathKey(s);
+    return normalizeUrl(s);
+  };
 
   let rankedKeywords = 0;
   const cannibalized: CannibalizedKeyword[] = [];
   for (const keyword of idx.keywords.values()) {
     const points = (idx.byKeyword.get(keyword.id) ?? []).filter((p) => weeks.has(p.weekStart));
-    const rankedPoints = points.filter((p) => p.position !== null);
+    const rankedPoints = points.filter((p) => p.position !== null || (p.ownUrls?.length ?? 0) > 0);
     if (rankedPoints.length === 0) continue;
     rankedKeywords++;
 
     const latest = points[points.length - 1];
-    const latestKey = latest.position !== null ? normalizeUrl(latest.url) : null;
+    const latestKey = latest.position !== null ? (urlKeyOf(latest.url) ?? urlKeyOf(latest.ownUrls?.[0]?.[1])) : null;
     const urls = new Map<string, CannibalizingUrl>();
     for (const p of rankedPoints) {
-      const key = normalizeUrl(p.url);
-      if (key === null || p.position === null) continue;
-      const u = urls.get(key);
-      if (u) {
-        u.bestPosition = Math.min(u.bestPosition, p.position);
-        u.weeks++;
-        if (p.weekStart > u.lastWeek) {
-          u.lastWeek = p.weekStart;
-          u.url = p.url ?? u.url; // adresse d'affichage : celle du relevé le plus récent
+      // Agrège par semaine l'URL principale et les URLs propres co-classées dans la même SERP (`ownUrls`) sans double-compter la semaine.
+      const weekUrls = new Map<string, { url: string; rank: number }>();
+      const mainKey = urlKeyOf(p.url);
+      if (mainKey !== null && p.position !== null) {
+        weekUrls.set(mainKey, { url: p.url ?? mainKey, rank: p.position });
+      }
+      for (const [rank, rawUrl] of p.ownUrls ?? []) {
+        const key = urlKeyOf(rawUrl);
+        if (key === null || !Number.isFinite(rank)) continue;
+        const existing = weekUrls.get(key);
+        if (!existing || rank < existing.rank) {
+          weekUrls.set(key, { url: rawUrl, rank });
         }
-      } else {
-        urls.set(key, { url: p.url ?? key, bestPosition: p.position, lastWeek: p.weekStart, weeks: 1, current: key === latestKey });
+      }
+      for (const [key, entry] of weekUrls) {
+        const u = urls.get(key);
+        if (u) {
+          u.bestPosition = Math.min(u.bestPosition, entry.rank);
+          u.weeks++;
+          if (p.weekStart > u.lastWeek) {
+            u.lastWeek = p.weekStart;
+            u.url = entry.url; // adresse d'affichage : celle du relevé le plus récent
+          }
+        } else {
+          urls.set(key, { url: entry.url, bestPosition: entry.rank, lastWeek: p.weekStart, weeks: 1, current: key === latestKey });
+        }
       }
     }
     if (urls.size < 2) continue;
-    const bestPosition = Math.min(...rankedPoints.map((p) => p.position ?? 100));
+    const bestPosition = Math.min(...[...urls.values()].map((u) => u.bestPosition));
     const volume = idx.volumeOf(keyword.id);
     const demand = idx.demandOf(keyword.id);
     cannibalized.push({
@@ -743,6 +807,7 @@ export function buildCannibalizationView(ds: RankDataset): CannibalizationView {
       query: keyword.query,
       volume: idx.volumeOf(keyword.id),
       position: latest.position,
+      ...noteField(latest, asOfOf(ds)),
       targetPage: keyword.targetPage,
       urls: [...urls.values()].sort((a, b) => (a.lastWeek < b.lastWeek ? 1 : a.lastWeek > b.lastWeek ? -1 : a.bestPosition - b.bestPosition)),
       estimatedTraffic: estimatedTrafficOf(bestPosition, volume, ctr, demand),
@@ -790,6 +855,7 @@ export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
         keywordId: s.keyword.id,
         query: s.keyword.query,
         position: s.point.position,
+        ...noteField(s.point, asOf),
         volume: s.volume,
         owned: s.point.ownFeatures.includes(feature),
         holders: known[i] ? othersOf(checks[i], feature) : [],
@@ -830,6 +896,7 @@ export function buildSerpFeaturesView(ds: RankDataset): SerpFeaturesView {
         keywordId: s.keyword.id,
         query: s.keyword.query,
         position: s.point.position,
+        ...noteField(s.point, asOf),
         volume: s.volume,
         features: presentOf(s),
         ownFeatures: SERP_FEATURES.filter((f) => s.point.ownFeatures.includes(f)),

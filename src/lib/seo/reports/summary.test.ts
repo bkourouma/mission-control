@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AiError } from "../ai/errors";
 import type { aiComplete } from "../ai/client";
+import { RANK_METHOD_WARNING } from "../rank-method";
 import type { ResolvedBlock, ResolvedColumn } from "./data/types";
 import {
   MAX_SUMMARY_FIGURES,
@@ -217,5 +218,26 @@ describe("résumé : fin de données de Google", () => {
     expect(data).not.toContain("citez");
     expect(user.slice(user.indexOf("</donnees>"))).toContain("citez ce dernier jour");
     expect(user.startsWith(legacyUser([]).slice(0, 60))).toBe(true);
+  });
+});
+
+describe("résumé : rupture de méthode des positions", () => {
+  const userOf = async (note: string | null) => {
+    const complete = fakeComplete();
+    await generateReportSummary({ siteId: "s1", period, blocks: [{ ...(metric as Extract<ResolvedBlock, { type: "metric" }>), source: "ranks", note }] }, { complete });
+    return vi.mocked(complete).mock.calls[0][0].user;
+  };
+
+  it("à cheval : le fait est transmis dans les données, la consigne hors du bloc", async () => {
+    const user = await userOf(`Relevé. ${RANK_METHOD_WARNING}`);
+    const data = user.slice(user.indexOf("<donnees>\n") + 10, user.indexOf("\n</donnees>"));
+    expect(JSON.parse(data).methodePositions).toBe(RANK_METHOD_WARNING);
+    expect(user.slice(user.indexOf("</donnees>"))).toContain("ne présentez pas ces variations");
+  });
+
+  it("après la rupture : rien n'est ajouté", async () => {
+    const user = await userOf("Relevé.");
+    expect(user).not.toContain("methodePositions");
+    expect(user.endsWith("</donnees>")).toBe(true);
   });
 });

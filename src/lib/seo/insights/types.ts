@@ -57,6 +57,8 @@ export interface KeywordExit {
   previousPosition: number;
   /** null = hors du top 100 au dernier relevé. */
   position: number | null;
+  /** Appareil du relevé d'où viennent ces deux positions. */
+  device?: "desktop" | "mobile";
 }
 
 export interface AuditInput {

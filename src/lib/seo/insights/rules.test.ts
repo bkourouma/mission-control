@@ -175,3 +175,13 @@ describe("assemblage", () => {
     expect(out.map((i) => i.id)).toEqual(["r8", "r7", "r6", "r5", "r4", "r3"]);
   });
 });
+
+describe("top10ExitRule : exemples et appareil", () => {
+  it("dit combien d'autres ne sont pas cités, et sur quel appareil", () => {
+    const k = (query: string) => ({ query, previousPosition: 8, position: 11, device: "desktop" as const });
+    const title = top10ExitRule(null, ["a", "b", "c", "d", "e"].map(k), links)!.title;
+    expect(title).toContain("sur ordinateur)");
+    expect(title).toMatch(/et 2 autres$/);
+    expect(top10ExitRule(null, [{ ...k("a"), device: "mobile" }], links)!.title).toMatch(/sur mobile\)$/);
+  });
+});

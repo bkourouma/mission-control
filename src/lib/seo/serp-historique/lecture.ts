@@ -1,3 +1,4 @@
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import { RANK_DEVICES, weekStartOf, type RankDevice } from "@/lib/seo/rank-types";
@@ -89,10 +90,10 @@ export async function lireTop10MotCle(opts: OptionsLectureTop10): Promise<Lectur
       select: { checkedAt: true, appareil: true, codeLieu: true, ownPosition: true, ownUrl: true, blocs: true, results: true },
     }),
     prisma.seoRankCheck.findMany({
-      where: { keywordId: motCle.id, source: "dataforseo", checkedAt: fenetre, ...(appareil ? { device: appareil } : {}) },
+      where: { keywordId: motCle.id, source: "dataforseo", ...READABLE_CHECK, checkedAt: fenetre, ...(appareil ? { device: appareil } : {}) },
       orderBy: { checkedAt: "desc" },
       take: MAX_RELEVES_TOP10,
-      select: { checkedAt: true, device: true, locationCode: true, position: true, url: true, features: true, featureHolders: true, results: true },
+      select: { checkedAt: true, device: true, locationCode: true, position: true, url: true, features: true, featureHolders: true, results: true, status: true, depthRead: true },
     }),
     prisma.siteCompetitor.findMany({ where: { siteId: opts.siteId }, select: { domain: true }, orderBy: { createdAt: "asc" } }),
     prisma.seoSerpTop10Settings.findUnique({ where: { siteId: opts.siteId }, select: { mode: true } }),
@@ -106,13 +107,24 @@ export async function lireTop10MotCle(opts: OptionsLectureTop10): Promise<Lectur
   const semainesRangDesktop = new Set<string>();
   for (const l of lignesRang) if (l.device === "desktop") semainesRangDesktop.add(weekStartOf(l.checkedAt));
 
+  // Page de résultats tronquée : « absent » ne vaut que jusqu'au rang lu. La note vaut aussi pour le relevé SerpCheck de la même collecte.
+  const cleCollecte = (app: string, codeLieu: number, date: Date) => `${app}|${codeLieu}|${weekStartOf(date)}`;
+  const notes = new Map<string, string | null>();
+  for (const l of lignesRang) {
+    const cle = cleCollecte(appareilValide(l.device) ?? "desktop", l.locationCode, l.checkedAt);
+    // Lignes du plus récent au plus ancien : seul le dernier relevé lisible de la semaine compte.
+    if (!notes.has(cle)) notes.set(cle, noteNonMesure(l));
+  }
+
   const releves: ReleveTop10[] = [];
   for (const l of lignesSerp) {
     const complet = l.codeLieu > 0;
     const app = complet ? (appareilValide(l.appareil) ?? "desktop") : "desktop";
     if (!complet && semainesRangDesktop.has(weekStartOf(l.checkedAt))) continue;
     const page = lirePageSerp(l.results, l.blocs);
+    const note = complet && l.ownPosition === null ? notes.get(cleCollecte(app, l.codeLieu, l.checkedAt)) : null;
     releves.push({
+      ...(note ? { positionNote: note } : {}),
       date: l.checkedAt.toISOString(),
       appareil: app,
       codeLieu: l.codeLieu,
@@ -126,7 +138,9 @@ export async function lireTop10MotCle(opts: OptionsLectureTop10): Promise<Lectur
   for (const l of lignesRang) {
     const app = appareilValide(l.device) ?? "desktop";
     if (detailleesSerp.has(`${app}|${l.locationCode}|${weekStartOf(l.checkedAt)}`)) continue;
+    const note = noteNonMesure(l);
     releves.push({
+      ...(note ? { positionNote: note } : {}),
       date: l.checkedAt.toISOString(),
       appareil: app,
       codeLieu: l.locationCode,
@@ -156,6 +170,12 @@ export async function lireTop10MotCle(opts: OptionsLectureTop10): Promise<Lectur
     releves: gardes,
     donneesPartielles: gardes.some((r) => r.detail === "reduit"),
   };
+}
+
+/** « non mesuré au-delà du rang N » quand l'absence du site n'est pas établie ; null sinon. */
+function noteNonMesure(l: { position: number | null; status: string; depthRead: number | null }): string | null {
+  if (l.position !== null || measureCheck(l) !== "unknown") return null;
+  return l.depthRead === null ? "non mesuré" : `non mesuré au-delà du rang ${l.depthRead}`;
 }
 
 /** Compare `releves[index]` au relevé plus ancien de même appareil et même lieu ; null s'il n'y en a pas. */

@@ -4,6 +4,7 @@
  */
 import { prisma } from "@/lib/db";
 import { loadRankData } from "@/lib/seo/alerts/rank-data";
+import { measureCheck } from "@/lib/seo/rank-measure";
 import type { DateRange } from "@/lib/seo/types";
 import { WINDOW_DAYS, type InsightWindows } from "./windows";
 import {
@@ -116,9 +117,11 @@ export async function loadKeywordExits(siteId: string): Promise<KeywordExit[]> {
   for (const p of data.pairs) {
     if (p.previousPosition === null || p.previousPosition > EXIT_TOP) continue;
     if (p.position !== null && p.position <= EXIT_TOP) continue;
+    // Absence non établie (page de résultats tronquée, relevé douteux) : ce n'est pas une sortie du classement.
+    if (measureCheck(p) === "unknown") continue;
     if (seen.has(p.query)) continue;
     seen.add(p.query);
-    out.push({ query: p.query, previousPosition: p.previousPosition, position: p.position });
+    out.push({ query: p.query, previousPosition: p.previousPosition, position: p.position, device: p.device });
   }
   return out;
 }

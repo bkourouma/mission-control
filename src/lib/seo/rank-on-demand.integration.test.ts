@@ -133,7 +133,7 @@ describe("requestOnDemandRanks : cas nominal", () => {
       { keywordId: "k2", query: "agence web" },
       { keywordId: "k3", query: "mot trois" },
     ]);
-    expect(res.message).toBe("3 relevé(s) lancé(s) (≈ 0,020 $). Résultat dans quelques minutes.");
+    expect(res.message).toBe("3 relevé(s) lancé(s) (≈ 0,02 $). Résultat dans quelques minutes.");
     expect(res.budget).toMatchObject({ month: "2026-10", capUsd: 50, paused: false });
 
     expect(fake.calls.taskPost).toBe(1);
@@ -248,6 +248,16 @@ describe("requestOnDemandRanks : refus", () => {
     expect(fake.calls.taskPost).toBe(0);
     // L'autre appareil n'est pas concerné.
     expect((await ask(fake, ["k1"], { device: "mobile" })).launched).toBe(true);
+  });
+
+  it("mot-clé déjà en attente d'une confirmation `:cf` : « already_pending » sans double dépense", async () => {
+    await seedMain();
+    await db.prisma.dataForSeoSpend.create({ data: { month: "2026-10", createdAt: TEST_NOW, service: "serp_pending", costUsd: 0, taskId: `acc:k1:d:2384:${WEEK}:cf` } });
+    const fake = fakeServer();
+    const res = await ask(fake, ["k1"]);
+    expect(res).toMatchObject({ launched: false, runId: null, accepted: [] });
+    expect(res.refused).toEqual([{ keywordId: "k1", query: "audit seo", reason: "already_pending", message: expect.any(String) }]);
+    expect(fake.calls.taskPost).toBe(0);
   });
 
   it("simulation : estimation et refus, rien n'est écrit ni envoyé", async () => {
@@ -519,7 +529,7 @@ describe("requestOnDemandRanks : plusieurs appareils", () => {
     expect(res.accepted.map((a) => [a.keywordId, a.device])).toEqual([
       ["k1", "desktop"], ["k1", "mobile"], ["k2", "desktop"], ["k2", "mobile"], ["k3", "desktop"], ["k3", "mobile"],
     ]);
-    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,040 $.");
+    expect(res.message).toBe("Simulation : 6 tâches (3 mots-clés x ordinateur et mobile), ≈ 0,04 $.");
     expect(fake.calls).toEqual({ taskPost: 0, tasksReady: 0, taskGet: 0 });
     expect(await markers()).toHaveLength(0);
     expect(await events()).toHaveLength(0);

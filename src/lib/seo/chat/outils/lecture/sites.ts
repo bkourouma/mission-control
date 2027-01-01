@@ -6,6 +6,7 @@
  * et certains écrivent des caches), les chiffres sont recalculés ici avec les mêmes règles (alertes ouvertes = statut OPEN,
  * mots-clés suivis = TRACKED, jour Search Console = texte AAAA-MM-JJ, appareil « ALL »).
  */
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import { z } from "zod";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -299,14 +300,14 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     enBaisse: 0,
     stables: 0,
   };
-  const derniere = (await prisma.seoRankCheck.aggregate({ where: { siteId }, _max: { weekStart: true } }))._max.weekStart ?? null;
+  const derniere = (await prisma.seoRankCheck.aggregate({ where: { siteId, ...READABLE_CHECK }, _max: { weekStart: true } }))._max.weekStart ?? null;
   if (derniere === null) return vide;
   const debut = new Date(Date.parse(derniere) - 7 * (SEMAINES_BLOC - 1) * 86_400_000).toISOString().slice(0, 10);
   const [mots, lignes] = await Promise.all([
     prisma.seoKeyword.findMany({ where: { seoSiteId: siteId, status: "TRACKED" }, select: { id: true, locationCode: true }, take: MOTS_CLES_MAX }),
     prisma.seoRankCheck.findMany({
-      where: { siteId, weekStart: { gte: debut }, keyword: { status: "TRACKED" } },
-      select: { keywordId: true, device: true, locationCode: true, weekStart: true, position: true },
+      where: { siteId, weekStart: { gte: debut }, keyword: { status: "TRACKED" }, ...READABLE_CHECK },
+      select: { keywordId: true, device: true, locationCode: true, weekStart: true, position: true, status: true, depthRead: true },
       orderBy: { weekStart: "desc" },
       take: RELEVES_MAX,
     }),
@@ -323,6 +324,7 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
   if (lignes.length === 0) return videAvecReleves;
   const lieuSite = locationCodeForCountry(pays) ?? UNKNOWN_LOCATION_CODE;
   const motsParId = new Map(mots.map((m) => [m.id, m.locationCode ?? lieuSite]));
+  // Même choix d'appareil, de lieu et de semaine que l'écran ; les non mesurés sont retirés ensuite, et comptés.
   const rows = lignes.filter((l) => motsParId.has(l.keywordId));
   if (rows.length === 0) return videAvecReleves;
 
@@ -347,7 +349,7 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
   const parSemaine = (semaine: string) => {
     const carte = new Map<string, number | null>();
     for (const p of points) {
-      if (p.weekStart !== semaine) continue;
+      if (p.weekStart !== semaine || measureCheck(p) === "unknown") continue;
       const avant = carte.get(p.keywordId);
       if (avant === undefined || (p.position !== null && (avant === null || p.position < avant))) carte.set(p.keywordId, p.position);
     }
@@ -365,6 +367,8 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     else if (pos > avant) baisse += 1;
     else stables += 1;
   }
+  const nonMesures = new Set(points.filter((p) => p.weekStart === semaines[0] && !courante.has(p.keywordId)).map((p) => p.keywordId)).size;
+  const mesure = courante.size > 0;
   const indicateurs = computeIndicators([...courante.values()].map((position) => ({ position, volume: null, demand: null })));
   // Position moyenne de la semaine précédente (même règle que l'actuelle) et places gagnées = précédente - actuelle (positif = le site monte).
   const positionPrecedente = semaines[1]
@@ -379,12 +383,13 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     lieu: { code: lieu, estLieuDuSite: lieu === lieuSite },
     semaineReleve: semaines[0],
     semainePrecedente: semaines[1] ?? null,
-    motsClesClasses: indicateurs.ranked,
+    motsClesClasses: mesure ? indicateurs.ranked : null,
+    ...(nonMesures > 0 ? { motsClesNonMesures: nonMesures } : {}),
     positionMoyenne: indicateurs.observedAveragePosition,
     positionMoyenneAvecNonClasses: indicateurs.averagePosition,
-    nonClasses: indicateurs.unrankedCount,
-    top3: indicateurs.top3,
-    top10: indicateurs.top10,
+    nonClasses: mesure ? indicateurs.unrankedCount : null,
+    top3: mesure ? indicateurs.top3 : null,
+    top10: mesure ? indicateurs.top10 : null,
     positionMoyennePrecedente: positionPrecedente,
     placesGagneesPositionMoyenne: gain,
     releves,

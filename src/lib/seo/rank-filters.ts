@@ -159,7 +159,7 @@ export function matchesRule(row: OverviewRow, rule: RankFilterRule): boolean {
       return inRange(row.cpc, rule.min, rule.max);
     case "position": {
       if (rule.unchecked && !row.checked) return true;
-      if (rule.unranked && row.checked && row.position === null) return true;
+      if (rule.unranked && row.checked && row.position === null && !row.positionNote) return true;
       if (isNum(rule.min) || isNum(rule.max)) return row.checked && inRange(row.position, rule.min, rule.max);
       return false;
     }

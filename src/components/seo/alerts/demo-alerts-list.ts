@@ -38,6 +38,23 @@ const SEEDS: Seed[] = [
     notified: true,
   },
   {
+    kind: "position_drop_batch", severity: "warning", status: "OPEN", subject: "5 mots-clés (mobile)", seenHoursAgo: d(1, 10),
+    title: "Chute groupée de 5 mots-clés sur mobile (semaine du 2026-10-19)",
+    detail: {
+      device: "mobile",
+      weekStart: "2026-10-19",
+      unit: "place",
+      items: [
+        { label: "velo urbain", keywordId: "demo-k1", query: "velo urbain", before: 3, after: null },
+        { label: "velo electrique", keywordId: "demo-k2", query: "velo electrique", before: 5, after: null },
+        { label: "pneu velo route", keywordId: "demo-k3", query: "pneu velo route", before: 4, after: 72 },
+        { label: "sacoche velo", keywordId: "demo-k4", query: "sacoche velo", before: 7, after: null },
+        { label: "antivol velo", keywordId: "demo-k5", query: "antivol velo", before: 6, after: 80 },
+      ],
+      note: "Chute groupée de 5 mots-clés sur le même relevé — anomalie probable de collecte, d'indexation ou de pénalité globale.",
+    },
+  },
+  {
     kind: "leave_top10", severity: "warning", status: "OPEN", subject: "casque velo ville", seenHoursAgo: d(2, 6),
     title: "« casque velo ville » sort du top 10",
     detail: { before: 9, after: 14, device: "desktop", keyword: "casque velo ville", page: "https://www.velos-du-nord.example/blog/choisir-casque-velo-ville", note: "Mot-clé prioritaire : il quitte la première page de Google." },

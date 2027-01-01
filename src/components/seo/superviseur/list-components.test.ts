@@ -36,6 +36,7 @@ function rec(over: Partial<RecommendationDto> = {}): RecommendationDto {
     integrationState: null,
     previewUrl: null,
     integrationBranch: null,
+    integrationSha: null,
     dismissReason: null,
     lastError: null,
     seenCount: 3,
@@ -267,6 +268,69 @@ describe("ReadyToMergeSection : branche d'intégration", () => {
     expect(render([rec({ status: "READY_TO_MERGE", integrationBranch: "claude/integration" })])).toContain("Le site de test est construit depuis la branche d&#x27;intégration.");
     expect(render([rec({ status: "READY_TO_MERGE" })])).not.toContain("Le site de test");
   });
+
+  it("affiche PublicationGateBanner (rouge bloquant, ambre warning, PR correctrice) uniquement pour les PR CODE", () => {
+    const blocked = render([
+      rec({
+        status: "READY_TO_MERGE",
+        kind: "CODE",
+        publicationGate: {
+          blocked: true,
+          blockers: [{ source: "audit_issue", severity: "error", code: "title-missing", message: "Titres absents" }],
+          warnings: [],
+          resolvedByPr: [],
+        },
+      }),
+    ]);
+    expect(blocked).not.toContain('role="alert"'); // seul le bandeau du détail est annoncé
+    expect(blocked).toContain('data-publication-gate="blocked"');
+    expect(blocked).toContain("Titres absents");
+
+    const warn = render([
+      rec({
+        status: "READY_TO_MERGE",
+        kind: "CODE",
+        publicationGate: {
+          blocked: false,
+          blockers: [],
+          warnings: [{ source: "audit_issue", severity: "warning", code: "description-missing", message: "Meta descriptions absentes" }],
+          resolvedByPr: [],
+        },
+      }),
+    ]);
+    expect(warn).toContain('data-publication-gate="warning"');
+    expect(warn).not.toContain('role="alert"');
+    expect(warn).toContain("Meta descriptions absentes");
+
+    const resolved = render([
+      rec({
+        status: "READY_TO_MERGE",
+        kind: "CODE",
+        publicationGate: {
+          blocked: false,
+          blockers: [],
+          warnings: [],
+          resolvedByPr: [{ source: "audit_issue", severity: "error", code: "canonical-to-noindex", message: "Canonique noindex", ignoredByFix: true }],
+        },
+      }),
+    ]);
+    expect(resolved).toContain('data-publication-gate="resolved"');
+    expect(resolved).toContain("Correction prévue par cette PR");
+
+    const wp = render([
+      rec({
+        status: "READY_TO_MERGE",
+        kind: "WORDPRESS_DRAFT",
+        publicationGate: {
+          blocked: true,
+          blockers: [{ source: "audit_issue", severity: "error", code: "title-missing", message: "Titres absents" }],
+          warnings: [],
+          resolvedByPr: [],
+        },
+      }),
+    ]);
+    expect(wp).not.toContain("data-publication-gate");
+  });
 });
 
 describe("ActionButtons : verbes", () => {
@@ -311,6 +375,24 @@ describe("détail : motif du rejet", () => {
   });
   it("branche d'intégration dans la section Suivi", () => {
     expect(body(rec({ integrationBranch: "claude/integration" }))).toContain("claude/integration");
+  });
+  it("bandeau PublicationGateBanner affiché dans le panneau de détail pour une PR CODE", () => {
+    const h = body(
+      rec({
+        kind: "CODE",
+        status: "READY_TO_MERGE",
+        publicationGate: {
+          blocked: true,
+          blockers: [{ source: "seo_alert", severity: "error", code: "page_error", message: "Page en erreur 500" }],
+          warnings: [],
+          resolvedByPr: [],
+        },
+      }),
+    );
+    expect(h).toContain('role="alert"');
+    expect(h).toContain('data-publication-gate="blocked"');
+    expect(h).toContain("Alerte critique ouverte :");
+    expect(h).toContain("Page en erreur 500");
   });
 });
 

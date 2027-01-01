@@ -12,6 +12,7 @@
  *   derniers jours de données ramenés au mois). Une lecture qui échoue retombe sur la courbe standard / aucune demande : l'écran ne
  *   tombe jamais pour cela. `loadRankDataset` seul ne lit ni l'une ni l'autre (rapports, générateurs d'actions : chiffres inchangés).
  */
+import { isWeakCheck, measureCheck, isFullDepth } from "@/lib/seo/rank-measure";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { COUNTRY_LOCATION_CODES, createPrismaSpendLedger, getSpendStatus, languageCodeFor, locationCodeForCountry } from "@/lib/dataforseo";
@@ -50,9 +51,12 @@ import { ownPlaceLabel, sitePlaceName, type SitePlaceInput } from "@/lib/seo/ran
 import {
   UNKNOWN_LOCATION_CODE,
   isKeywordIntent,
+  isRankCheckStatus,
+  isRankConfirmStatus,
   otherDeviceOf,
   parseRankResults,
   parseFeatureHolders,
+  parseOwnUrls,
   parseSerpFeatures,
   parseTags,
   type IsoDay,
@@ -146,7 +150,7 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
     }),
     prisma.seoRankCheck.groupBy({
       by: ["device", "locationCode"],
-      where: { siteId: site.id },
+      where: { siteId: site.id, status: { not: "ERREUR" } },
       _count: { _all: true },
       _max: { weekStart: true, checkedAt: true },
       _min: { weekStart: true },
@@ -275,6 +279,18 @@ export async function loadRankContext(siteId: string, search: SearchInput, now: 
 // Jeu de données
 // ─────────────────────────────────────────────────────────────
 
+/** Champs de lecture d'un relevé, seulement quand ils s'écartent du cas sûr. */
+function reading(
+  c: { position: number | null; status: string; confirmStatus: string; checkedAt: Date; depthRead: number | null },
+  now: Date,
+): Pick<RankPoint, "measure" | "weak" | "depthRead"> {
+  return {
+    ...(measureCheck(c) === "unknown" ? { measure: "unknown" as const } : {}),
+    ...(isWeakCheck(c, now) ? { weak: true } : {}),
+    ...(c.depthRead === null ? {} : { depthRead: c.depthRead }),
+  };
+}
+
 const metricKey = (query: string, languageCode: string): string => `${query}\u0000${languageCode}`;
 
 /**
@@ -305,8 +321,8 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
     keywords.length === 0
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
-          where: { siteId: site.id, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
-          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true },
+          where: { siteId: site.id, status: { not: "ERREUR" }, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
+          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true, ownUrls: true, status: true, confirmStatus: true, depthRead: true },
           orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
         }),
     keywords.length === 0
@@ -317,6 +333,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
         }),
   ]);
 
+  const asOfDate = ctx.asOf ? new Date(ctx.asOf) : new Date();
   const points: RankPoint[] = [];
   const otherPoints: RankPoint[] = [];
   const weeks = new Set<IsoDay>();
@@ -333,6 +350,10 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       features: c.features === "[]" ? [] : parseSerpFeatures(c.features),
       ownFeatures: c.ownFeatures === "[]" ? [] : parseSerpFeatures(c.ownFeatures),
       featureHolders: c.featureHolders === "{}" ? {} : parseFeatureHolders(c.featureHolders),
+      ...(c.ownUrls && c.ownUrls !== "[]" ? { ownUrls: parseOwnUrls(c.ownUrls) } : {}),
+      status: isRankCheckStatus(c.status) ? c.status : "OK",
+      confirmStatus: isRankConfirmStatus(c.confirmStatus) ? c.confirmStatus : "NONE",
+      ...reading(c, asOfDate),
     });
   }
 
@@ -452,7 +473,7 @@ export async function loadCompetitorPositions(ctx: RankContext, keywordIds: stri
   if (domains.length === 0 || week === null || keywordIds.length === 0) return out;
   const wanted = new Set(keywordIds);
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId: ctx.site.id, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: week },
+    where: { siteId: ctx.site.id, status: { not: "ERREUR" }, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: week },
     select: { keywordId: true, results: true },
   });
   for (const row of rows) {
@@ -473,14 +494,14 @@ export async function loadCompetitorRanks(ctx: RankContext, keywordIds: readonly
   if (domains.length === 0 || weeks.length === 0 || keywordIds.length === 0) return [];
   const wanted = new Set(keywordIds);
   const rows = await prisma.seoRankCheck.findMany({
-    where: { siteId: ctx.site.id, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: { in: [...weeks] } },
-    select: { keywordId: true, weekStart: true, results: true },
+    where: { siteId: ctx.site.id, status: { not: "ERREUR" }, device: ctx.settings.device, locationCode: ctx.settings.locationCode, weekStart: { in: [...weeks] } },
+    select: { keywordId: true, weekStart: true, results: true, depthRead: true },
   });
   const out: CompetitorRanks[] = [];
   for (const row of rows) {
     if (!wanted.has(row.keywordId)) continue;
     const results = parseRankResults(row.results);
-    out.push({ keywordId: row.keywordId, weekStart: row.weekStart, ranks: bestRanksByDomain(results, domains), hasResults: results.length > 0 });
+    out.push({ keywordId: row.keywordId, weekStart: row.weekStart, ranks: bestRanksByDomain(results, domains), hasResults: results.length > 0, ...(isFullDepth(row.depthRead) ? {} : { depthRead: row.depthRead }) });
   }
   return out;
 }
@@ -606,7 +627,7 @@ function emptyBlock(siteId: string, trackedKeywords: number, hasData: boolean): 
  * demande d'après les impressions pour les mots-clés sans volume (une lecture groupée, seulement s'il y en a). Erreur : repli standard.
  */
 export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date()): Promise<Map<string, SiteRankBlockData>> {
-  void now; // la fenêtre se compte depuis la dernière semaine de chaque site, pas depuis aujourd'hui
+  // `now` ne sert qu'à l'âge des vérifications : la fenêtre se compte depuis la dernière semaine de chaque site.
   const out = new Map<string, SiteRankBlockData>();
   const ids = [...new Set(siteIds)];
   if (ids.length === 0) return out;
@@ -617,7 +638,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       where: { seoSiteId: { in: ids }, status: "TRACKED" },
       select: { id: true, seoSiteId: true, query: true, tags: true, page: true, locationCode: true, languageCode: true, source: true },
     }),
-    prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids } }, _max: { weekStart: true } }),
+    prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids }, status: { not: "ERREUR" } }, _max: { weekStart: true } }),
   ]);
   const siteById = new Map(sites.map((s) => [s.id, s]));
   // Les relevés orphelins (siteId nul, site supprimé) ne sont jamais comptés pour un site.
@@ -631,8 +652,8 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
     globalStart === undefined
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
-          where: { siteId: { in: [...startBySite.keys()] }, weekStart: { gte: globalStart } },
-          select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true },
+          where: { siteId: { in: [...startBySite.keys()] }, status: { not: "ERREUR" }, weekStart: { gte: globalStart } },
+          select: { siteId: true, keywordId: true, device: true, locationCode: true, weekStart: true, position: true, status: true, confirmStatus: true, checkedAt: true, depthRead: true },
         }),
     keywordRows.length === 0
       ? Promise.resolve([])
@@ -720,8 +741,22 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       return k && siteDemand ? (siteDemand.get(normalizeQuery(k.query)) ?? null) : null;
     };
     const curve = curveForRankDevice(curvesBySite.get(siteId), device);
-    const series = weeklySeries(points, volumeOf, { ctr: curve ? ctrFromCurve(curve.points) : undefined, demandOf });
+    const series = weeklySeries(points.map((p) => ({ keywordId: p.keywordId, weekStart: p.weekStart, position: p.position, ...reading(p, now) })), volumeOf, { ctr: curve ? ctrFromCurve(curve.points) : undefined, demandOf });
     const last = series[series.length - 1];
+    // Dernière semaine relevée sans aucun mot-clé mesuré : le dire, sans reprendre les chiffres d'une semaine antérieure.
+    const lastRead = points.filter((p) => p.status !== "ERREUR").reduce((max, p) => (p.weekStart > max ? p.weekStart : max), "");
+    if (lastRead !== "" && (!last || lastRead > last.week)) {
+      Object.assign(block, {
+        device,
+        lastWeek: lastRead,
+        excludedCount: new Set(points.filter((p) => p.weekStart === lastRead && p.status !== "ERREUR").map((p) => p.keywordId)).size,
+        sparkline: series
+          .slice(-BLOCK_SPARKLINE_WEEKS)
+          .map((w) => w.visibilityPct)
+          .filter((v): v is number => v !== null),
+      } satisfies Partial<SiteRankBlockData>);
+      continue;
+    }
     if (!last) {
       block.device = device;
       continue;
@@ -735,6 +770,7 @@ export async function loadSiteRankBlocks(siteIds: string[], now: Date = new Date
       averagePosition: last.averagePosition,
       observedAveragePosition: last.observedAveragePosition ?? null,
       unrankedCount: last.unrankedCount ?? 0,
+      ...(last.excludedCount ? { excludedCount: last.excludedCount } : {}),
       previousAveragePosition: before?.averagePosition ?? null,
       estimatedTraffic: last.estimatedTraffic,
       checkedKeywords: last.checked,

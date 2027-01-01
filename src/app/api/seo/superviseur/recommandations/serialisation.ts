@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { redactSecrets } from "@/lib/claude-run-events";
+import type { PublicationBlockersReport } from "@/lib/seo/publication/types";
 import type { ActionRun } from "@/lib/seo/superviseur/journal";
 import type { Recommendation } from "@/lib/seo/superviseur/types";
 import type { AuteurFusion } from "@/lib/seo/superviseur/fusion-auteur";
@@ -43,6 +44,17 @@ export function toRecommendationDto(r: Recommendation, sites: ReadonlyMap<string
 export async function toRecommendationDtoAvecSite(r: Recommendation): Promise<RecommendationDto> {
   const row = await prisma.site.findUnique({ where: { id: r.siteId }, select: SITE_SELECT });
   return toRecommendationDto(r, new Map(row ? [[row.id, toSiteRef(row)]] : []));
+}
+
+/** Enrichit un DTO de recommandation avec l'état du garde-fou technique avant fusion (PR de code). */
+export function withPublicationGate(dto: RecommendationDto, gate: PublicationBlockersReport | null): RecommendationDto {
+  if (!gate) return dto;
+  return {
+    ...dto,
+    publicationGate: gate,
+    publicationBlockers: gate.blockers,
+    publicationWarnings: gate.warnings,
+  };
 }
 
 export function toActionRunDto(r: ActionRun): ActionRunDto {

@@ -64,6 +64,7 @@ export const AUTOPILOT_RULES = [
   "VERIFIER_REFUSED",
   "CI_NOT_GREEN",
   "NOT_MERGEABLE", // conflit, brouillon, revue demandée…
+  "PUBLICATION_BLOCKED", // problème technique ouvert sur la page visée, ou site d'essai en échec ou à refaire
   "MERGE_IN_FLIGHT", // une autre fusion du même dépôt n'est pas encore en ligne
   "DEPLOY_UNHEALTHY", // le déploiement précédent du dépôt n'est pas sain
   "MERGE_TOKEN_MISSING",
@@ -78,6 +79,7 @@ export const ATTENTION_REASONS = [
   "CI_FAILING", // contrôles en échec que la correction automatique n'a pas résolus
   "MERGE_CONFLICT",
   "MERGE_REFUSED", // GitHub a refusé la fusion (protection de branche, commit modifié…)
+  "PUBLICATION_BLOCKED", // bloquée depuis plusieurs jours par un problème technique de la page
   "MERGE_TOKEN_MISSING", // aucun jeton de fusion côté dashboard
   "DEPLOY_FAILED", // le déploiement a échoué (retour arrière lancé)
   "DEPLOY_TIMEOUT", // le déploiement n'est pas terminé dans le délai : rien n'est annulé, une personne regarde
@@ -273,7 +275,7 @@ export const NEVER_AUTO_APPROVED_SOURCES: readonly RecommendationSource[] = ["PO
  * non plus, même si la politique autorise la source ALERT. Sans cela, la même fausse chute contournait la règle ci-dessus en passant
  * par les alertes. Une personne peut toujours l'approuver à la main.
  */
-export const NEVER_AUTO_APPROVED_ALERT_KINDS: readonly string[] = ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation"];
+export const NEVER_AUTO_APPROVED_ALERT_KINDS: readonly string[] = ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation"];
 
 /** Bornes des réglages numériques (validées par les schémas zod et les écrans). */
 export const POLICY_LIMITS = {
@@ -516,7 +518,8 @@ export interface StatusReportData {
   generatedAt: string;
   health: { score: number | null; previous: number | null; errors: number; warnings: number };
   search: { clicks28d: number | null; clicksPrevious28d: number | null; impressions28d: number | null; averagePosition: number | null };
-  positions: { tracked: number; top3: number; top10: number; top100: number; visibilityDelta: number | null };
+  /** `notMeasured` : dernière semaine sans aucun mot-clé mesuré ; les comptes sont alors vides (jamais des zéros). */
+  positions: { tracked: number; top3: number | null; top10: number | null; top100: number | null; visibilityDelta: number | null; notMeasured?: number };
   recommendations: Record<string, number>;
   actionsOfTheWeek: { at: string; type: AutopilotEventType; message: string; prUrl: string | null }[];
   waitingForYou: { id: string; title: string; reason: AttentionReason | null; prUrl: string | null }[];
@@ -763,6 +766,7 @@ export const AUTOPILOT_RULE_LABELS: Record<AutopilotRule, string> = {
   VERIFIER_REFUSED: "Le second agent a refusé la modification",
   CI_NOT_GREEN: "Les contrôles automatiques ne sont pas tous réussis",
   NOT_MERGEABLE: "La proposition de modification (PR) ne peut pas être fusionnée en l'état",
+  PUBLICATION_BLOCKED: "Un problème technique de la page bloque la fusion",
   MERGE_IN_FLIGHT: "Une autre fusion de ce dépôt n'est pas encore en ligne",
   DEPLOY_UNHEALTHY: "Le dernier déploiement de ce dépôt n'est pas sain",
   MERGE_TOKEN_MISSING: "Aucun jeton de fusion n'est configuré",
@@ -775,6 +779,7 @@ export const ATTENTION_REASON_LABELS: Record<AttentionReason, string> = {
   CI_FAILING: "Les contrôles automatiques échouent toujours : à regarder",
   MERGE_CONFLICT: "Conflit avec la version en ligne : à résoudre",
   MERGE_REFUSED: "GitHub a refusé la fusion : à regarder",
+  PUBLICATION_BLOCKED: "Fusion bloquée depuis 3 jours par un problème de la page ou du site d'essai : à regarder",
   MERGE_TOKEN_MISSING: "Aucun jeton de fusion n'est configuré : à renseigner",
   DEPLOY_FAILED: "Le déploiement a échoué : retour arrière lancé",
   DEPLOY_TIMEOUT: "Le déploiement n'est pas terminé dans le délai : à regarder",

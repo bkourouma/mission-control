@@ -96,7 +96,7 @@ describe("collecteAlertes", () => {
     const d = r.candidates.find((x) => x.sourceRef === chute.id)!;
     expect(d.kind).toBe("CODE"); // site sans WordPress
     expect(d.pageUrl).toBeNull();
-    expect(d.rationale).toBe("Avant : 4 place ; après : 12 place");
+    expect(d.rationale).toBe("Avant : 4e place ; après : 12e place");
     expect(d.detail).toContain("avocat paris");
 
     expect(r.candidates.find((x) => x.sourceRef === trafic.id)!.kind).toBe("EXTERNAL_MANUAL");
@@ -118,7 +118,23 @@ describe("collecteAlertes", () => {
     expect(c.kind).toBe("CODE"); // site sans WordPress, comme les alertes de positions
     expect(c.detail).toContain("semble prendre la place de la page cible");
     expect(c.detail).toContain("vérifiez le maillage interne");
-    expect(c.rationale).toBe("Avant : 4 place ; après : 18 place");
+    expect(c.rationale).toBe("Avant : 4e place ; après : 18e place");
+  });
+
+  it("chute vue sur un seul relevé : priorité basse et consigne d'attendre ; confirmée, elle redevient une action", async () => {
+    const site = await mkSite();
+    const base = { before: 5, after: null, unit: "place" };
+    const attente = await mkAlert(site.id, { kind: "position_drop", subject: "syndic", detail: JSON.stringify({ ...base, awaitingConfirmation: true }) });
+    const confirmee = await mkAlert(site.id, { kind: "position_drop", subject: "locative", severity: "critical", detail: JSON.stringify(base) });
+    const r = await mod.collecteAlertes(ctxOf(site.id));
+    const a = r.candidates.find((x) => x.sourceRef === attente.id)!;
+    expect(a.priority).toBe("LOW");
+    expect(a.detail).toContain("attendez le prochain relevé");
+    expect(a.detail).not.toContain("revoyez le contenu");
+    expect(a.rationale).toBe("Avant : 5e place ; après : hors du top 100");
+    const b = r.candidates.find((x) => x.sourceRef === confirmee.id)!;
+    expect(b.priority).toBe("HIGH");
+    expect(b.detail).toContain("revoyez le contenu");
   });
 
   it("variation inhabituelle du trafic : une baisse devient une action manuelle avec sa phrase, une hausse n'en donne aucune", async () => {

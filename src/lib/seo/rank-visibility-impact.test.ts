@@ -75,3 +75,29 @@ describe("buildVisibilityImpact : mêmes chiffres que la vue Paysage", () => {
     expect(vide).toMatchObject({ value: null, previous: null, variationPoints: null, rows: [] });
   });
 });
+
+describe("buildVisibilityImpact : mot-clé non mesuré", () => {
+  const ds = makeDataset({ keywords: KEYWORDS, points: POINTS });
+  // « c » : sans rang sur une page lue en partie, aux deux périodes pour « c » maintenant et « d » avant.
+  const tronque = {
+    ...ds,
+    points: ds.points.map((p) =>
+      (p.keywordId === "c" && p.weekStart === "2026-10-19") || (p.keywordId === "d" && p.weekStart === "2026-09-14")
+        ? { ...p, position: null, measure: "unknown" as const, depthRead: 18 }
+        : p,
+    ),
+  };
+  const vue = buildLandscapeView(tronque);
+  const impact = buildVisibilityImpact(tronque);
+
+  it("mêmes valeurs que Paysage, nombre exclu donné", () => {
+    expect(impact.value).toBe(vue.visibility.value);
+    expect(impact.previous).toBe(vue.visibility.previous);
+    expect(impact).toMatchObject({ excludedKeywords: 1, previousExcludedKeywords: 1, checkedKeywords: 4, previousCheckedKeywords: 3 });
+    expect(impact.rows.find((r) => r.keywordId === "c")).toMatchObject({ weight: null, contributionPoints: 0, inBoth: false });
+  });
+
+  it("rien d'exclu sur les données d'avant", () => {
+    expect(buildVisibilityImpact(ds)).toMatchObject({ excludedKeywords: 0, previousExcludedKeywords: 0 });
+  });
+});

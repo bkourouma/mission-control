@@ -12,7 +12,7 @@ let store: typeof import("./store");
 const LOC = 2384;
 const CIBLE = "https://exemple.com/casques";
 const AUTRE = "https://exemple.com/blog/choisir-casque";
-const W = { a: "2026-11-23", b: "2026-11-30", c: "2026-12-07", d: "2026-12-14", e: "2026-12-21" };
+const W = { a: "2026-11-23", b: "2026-11-30", c: "2026-12-07", d: "2026-12-14", e: "2026-12-21", f: "2026-12-28" };
 const NOW = new Date("2026-12-15T08:00:00Z");
 
 beforeAll(async () => {
@@ -70,7 +70,7 @@ async function scenario(siteId: string, query = "casque velo ville", over: Recor
 }
 
 describe("chargeur de la cannibalisation", () => {
-  it("ne renvoie une série que pour un mot-clé suivi, avec page cible et changement enregistré", async () => {
+  it("charge tous les mots-clés suivis avec page cible et relevés valides (même sans RankedPageChange), exclut sans page / non suivis / ERREUR", async () => {
     const site = await seedSite(t);
     const ok = await scenario(site.id);
     const sansPage = await keyword(site.id, "sans page", { page: null });
@@ -81,13 +81,27 @@ describe("chargeur de la cannibalisation", () => {
     const nonSuivi = await keyword(site.id, "pas suivi", { status: "PROPOSED" });
     await change(site.id, nonSuivi.id, W.b);
     const sansChangement = await keyword(site.id, "sans changement");
-    await check(site.id, sansChangement.id, W.b, 16, AUTRE);
+    await check(site.id, sansChangement.id, W.b, 16, AUTRE, {
+      ownUrls: JSON.stringify([
+        [16, AUTRE],
+        [28, CIBLE],
+      ]),
+    });
+    // Relevé ERREUR et SUSPECT/PENDING doivent être écartés.
+    await check(site.id, sansChangement.id, W.c, null, null, { status: "ERREUR", confirmStatus: "EXPIRED" });
 
     const series = await loader.loadCannibalisationSeries(site.id);
-    expect(series.map((s) => s.keywordId)).toEqual([ok.id]);
-    expect(series[0]).toMatchObject({ query: "casque velo ville", device: "mobile", targetPage: CIBLE });
-    expect(series[0]!.releves.map((r) => r.weekStart).sort()).toEqual([W.b, W.c]);
-    expect(series[0]!.changements).toEqual([{ date: W.b, pageAvant: CIBLE, pageApres: AUTRE, positionAvant: 4, positionApres: 16 }]);
+    expect(series.map((s) => s.keywordId).sort()).toEqual([ok.id, sansChangement.id].sort());
+    const sOk = series.find((s) => s.keywordId === ok.id)!;
+    expect(sOk).toMatchObject({ query: "casque velo ville", device: "mobile", targetPage: CIBLE });
+    expect(sOk.releves.map((r) => r.weekStart).sort()).toEqual([W.a, W.b, W.c]);
+    expect(sOk.changements).toEqual([{ date: W.b, pageAvant: CIBLE, pageApres: AUTRE, positionAvant: 4, positionApres: 16 }]);
+    const sSans = series.find((s) => s.keywordId === sansChangement.id)!;
+    expect(sSans.releves).toHaveLength(1);
+    expect(sSans.releves[0]!.ownUrls).toEqual([
+      [16, AUTRE],
+      [28, CIBLE],
+    ]);
   });
 
   it("isolation par site : les changements et relevés d'un autre site ne sont jamais lus", async () => {
@@ -121,14 +135,14 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     const r = await ev.evaluateRankAlerts(input(site));
     const [c] = cannibal(r);
     expect(cannibal(r)).toHaveLength(1);
-    expect(c!.dedupKey).toBe(cannibalisationKey({ siteId: site.id, keywordId: k.id, device: "mobile", changeDate: W.b }));
+    expect(c!.dedupKey).toBe(cannibalisationKey({ siteId: site.id, keywordId: k.id, changeDate: W.b }));
     expect(c!.severity).toBe("warning");
     expect(c!.title).toContain("Cannibalisation possible");
     expect(c!.detail).toMatchObject({ before: 4, after: 18, device: "mobile" });
     expect(String(c!.detail.note)).toContain("Hypothèse à vérifier");
   });
 
-  it("un seul relevé après le changement : pas d'alerte ; seuil du site respecté", async () => {
+  it("un seul relevé après le changement : pas d'alerte ; seuil cannibalisationPlaces gouverne page_changed vs wrong_target_persistent", async () => {
     const site = await seedSite(t);
     const k = await keyword(site.id, "un seul");
     await check(site.id, k.id, W.a, 4, CIBLE);
@@ -136,15 +150,62 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     await change(site.id, k.id, W.b);
     expect(cannibal(await ev.evaluateRankAlerts(input(site)))).toHaveLength(0);
     await check(site.id, k.id, W.c, 18, AUTRE);
-    expect(cannibal(await ev.evaluateRankAlerts(input(site)))).toHaveLength(1);
-    expect(cannibal(await ev.evaluateRankAlerts(input(site, { settings: settings({ cannibalisationPlaces: 20 }) })))).toHaveLength(0);
+    const withDefault = cannibal(await ev.evaluateRankAlerts(input(site)));
+    expect(withDefault).toHaveLength(1);
+    expect(withDefault[0]!.detail.reason).toBe("page_changed");
+    // Avec seuil 20 (perte 14 <= 20), la mauvaise page persistante sur 2 relevés OK reste signalée en wrong_target_persistent.
+    const withHighThreshold = cannibal(await ev.evaluateRankAlerts(input(site, { settings: settings({ cannibalisationPlaces: 20 }) })));
+    expect(withHighThreshold).toHaveLength(1);
+    expect(withHighThreshold[0]!.detail.reason).toBe("wrong_target_persistent");
+  });
+
+  it("PR-3 SQLite : mauvaise page cible constante (scénario Immotopia), départ puis null (aucune alerte), et co-classement intra-SERP ownUrls", async () => {
+    const site = await seedSite(t);
+    // 1. Scénario Immotopia : jamais classé sur la page cible, 0 RankedPageChange, 2 relevés OK sur la mauvaise page.
+    const immo = await keyword(site.id, "gestion locative cote d'ivoire", { page: "/gestion-locative-cote-divoire" });
+    await check(site.id, immo.id, W.b, 6, "https://immotopia.com/logiciel-immobilier-cote-divoire");
+    await check(site.id, immo.id, W.c, 7, "https://immotopia.com/logiciel-immobilier-cote-divoire");
+
+    // 2. Départ de la cible puis null : le site n'est plus classé, c'est l'affaire de l'alerte de chute.
+    const lost = await keyword(site.id, "logiciel agence", { page: CIBLE });
+    await check(site.id, lost.id, W.a, 4, CIBLE);
+    await check(site.id, lost.id, W.b, 18, AUTRE);
+    await check(site.id, lost.id, W.c, null, null);
+    await change(site.id, lost.id, W.b);
+
+    // 3. Double classement intra-SERP via ownUrls sur 2 relevés OK consécutifs.
+    const multi = await keyword(site.id, "logiciel syndic", { page: "/cible" });
+    const own = JSON.stringify([
+      [3, "/generique"],
+      [12, "/cible"],
+    ]);
+    await check(site.id, multi.id, W.b, 3, "https://exemple.com/generique", { ownUrls: own });
+    await check(site.id, multi.id, W.c, 3, "https://exemple.com/generique", { ownUrls: own });
+
+    const out = cannibal(await ev.evaluateRankAlerts(input(site)));
+    expect(out.map((c) => c.subject).sort()).toEqual(["gestion locative cote d'ivoire", "logiciel syndic"]);
+    const cImmo = out.find((c) => c.subject === "gestion locative cote d'ivoire")!;
+    expect(cImmo.detail).toMatchObject({
+      reason: "wrong_target_persistent",
+      targetPage: "/gestion-locative-cote-divoire",
+      url: "https://immotopia.com/logiciel-immobilier-cote-divoire",
+      previousUrl: "https://immotopia.com/logiciel-immobilier-cote-divoire",
+      device: "mobile",
+      weekStart: W.c,
+    });
+    const cMulti = out.find((c) => c.subject === "logiciel syndic")!;
+    expect(cMulti.detail.reason).toBe("intra_serp_co_ranking");
+    expect(cMulti.detail.items).toEqual([
+      { label: "/generique", after: 3 },
+      { label: "/cible", after: 12 },
+    ]);
   });
 
   it("interrupteur coupé ou site coupé : aucun candidat, aucune clé gardée", async () => {
     const site = await seedSite(t);
     const k = await scenario(site.id);
     const open: OpenAlertRef = {
-      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, device: "mobile", changeDate: W.b }),
+      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, changeDate: W.b }),
       kind: "cannibalisation",
       subject: "casque velo ville",
       detail: { before: 4, after: 18 },
@@ -167,7 +228,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     const autre = await keyword(site.id, "autre", { page: null });
     await check(site.id, autre.id, W.c, 3, "https://exemple.com/x");
     const open: OpenAlertRef = {
-      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, device: "mobile", changeDate: W.b }),
+      dedupKey: cannibalisationKey({ siteId: site.id, keywordId: k.id, changeDate: W.b }),
       kind: "cannibalisation",
       subject: "casque velo ville",
       detail: { before: 4, after: 18 },
@@ -178,8 +239,15 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     expect(cannibal(attente)).toHaveLength(0);
     expect(attente.keepKeys).toContain(open.dedupKey);
 
-    // Relevé de W.c arrivé et rétabli (retour à la cible) : plus de candidat, plus de clé gardée.
+    // Relevé de W.c arrivé et rétabli (1er relevé OK sur cible) : hystérésis maintient l'alerte ouverte.
     await check(site.id, k.id, W.c, 4, CIBLE);
+    const unRetour = await ev.evaluateRankAlerts(input(site, { openAlerts: [open] }));
+    expect(cannibal(unRetour)).toHaveLength(0);
+    expect(unRetour.keepKeys).toContain(open.dedupKey);
+
+    // 2e relevé OK consécutif sur la cible (W.d) : plus de candidat, plus de clé gardée -> résolue.
+    await check(site.id, k.id, W.d, 4, CIBLE);
+    await check(site.id, autre.id, W.d, 3, "https://exemple.com/x");
     const retabli = await ev.evaluateRankAlerts(input(site, { openAlerts: [open] }));
     expect(cannibal(retabli)).toHaveLength(0);
     expect(retabli.keepKeys).not.toContain(open.dedupKey);
@@ -187,16 +255,16 @@ describe("evaluateRankAlerts : cannibalisation", () => {
 });
 
 describe("enregistrement : création, mise à jour sans doublon, résolution", () => {
-  const KINDS = ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"] as const;
+  const KINDS = ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"] as const;
   async function passe(site: { id: string; name: string; domain: string }, over: Partial<EvalInput> = {}, at = NOW) {
     const openAlerts = await store.loadOpenAlerts(site.id, KINDS);
-    const r = await ev.evaluateRankAlerts(input(site, { openAlerts, now: at, ...over }));
+    const r = await ev.evaluateRankAlerts(input(site, { openAlerts, now: at, settings: settings({ positionDrop: false, leaveTop10: false, weeklyDigest: false }), ...over }));
     const summary = await store.reconcileAlerts({ siteId: site.id, kinds: KINDS, candidates: r.candidates, keepKeys: r.keepKeys, now: at });
     return { r, summary };
   }
   const rows = (siteId: string) => t.db.prisma.seoAlert.findMany({ where: { siteId, kind: "cannibalisation" } });
 
-  it("crée, met à jour sans dupliquer (même clé), puis résout quand la page cible revient", async () => {
+  it("crée, met à jour sans dupliquer (même clé), maintient sur 1 retour puis résout sur 2 relevés OK revenus sur la cible", async () => {
     const site = await seedSite(t);
     const k = await scenario(site.id);
 
@@ -215,10 +283,16 @@ describe("enregistrement : création, mise à jour sans doublon, résolution", (
     expect(apres[0]!.dedupKey).toBe(creee!.dedupKey);
     expect(JSON.parse(apres[0]!.detail)).toMatchObject({ after: 25 });
 
-    // Retour à la cible : l'alerte se résout toute seule.
+    // 1er relevé OK revenu sur la cible (W.e) : hystérésis maintient l'alerte ouverte.
     await check(site.id, k.id, W.e, 5, CIBLE);
     const trois = await passe(site, {}, new Date("2026-12-29T08:00:00Z"));
-    expect(trois.summary.resolved).toBe(1);
+    expect(trois.summary.resolved).toBe(0);
+    expect(await rows(site.id)).toMatchObject([{ status: "OPEN" }]);
+
+    // 2e relevé OK consécutif revenu sur la cible (W.f) : l'alerte se résout automatiquement.
+    await check(site.id, k.id, W.f, 4, CIBLE);
+    const quatre = await passe(site, {}, new Date("2027-01-05T08:00:00Z"));
+    expect(quatre.summary.resolved).toBe(1);
     expect(await rows(site.id)).toMatchObject([{ status: "RESOLVED", autoResolved: true }]);
   });
 

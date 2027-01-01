@@ -19,6 +19,9 @@
  *   à ce lieu sont évaluées pour les baisses à confirmer (sinon toutes, comme le repli des alertes) ;
  * - quand le plafond de lecture est atteint, ce sont les semaines les plus ANCIENNES qui sautent (`releves.tronque`).
  */
+import { MAX_WEEK_GAP_DAYS, provenPosition, unmeasuredBeyond, weekGapDays, type RankReading } from "@/lib/seo/alerts/decline-runs";
+import { READABLE_CHECK, isAwaitingConfirmation, isWeakCheck, measureCheck } from "@/lib/seo/rank-measure";
+import { hasStraddlingComparison, RANK_METHOD_WARNING, straddlesRankBreak } from "@/lib/seo/rank-method";
 import { z } from "zod";
 import { assessDecline, leftTop10, lostAtLeast, type RankPair } from "@/lib/seo/alerts/rank-rules";
 import { locationCodeForCountry } from "@/lib/dataforseo/locations";
@@ -86,6 +89,9 @@ interface Releve {
   checkedAt: Date;
   position: number | null;
   url: string | null;
+  status: string;
+  confirmStatus: string;
+  depthRead: number | null;
 }
 
 interface Serie {
@@ -117,19 +123,22 @@ async function lireMotsCles(prisma: ContexteOutil["prisma"], siteId: string, sta
 interface LectureReleves {
   /** Du plus ancien au plus récent. */
   releves: Releve[];
+  /** Relevés jugés par les règles de baisse, comme les alertes : les non mesurés restent, ceux en attente de confirmation sortent. */
+  pourBaisses: Releve[];
   /** Semaine courante de chaque appareil (règle des alertes), `null` si aucun relevé. */
   semaineCourante: Record<Appareil, string | null>;
   tronque: boolean;
 }
 
 /** Relevés exploitables (un relevé sans position dont la page de résultats n'a pas été lue est ignoré, comme les alertes). */
-async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, motsCles: readonly MotCle[], depuisSemaine: string, appareil: Appareil | null): Promise<LectureReleves> {
+async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, motsCles: readonly MotCle[], depuisSemaine: string, appareil: Appareil | null, maintenant: Date): Promise<LectureReleves> {
   const sortie: Releve[] = [];
+  const pourBaisses: Releve[] = [];
   const semaineCourante: Record<Appareil, string | null> = { desktop: null, mobile: null };
   let tronque = false;
   for (let i = 0; i < motsCles.length; i += MOTS_CLES_ID_PAR_REQUETE) {
     const ids = motsCles.slice(i, i + MOTS_CLES_ID_PAR_REQUETE).map((m) => m.id);
-    // Semaine courante par appareil : relevés écartés compris (comme `loadRankData`).
+    // Semaine courante par appareil : relevés écartés et en échec compris, pour que la série soit dite en retard.
     const maxima = await prisma.seoRankCheck.groupBy({ by: ["device"], where: { siteId, keywordId: { in: ids } }, _max: { weekStart: true } });
     for (const m of maxima) {
       if (!estAppareil(m.device) || !m._max.weekStart) continue;
@@ -147,24 +156,34 @@ async function lireReleves(prisma: ContexteOutil["prisma"], siteId: string, mots
         keywordId: { in: ids },
         weekStart: { gte: depuisSemaine },
         ...(appareil ? { device: appareil } : {}),
+        ...READABLE_CHECK,
         NOT: { position: null, results: { in: ["", "[]"] } },
       },
-      select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true },
+      select: { keywordId: true, device: true, locationCode: true, weekStart: true, checkedAt: true, position: true, url: true, status: true, confirmStatus: true, depthRead: true },
       orderBy: [{ weekStart: "desc" }, { checkedAt: "desc" }],
       take: reste + 1,
     });
     if (lignes.length > reste) tronque = true;
-    for (const l of lignes.slice(0, reste)) if (estAppareil(l.device)) sortie.push({ ...l, device: l.device });
+    for (const l of lignes.slice(0, reste)) {
+      if (!estAppareil(l.device)) continue;
+      const releve = { ...l, device: l.device };
+      if (measureCheck(l) !== "unknown") sortie.push(releve);
+      if (!isAwaitingConfirmation(l, maintenant)) pourBaisses.push(releve);
+    }
   }
   // Ordre chronologique pour le calcul (à semaine égale, le relevé le plus récent en dernier : il l'emporte dans `construireSeries`).
-  sortie.sort((a, b) => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : a.checkedAt.getTime() - b.checkedAt.getTime()));
-  return { releves: sortie, semaineCourante, tronque };
+  const chronologique = (a: Releve, b: Releve): number => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : a.checkedAt.getTime() - b.checkedAt.getTime());
+  sortie.sort(chronologique);
+  pourBaisses.sort(chronologique);
+  return { releves: sortie, pourBaisses, semaineCourante, tronque };
 }
 
 /** Bloc `releves` de la donnée : dit à l'IA si l'historique ancien est incomplet. */
 function infoLecture(lecture: LectureReleves): { tronque: boolean; lus: number; plafond: number } {
   return { tronque: lecture.tronque, lus: lecture.releves.length, plafond: RELEVES_LUS_MAX };
 }
+
+const cleSerie = (s: Serie): string => `${s.motCle.id}|${s.device}|${s.locationCode}`;
 
 function construireSeries(motsCles: readonly MotCle[], releves: readonly Releve[]): Serie[] {
   const parId = new Map(motsCles.map((m) => [m.id, m]));
@@ -208,14 +227,33 @@ function evolutionDe(releves: readonly Releve[], duJour: string): Evolution {
   return { depart: depart.position, semaineDepart: depart.weekStart, places, tendance: places > 0 ? "hausse" : places < 0 ? "baisse" : "stable" };
 }
 
+/** Champ ajouté à une réponse seulement quand une variation rendue encadre la rupture de méthode du 28/12/2026. */
+function avertissementMethode(aCheval: boolean): { avertissementMethode?: string } {
+  return aCheval ? { avertissementMethode: RANK_METHOD_WARNING } : {};
+}
+
 // ── Baisses à confirmer ───────────────────────────────────────
 
+/** Relevé mesuré le plus récent avant le courant (comme `loadRankData`, un relevé non mesuré ne sert pas de comparaison). */
+function precedentDe(serie: Serie): Releve | null {
+  return [...serie.releves].reverse().slice(1).find((r) => measureCheck(r) !== "unknown") ?? null;
+}
+
+/**
+ * Mêmes champs que `loadRankData` (`alerts/rank-data.ts`, qui ouvre la base au chargement et n'est donc pas importé ici) :
+ * un test compare les deux conclusions.
+ */
+function lectureDe(r: Releve, maintenant: Date): RankReading {
+  return { weekStart: r.weekStart, position: r.position, status: r.status as RankReading["status"], weak: isWeakCheck(r, maintenant), depthRead: r.depthRead };
+}
+
 /** Paire de règle d'alerte : relevés courant et précédent d'une série + relevés de l'autre appareil (même lieu). */
-function pairePour(serie: Serie, autre: Serie | undefined): RankPair | null {
-  const hist = [...serie.releves].reverse();
-  const courant = hist[0];
+function pairePour(serie: Serie, autre: Serie | undefined, maintenant: Date): RankPair | null {
+  const courant = serie.releves[serie.releves.length - 1];
   if (!courant) return null;
-  const precedent = hist[1] ?? null;
+  const anterieur = precedentDe(serie);
+  const precedent = anterieur && weekGapDays(courant.weekStart, anterieur.weekStart) <= MAX_WEEK_GAP_DAYS ? anterieur : null;
+  const lectures = (releves: readonly Releve[]): RankReading[] => [...releves].reverse().filter((r) => r.weekStart <= courant.weekStart).map((r) => lectureDe(r, maintenant));
   return {
     keywordId: serie.motCle.id,
     query: serie.motCle.query,
@@ -228,8 +266,12 @@ function pairePour(serie: Serie, autre: Serie | undefined): RankPair | null {
     position: courant.position,
     previousPosition: precedent?.position ?? null,
     url: courant.url,
-    history: hist.slice(0, 4).map((r) => ({ weekStart: r.weekStart, position: r.position })),
-    otherDevice: autre ? [...autre.releves].reverse().filter((r) => r.weekStart <= courant.weekStart).slice(0, 4).map((r) => ({ weekStart: r.weekStart, position: r.position })) : [],
+    status: courant.status as RankPair["status"],
+    confirmStatus: courant.confirmStatus as RankPair["confirmStatus"],
+    weak: isWeakCheck(courant, maintenant),
+    depthRead: courant.depthRead,
+    history: lectures(serie.releves),
+    otherDevice: lectures(autre?.releves ?? []),
   };
 }
 
@@ -242,7 +284,7 @@ function lieuAttendu(motCle: MotCle, lieuSite: number): number {
  * Séries dont une baisse (chute d'au moins `places` places, ou sortie du top 10) attend un second relevé pour être confirmée.
  * Comme les alertes : seule la semaine courante de l'appareil compte, et le lieu attendu du mot-clé prime quand il a des relevés.
  */
-function seriesAConfirmer(series: readonly Serie[], places: number, semaineCourante: Readonly<Record<Appareil, string | null>>, lieuSite: number): Set<Serie> {
+function seriesAConfirmer(series: readonly Serie[], places: number, semaineCourante: Readonly<Record<Appareil, string | null>>, lieuSite: number, maintenant: Date): Set<Serie> {
   const parMotCleLieu = new Map<string, Serie>();
   const lieuxDuCouple = new Map<string, Set<number>>();
   for (const s of series) {
@@ -258,7 +300,7 @@ function seriesAConfirmer(series: readonly Serie[], places: number, semaineCoura
     const attendu = lieuAttendu(s.motCle, lieuSite);
     if (lieux?.has(attendu) && s.locationCode !== attendu) continue;
     const autre = parMotCleLieu.get(`${s.motCle.id}|${s.device === "mobile" ? "desktop" : "mobile"}|${s.locationCode}`);
-    const paire = pairePour(s, autre);
+    const paire = pairePour(s, autre, maintenant);
     if (!paire) continue;
     if (assessDecline(paire, lostAtLeast(places)).status === "unconfirmed" || assessDecline(paire, leftTop10).status === "unconfirmed") resultat.add(s);
   }
@@ -294,9 +336,18 @@ interface SerieDto {
   tendance: Tendance;
   /** Présent (vrai) seulement quand la baisse attend un second relevé. */
   aConfirmer?: true;
+  /** Nombre de résultats lus par le dernier relevé, quand il est enregistré (absent = page complète). */
+  profondeurLue?: number;
+  /** Présent (vrai) quand le dernier relevé est douteux et n'a jamais été confirmé. */
+  releveFaible?: true;
 }
 
-function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, semaineCourante: Readonly<Record<Appareil, string | null>>): SerieDto {
+/** Profondeur lue et fiabilité d'un relevé, ajoutées seulement quand elles disent quelque chose. */
+function fiabilite(r: Releve, maintenant: Date): { profondeurLue?: number; releveFaible?: true } {
+  return { ...(r.depthRead !== null ? { profondeurLue: r.depthRead } : {}), ...(isWeakCheck(r, maintenant) ? { releveFaible: true as const } : {}) };
+}
+
+function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, semaineCourante: Readonly<Record<Appareil, string | null>>, maintenant: Date): SerieDto {
   const actuel = serie.releves[serie.releves.length - 1] as Releve;
   const ev = evolutionDe(serie.releves, duJour);
   const page = pageCourte(actuel.url, 70);
@@ -311,7 +362,8 @@ function serieDto(serie: Serie, duJour: string, aConfirmer: ReadonlySet<Serie>, 
     positionDepart: ev.depart,
     evolutionPlaces: ev.places,
     tendance: ev.tendance,
-    ...(aConfirmer.has(serie) ? { aConfirmer: true as const } : {}),
+    ...(aConfirmer.has(serie) || (actuel.status === "SUSPECT" && actuel.confirmStatus !== "CONFIRMED") ? { aConfirmer: true as const } : {}),
+    ...fiabilite(actuel, maintenant),
   };
 }
 
@@ -341,6 +393,7 @@ export const lirePositions = definirOutil({
   description:
     "Positions Google (relevés hebdomadaires déjà enregistrés, aucun nouveau relevé n'est lancé) des mots-clés d'un site. Pour chaque mot-clé (2 séries appareil/lieu au plus) : la dernière position (1 = meilleure ; null = hors du top 100), " +
     "la date du relevé, la page classée, la position au début de la période, l'évolution en places gagnées (positif = le site monte) et la tendance ; `aConfirmer: true` = baisse vue sur un seul relevé, pas encore confirmée par un second ; `page` = chemin de la page classée. " +
+    "`profondeurLue` = nombre de résultats que le dernier relevé a lus ; `releveFaible: true` = relevé douteux jamais confirmé : donne la position avec cette réserve, ne conclus ni baisse ni hausse certaine. " +
     "Chaque série porte son appareil (desktop/mobile) et son lieu (`codeLieu` + `lieu`) : ordinateur et mobile divergent fortement, ne les mélangez jamais et citez toujours l'appareil et le lieu avec une position. " +
     "Renvoie aussi les comptes en hausse / en baisse / stables / nouveaux (par série mot-clé × appareil × lieu, tous mots-clés confondus ; `comptesSeries.appareils`/`lieux` disent ce qu'ils agrègent, `comptesParAppareil` les sépare), la semaine courante par appareil (lundi UTC, règle des alertes ; `enRetard` = série sans relevé cette semaine), et `releves` (`tronque: true` = le plafond de lecture a fait sauter l'historique ANCIEN, pas le récent). " +
     "Période par défaut 28 jours, mots-clés suivis (TRACKED) par défaut. Pour la courbe complète d'un mot-clé, enchaînez avec lire_historique_mot_cle (utilisez l'identifiant `motCleId`) ; pour les chutes non confirmées seules, lire_releves_a_confirmer. " +
@@ -361,9 +414,11 @@ export const lirePositions = definirOutil({
     const statut = e.statut ?? "TRACKED";
 
     const { motsCles, total: totalMotsCles } = await lireMotsCles(ctx.prisma, site.site.id, statut, null, e.recherche?.trim() || null);
-    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, weekStartOf(new Date(`${depuis}T00:00:00Z`)), e.appareil);
+    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, weekStartOf(new Date(`${depuis}T00:00:00Z`)), e.appareil, ctx.maintenant());
     const toutesSeries = construireSeries(motsCles, lecture.releves);
-    const aConfirmer = seriesAConfirmer(toutesSeries, await placesBaisse(ctx.prisma, site.site.id), lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id));
+    const jugees = seriesAConfirmer(construireSeries(motsCles, lecture.pourBaisses), await placesBaisse(ctx.prisma, site.site.id), lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id), ctx.maintenant());
+    const clesJugees = new Set([...jugees].map(cleSerie));
+    const aConfirmer = new Set(toutesSeries.filter((s) => clesJugees.has(cleSerie(s))));
 
     const filtreLieu = e.lieu?.trim() ?? "";
     const series = toutesSeries.filter((s) => filtreLieu === "" || correspondLieu(s, filtreLieu));
@@ -388,7 +443,7 @@ export const lirePositions = definirOutil({
 
     const lignes = [...parMotCle.values()].map((liste) => {
       const dtos = liste
-        .map((s) => serieDto(s, duJour, aConfirmer, lecture.semaineCourante))
+        .map((s) => serieDto(s, duJour, aConfirmer, lecture.semaineCourante, ctx.maintenant()))
         .sort((a, b) => (a.semaine < b.semaine ? 1 : a.semaine > b.semaine ? -1 : a.appareil < b.appareil ? 1 : -1));
       const motCle = (liste[0] as Serie).motCle;
       const places = dtos.map((d) => d.evolutionPlaces ?? 0);
@@ -428,6 +483,7 @@ export const lirePositions = definirOutil({
         // Les comptes ci-dessous AGRÈGENT les appareils et lieux listés ; le détail par appareil est dans `comptesParAppareil`.
         comptesSeries: { hausse: comptes.hausse, baisse: comptes.baisse, stable: comptes.stable, nouveau: comptes.nouveau, aConfirmer: nbAConfirmer, appareils: APPAREILS.filter((d) => comptesParAppareil[d].series > 0), lieux: [...lieux].map(([codeLieu, lieu]) => ({ codeLieu, lieu })) },
         comptesParAppareil,
+        ...avertissementMethode(hasStraddlingComparison(series.map((s) => [evolutionDe(s.releves, duJour).semaineDepart, s.releves.at(-1)?.weekStart] as const))),
         semaineCourante: lecture.semaineCourante,
         releves: infoLecture(lecture),
         tri,
@@ -467,7 +523,7 @@ interface SerieHistorique {
   releves: number;
   meilleurePosition: { position: number; semaine: string } | null;
   pirePosition: { position: number | null; semaine: string } | null;
-  dernierePosition: { position: number | null; semaine: string; page: string | null } | null;
+  dernierePosition: { position: number | null; semaine: string; page: string | null; profondeurLue?: number; releveFaible?: true } | null;
   semainesNonClassees: number;
   points: PointHistorique[];
   pagesClassees: string[];
@@ -484,6 +540,7 @@ interface SortieHistorique {
   series: ListeBornee<SerieHistorique>;
   note: string;
   sortieReduite?: true;
+  avertissementMethode?: string;
 }
 
 const coupeTexte = (t: string | null, n: number): string | null => (t === null || t.length <= n ? t : `${t.slice(0, n - 1)}…`);
@@ -544,7 +601,7 @@ export const lireHistoriqueMotCle = definirOutil({
   groupe: "positions-mots-cles",
   libelle: "Historique d'un mot-clé",
   description:
-    "Historique des positions Google d'un mot-clé suivi : un point par semaine et par série appareil (desktop/mobile) × lieu (60 points au plus par série, les plus récents), avec pour CHAQUE série son appareil, son lieu (`codeLieu`, `lieu`), sa meilleure et sa pire position et sa page classée ; rien n'est agrégé entre appareils : citez toujours l'appareil et le lieu. `releves.tronque: true` = historique ancien incomplet (plafond de lecture). " +
+    "Historique des positions Google d'un mot-clé suivi : un point par semaine et par série appareil (desktop/mobile) × lieu (60 points au plus par série, les plus récents), avec pour CHAQUE série son appareil, son lieu (`codeLieu`, `lieu`), sa meilleure et sa pire position et sa page classée (`dernierePosition.profondeurLue` = résultats lus, `releveFaible` = relevé douteux jamais confirmé) ; rien n'est agrégé entre appareils : citez toujours l'appareil et le lieu. `releves.tronque: true` = historique ancien incomplet (plafond de lecture). " +
     "Désignez le mot-clé par `motCleId` (donné par lire_positions) ou par son texte exact avec le site. Positions : 1 = meilleure, null = hors du top 100. " +
     "Chaque point est [semaine, position, indice] : l'indice renvoie à `pagesClassees` de la série (adresses des pages classées, la plus récente en premier, 8 au plus ; null = page inconnue, pas « pas de changement »), ce qui montre quand Google a changé la page classée. " +
     "`changementsPage` liste, par série, les changements de page classée de la période (20 plus récents au plus : date = lundi du relevé où la nouvelle page apparaît, changement survenu entre le relevé précédent et celui-ci ; pages avant/après, positions, `annotationsProches` = mises en ligne de PR du site proches dans le temps qui touchent la page : indication, JAMAIS une preuve de cause). `sortieReduite: true` = points anciens ou changements retirés pour tenir dans la taille permise. " +
@@ -579,7 +636,7 @@ export const lireHistoriqueMotCle = definirOutil({
     }
 
     const depuis = weekStartOf(new Date(ctx.maintenant().getTime() - semaines * 7 * 86_400_000));
-    const lecture = await lireReleves(ctx.prisma, site.id, motsCles, depuis, e.appareil);
+    const lecture = await lireReleves(ctx.prisma, site.id, motsCles, depuis, e.appareil, ctx.maintenant());
     const series = construireSeries(motsCles, lecture.releves).sort((a, b) =>
       a.motCle.id < b.motCle.id ? -1 : a.motCle.id > b.motCle.id ? 1 : a.device < b.device ? -1 : a.device > b.device ? 1 : a.locationCode - b.locationCode,
     );
@@ -642,7 +699,7 @@ export const lireHistoriqueMotCle = definirOutil({
         releves: s.releves.length,
         meilleurePosition: meilleure ? { position: meilleure.position, semaine: meilleure.weekStart } : null,
         pirePosition: pire ? { position: pire.position, semaine: pire.weekStart } : null,
-        dernierePosition: dernier ? { position: dernier.position, semaine: dernier.weekStart, page: extrait(dernier.url, 200) } : null,
+        dernierePosition: dernier ? { position: dernier.position, semaine: dernier.weekStart, page: extrait(dernier.url, 200), ...fiabilite(dernier, ctx.maintenant()) } : null,
         semainesNonClassees: s.releves.filter((r) => r.position === null).length,
         // Format compact [semaine, position, indice dans pagesClassees] : le changement de page se lit sans répéter l'adresse à chaque point.
         points,
@@ -659,6 +716,7 @@ export const lireHistoriqueMotCle = definirOutil({
       semaineCourante: lecture.semaineCourante,
       releves: infoLecture(lecture),
       series: listeBornee(sortie, sortie.length),
+      ...avertissementMethode(series.some((s) => straddlesRankBreak(s.releves[0]?.weekStart, s.releves.at(-1)?.weekStart))),
       note: "Une série = un appareil × un lieu (appareil, codeLieu, lieu) : meilleure/pire position et points sont propres à CHAQUE série, jamais agrégés entre ordinateur et mobile ; cite toujours l'appareil et le lieu. points = [semaine (lundi UTC), position, indice de la page classée dans pagesClassees] du plus ancien au plus récent ; 1 = meilleure, null = hors du top 100 ; pagesClassees[0] = la page classée la plus récente, 8 pages au plus. Un indice null = page inconnue (relevé sans adresse, ou page au-delà des 8) : ce n'est PAS « pas de changement ». changementsPage = changements de page classée de la période (20 plus récents par série) : date = lundi de la semaine du relevé où la nouvelle page apparaît, le changement a eu lieu entre le relevé précédent et celui-ci ; annotationsProches = mises en ligne de PR du site proches dans le temps qui touchent la page, une INDICATION de proximité, JAMAIS une preuve de cause. enRetard = pas de relevé cette semaine pour cet appareil. Si releves.tronque est vrai, l'historique ancien est incomplet ; si sortieReduite est vrai, des points anciens ou des changements ont été retirés pour tenir dans la taille permise. Relevés hebdomadaires déjà enregistrés.",
     });
     return reussite(donnees, sortie.length === 0 ? "Aucun relevé pour ce mot-clé sur la période" : `${sortie.length} série(s), ${sortie.reduce((n, s) => n + s.releves, 0)} relevé(s), ${lectureChangements.total} changement(s) de page classée`);
@@ -689,14 +747,15 @@ export const lireRelevesAConfirmer = definirOutil({
     const limite = valeurBornee(e.limite, LIMITE_DEFAUT, LIMITE_MAX);
     const { motsCles } = await lireMotsCles(ctx.prisma, site.site.id, "TRACKED", null);
     const depuis = weekStartOf(new Date(ctx.maintenant().getTime() - FENETRE_CONFIRMATION_JOURS * 86_400_000));
-    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, depuis, null);
-    const series = construireSeries(motsCles, lecture.releves);
+    const lecture = await lireReleves(ctx.prisma, site.site.id, motsCles, depuis, null, ctx.maintenant());
+    const series = construireSeries(motsCles, lecture.pourBaisses);
     const places = await placesBaisse(ctx.prisma, site.site.id);
-    const attente = [...seriesAConfirmer(series, places, lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id))];
+    const attente = [...seriesAConfirmer(series, places, lecture.semaineCourante, await lieuDuSite(ctx.prisma, site.site.id), ctx.maintenant())];
     const lignes = attente
       .map((s) => {
         const actuel = s.releves[s.releves.length - 1] as Releve;
-        const precedent = s.releves[s.releves.length - 2] as Releve;
+        const precedent = precedentDe(s) ?? (s.releves[s.releves.length - 2] as Releve);
+        const auDela = unmeasuredBeyond(actuel);
         return {
           motCleId: s.motCle.id,
           motCle: extrait(s.motCle.query, 120),
@@ -707,7 +766,8 @@ export const lireRelevesAConfirmer = definirOutil({
           semaineAvant: precedent.weekStart,
           positionApres: actuel.position,
           semaineApres: actuel.weekStart,
-          placesPerdues: pos100(actuel.position) - pos100(precedent.position),
+          placesPerdues: auDela === null ? pos100(actuel.position) - pos100(precedent.position) : provenPosition(actuel) - pos100(precedent.position),
+          ...(auDela === null ? {} : { nonMesureAuDela: auDela }),
           page: extrait(actuel.url, 200),
         };
       })
@@ -719,7 +779,8 @@ export const lireRelevesAConfirmer = definirOutil({
         semaineCourante: lecture.semaineCourante,
         releves: infoLecture(lecture),
         baissesAConfirmer: listeBornee(lignes.slice(0, limite), lignes.length),
-        note: "Une baisse sur un seul relevé n'est pas confirmée : attendez le relevé suivant avant de conclure. Chaque ligne vaut pour son appareil et son lieu (appareil, codeLieu, lieu) : ne la généralise pas à l'autre appareil.",
+        ...avertissementMethode(hasStraddlingComparison(lignes.slice(0, limite).map((l) => [l.semaineAvant, l.semaineApres] as const))),
+        note: "Une baisse sur un seul relevé n'est pas confirmée : attendez le relevé suivant avant de conclure. Chaque ligne vaut pour son appareil et son lieu (appareil, codeLieu, lieu) : ne la généralise pas à l'autre appareil. nonMesureAuDela = la page de résultats s'arrête à ce rang : la position est inconnue au-delà (ne dis pas « hors du top 100 ») et placesPerdues est un minimum.",
       },
       lignes.length === 0 ? "Aucune baisse en attente de confirmation" : `${lignes.length} baisse(s) en attente de confirmation`,
     );

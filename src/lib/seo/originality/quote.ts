@@ -1,6 +1,6 @@
 /** Devis d'un relevé d'originalité et obstacles éventuels. Fonctions pures. */
 import { roundUsd } from "@/lib/dataforseo/config";
-import { SERP_LIVE_COST_PER_PAGE_USD } from "@/lib/seo/keywords-research/cost";
+import { SERP_TOP10_LIVE_COST_USD } from "@/lib/seo/keywords-research/cost";
 import { formatQuoteUsd } from "@/lib/seo/ai-visibility/quote";
 import type { OriginalityQuote } from "./types";
 
@@ -39,7 +39,7 @@ export function buildOriginalityQuote(input: {
     return {
       pagesToRead: SERP_PAGES_MAX,
       serpCached: false,
-      estimatedCostUsd: SERP_LIVE_COST_PER_PAGE_USD,
+      estimatedCostUsd: SERP_TOP10_LIVE_COST_USD,
       siteDocuments,
       mode: "full",
       message: null,

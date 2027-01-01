@@ -3,6 +3,7 @@
  * `/api/seo/superviseur/**`). PUR : aucun import de Prisma ni de Node, utilisable côté navigateur.
  * Les dates circulent en texte ISO.
  */
+import type { BlockerItem, PublicationBlockersReport } from "@/lib/seo/publication/types";
 import type {
   ActionRunStatus,
   PassTrigger,
@@ -31,6 +32,12 @@ export type RecommendationDto = Omit<Recommendation, "firstSeenAt" | "lastSeenAt
   createdAt: string;
   updatedAt: string;
   site: SiteRefDto | null;
+  /** État du garde-fou technique avant fusion (PR de code ciblant une page) ; absent si non applicable. */
+  publicationGate?: PublicationBlockersReport | null;
+  /** Problèmes bloquants techniques ouverts avant fusion (raccourci de `publicationGate.blockers`). */
+  publicationBlockers?: BlockerItem[];
+  /** Avertissements techniques ouverts avant fusion (raccourci de `publicationGate.warnings`). */
+  publicationWarnings?: BlockerItem[];
 };
 
 /** Une exécution (SeoActionRun) en JSON. */

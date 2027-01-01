@@ -161,6 +161,73 @@ describe("reconcileAlerts", () => {
     expect(a.lastSeenAt).toEqual(T1);
   });
 
+  it("keepKeys avec keepCurrent : met à jour detail.current et lastSeenAt sans falsifier firstSeenAt, title, before, after ni beforeWeek", async () => {
+    const key = "seo:position_drop:s1:k1:mobile:2026-10-12";
+    await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [
+        cand(key, {
+          kind: "position_drop",
+          title: "Titre initial",
+          detail: { before: 4, after: 18, beforeWeek: "2026-10-05", weekStart: "2026-10-12", unit: "place" },
+        }),
+      ],
+      keepKeys: [],
+      now: T0,
+    });
+    const r = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [],
+      keepKeys: [key],
+      keepCurrent: { [key]: 22 },
+      now: T1,
+    });
+    expect(r).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+    const row = await find(key);
+    expect(row.firstSeenAt).toEqual(T0);
+    expect(row.lastSeenAt).toEqual(T1);
+    expect(row.title).toBe("Titre initial");
+    expect(JSON.parse(row.detail)).toEqual({
+      before: 4,
+      after: 18,
+      current: 22,
+      beforeWeek: "2026-10-05",
+      weekStart: "2026-10-12",
+      unit: "place",
+    });
+  });
+
+  it("anti-oscillation : une alerte auto-résolue ne se rouvre pas sur un candidat SUSPECT / non confirmé", async () => {
+    const key = "seo:position_drop:s1:k1:mobile:2026-12-21";
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [cand(key, { kind: "position_drop" })], keepKeys: [], now: T0 });
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [], keepKeys: [], now: T1 });
+    expect(await find(key)).toMatchObject({ status: "RESOLVED", autoResolved: true });
+
+    // Candidat non confirmé (SUSPECT / chute brutale isolée) : pas de réouverture.
+    const blocked = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [cand(key, { kind: "position_drop", unconfirmed: true })],
+      keepKeys: [],
+      now: T2,
+    });
+    expect(blocked).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 0 });
+    expect(await find(key)).toMatchObject({ status: "RESOLVED", autoResolved: true });
+
+    // Candidat confirmé (unconfirmed absent/false) : réouverture autorisée.
+    const reopened = await store.reconcileAlerts({
+      siteId,
+      kinds: ["position_drop"],
+      candidates: [cand(key, { kind: "position_drop" })],
+      keepKeys: [],
+      now: T2,
+    });
+    expect(reopened).toEqual({ created: 0, updated: 0, resolved: 0, reopened: 1 });
+    expect(await find(key)).toMatchObject({ status: "OPEN", autoResolved: false });
+  });
+
   it("n'ouvre rien pour une clé de keepKeys inconnue et ne rouvre pas une résolue", async () => {
     await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [cand("seo:a")], keepKeys: [], now: T0 });
     await store.reconcileAlerts({ siteId, kinds: ["page_error"], candidates: [], keepKeys: [], now: T1 });
@@ -295,6 +362,47 @@ describe("réarmement après un retour constaté (alerte « Page importante non 
     const after = await find("seo:pe");
     expect(after).toMatchObject({ status: "OPEN", notifiedAt: T0 });
     expect(after.firstSeenAt).toEqual(T0);
+  });
+});
+
+describe("aggravation d'une alerte ouverte (escalate)", () => {
+  const SOIR = new Date("2026-11-09T22:00:00Z");
+  const NUIT = new Date("2026-11-10T00:15:00Z");
+
+  it("déjà partie dans un message groupé il y a moins de 12 h : un nouveau message part quand même, les voisines ne repartent pas", async () => {
+    const { collectSeoAlerts } = await import("./collect");
+    const collecte = (now: Date) => collectSeoAlerts({ alertSeo: true } as never, { now, appUrl: "http://app" });
+    const mk = (i: number, over: Partial<AlertCandidate> = {}) => cand(`seo:position_drop:${siteId}:k${i}:mobile:2026-11-09`, { kind: "position_drop", ...over });
+    // Sans récapitulatif hebdomadaire, une alerte « à surveiller » part tout de suite.
+    await t.db.prisma.seoSiteAlertSettings.create({ data: { siteId, weeklyDigest: false } });
+    const all = Array.from({ length: 8 }, (_, i) => mk(i));
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: all, keepKeys: [], now: SOIR });
+    const first = await collecte(SOIR);
+    expect(first).toHaveLength(6);
+    for (const m of first) await t.db.prisma.alertLog.create({ data: { dedupKey: m.key, kind: "seo", text: "x", status: "SENT", attempts: 1, updatedAt: SOIR } });
+    // Annoncées aussi par e-mail, dans la ligne de débordement.
+    await t.db.prisma.alertLog.create({ data: { dedupKey: first.find((m) => m.key.startsWith("seo:more:"))!.key.replace("seo:more:", "seomail:more:"), kind: "seo-email", text: "x", status: "SENT", attempts: 1, updatedAt: SOIR } });
+    const grouped = first.find((m) => m.key.startsWith("seo:more:"))!;
+    const inGroup = await t.db.prisma.seoAlert.findFirstOrThrow({ where: { id: grouped.key.split(":")[3]!.split(".")[0] } });
+
+    const worse = all.map((c) => (c.dedupKey === inGroup.dedupKey ? { ...c, severity: "critical" as const, escalate: true } : c));
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: worse, keepKeys: [], now: NUIT });
+    expect((await collecte(NUIT)).map((m) => m.key)).toEqual([inGroup.dedupKey]);
+    expect(await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).toMatchObject({ severity: "critical", status: "OPEN", notifiedAt: null, firstSeenAt: NUIT });
+    // La date d'origine et la date de la première annonce sont gardées dans le détail.
+    expect(JSON.parse((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).detail)).toMatchObject({ appearedAt: SOIR.toISOString(), announcedAt: SOIR.toISOString(), mailedAt: SOIR.toISOString() });
+
+    // Même constat au passage suivant : l'alerte est déjà critique, rien n'est réarmé.
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: worse, keepKeys: [], now: new Date(NUIT.getTime() + 600_000) });
+    expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).firstSeenAt).toEqual(NUIT);
+  });
+
+  it("résolue à la main : jamais rouverte par une aggravation", async () => {
+    const c = cand(`seo:position_drop:${siteId}:k:mobile:2026-11-09`, { kind: "position_drop" });
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [c], keepKeys: [], now: SOIR });
+    await t.db.prisma.seoAlert.updateMany({ where: { siteId }, data: { status: "RESOLVED", autoResolved: false, resolvedAt: SOIR } });
+    await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: [{ ...c, severity: "critical", escalate: true }], keepKeys: [], now: NUIT });
+    expect(await t.db.prisma.seoAlert.findFirstOrThrow({ where: { siteId } })).toMatchObject({ status: "RESOLVED", severity: "warning" });
   });
 });
 

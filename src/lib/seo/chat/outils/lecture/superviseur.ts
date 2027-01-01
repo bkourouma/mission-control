@@ -8,6 +8,7 @@
  * ici (testée contre l'original). Les statuts, libellés et listes viennent des modules purs `superviseur/types.ts` et
  * `superviseur/centre/{types,registre}.ts`.
  */
+import { READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { z } from "zod";
 import { definirOutil, echec, reussite } from "../contrat";
 import {
@@ -699,7 +700,7 @@ export async function lireEtatCentreLecture(prisma: PrismaClient, sites: Array<{
       }
     }),
     garde("POSITIONS_RELEVE", async () => {
-      const rows = await prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids }, source: "dataforseo" }, _max: { checkedAt: true } });
+      const rows = await prisma.seoRankCheck.groupBy({ by: ["siteId"], where: { siteId: { in: ids }, source: "dataforseo", ...READABLE_CHECK }, _max: { checkedAt: true } });
       for (const g of rows) if (g.siteId && g._max.checkedAt) dateSeule("POSITIONS_RELEVE", "SeoRankCheck", g.siteId, g._max.checkedAt, `Dernier relevé de positions le ${dateFr(g._max.checkedAt)}.`);
     }),
     garde("BACKLINKS_RELEVE", async () => {

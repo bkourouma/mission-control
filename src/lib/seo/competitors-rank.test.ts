@@ -92,15 +92,15 @@ describe("poids et indicateurs", () => {
       expect(m.visibilityPct).toBe(Math.round((m.visibilityPct ?? 0) * 10) / 10);
     }
   });
-  it("sans volume : indicateurs non pondérés et trafic 0", () => {
+  it("sans volume : indicateurs non pondérés et trafic inconnu", () => {
     const checks = [check("a", { position: 1 }), check("b", { position: 3 })];
     const m = metricsForDomain(checks, computeWeights(checks), { domain: "site.com", isSite: true });
     expect(m.visibilityPct).toBeCloseTo(20, 2);
-    expect(m.estimatedTraffic).toBe(0);
+    expect(m.estimatedTraffic).toBeNull();
   });
-  it("aucun relevé : position moyenne null (l'écran affiche « — »), tout à 0", () => {
+  it("aucun relevé : position moyenne null (l'écran affiche « — »), trafic inconnu, le reste à 0", () => {
     const m = computeDomainMetrics([], computeWeights([]), () => null);
-    expect(m).toEqual({ visibilityPct: 0, averagePosition: null, estimatedTraffic: 0, top3: 0, top10: 0, ranked: 0, keywords: 0 });
+    expect(m).toEqual({ visibilityPct: 0, averagePosition: null, estimatedTraffic: null, top3: 0, top10: 0, ranked: 0, keywords: 0 });
   });
 });
 

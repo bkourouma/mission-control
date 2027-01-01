@@ -3,7 +3,7 @@
  * worker). Lecture seule, Prisma injecté. Les textes de message envoyés par WhatsApp (`AlertLog.text`) ne sont JAMAIS lus.
  */
 import { z } from "zod";
-import { DEFAULT_SITE_ALERT_SETTINGS } from "@/lib/seo/alerts/types";
+import { appearedAtOf, DEFAULT_SITE_ALERT_SETTINGS } from "@/lib/seo/alerts/types";
 import { definirOutil, reussite } from "../contrat";
 import { extrait, filtreSite, indexSites, iso, listeBornee, schemaJours, schemaLimite, schemaSiteIdFacultatif, siteDePortee, valeurBornee } from "./communs";
 
@@ -42,19 +42,26 @@ export const lireAlertesSeo = definirOutil({
     const siteId = siteDePortee(ctx, e.siteId);
     const statut = e.statut ?? "OPEN";
     const limite = valeurBornee(e.limite, LIMITE_ALERTES_DEFAUT, LIMITE_ALERTES_MAX);
+    // Import différé : ce module ouvre la base à l'import, ce que le registre des outils ne doit pas faire.
+    const { lastSeenOf } = await import("@/lib/seo/alerts/queries");
     const depuis = e.jours === null ? null : new Date(ctx.maintenant().getTime() - valeurBornee(e.jours, 30, 366) * 86_400_000);
     const where = {
       ...filtreSite(siteId),
       ...(statut === "TOUTES" ? {} : { status: statut }),
       ...(e.gravite ? { severity: e.gravite } : {}),
-      ...(depuis ? { lastSeenAt: { gte: depuis } } : {}),
+      // Comme l'écran (`lastSeenOf`) : une alerte résolue date au plus tard de sa résolution.
+      ...(depuis ? { lastSeenAt: { gte: depuis }, NOT: { status: "RESOLVED", resolvedAt: { not: null, lt: depuis } } } : {}),
     };
+    // Tri sur la dernière constatation affichée : colonnes légères de toutes les alertes filtrées, puis les seules lignes gardées.
+    const legeres = await ctx.prisma.seoAlert.findMany({ where, select: { id: true, status: true, lastSeenAt: true, resolvedAt: true } });
+    const ids = legeres
+      .sort((a, b) => lastSeenOf(b).getTime() - lastSeenOf(a).getTime() || (a.id < b.id ? -1 : 1))
+      .slice(0, limite)
+      .map((a) => a.id);
     const [alertes, total, groupes, regles, sites, lignesRegles, lignesReglages] = await Promise.all([
       ctx.prisma.seoAlert.findMany({
-        where,
-        orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
-        take: limite,
-        select: { id: true, siteId: true, kind: true, severity: true, status: true, title: true, subject: true, firstSeenAt: true, lastSeenAt: true, resolvedAt: true },
+        where: { id: { in: ids } },
+        select: { id: true, siteId: true, kind: true, severity: true, status: true, title: true, subject: true, detail: true, firstSeenAt: true, lastSeenAt: true, resolvedAt: true },
       }),
       ctx.prisma.seoAlert.count({ where }),
       ctx.prisma.seoAlert.groupBy({ by: ["kind", "severity"], where, _count: { _all: true } }),
@@ -72,7 +79,7 @@ export const lireAlertesSeo = definirOutil({
       parTypeEtGravite.push({ type: g.kind, gravite: g.severity, nombre: g._count._all });
     }
     const liste = listeBornee(
-      alertes.map((a) => ({
+      alertes.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)).map((a) => ({
         id: a.id,
         siteId: a.siteId,
         type: a.kind,
@@ -80,8 +87,8 @@ export const lireAlertesSeo = definirOutil({
         statut: a.status,
         titre: extrait(a.title, 100),
         sujet: extrait(a.subject, 60),
-        premierConstat: iso(a.firstSeenAt),
-        dernierConstat: iso(a.lastSeenAt),
+        premierConstat: iso(appearedAtOf(a)),
+        dernierConstat: iso(lastSeenOf(a)),
         ...(a.resolvedAt ? { resolueLe: iso(a.resolvedAt) } : {}),
       })),
       total,

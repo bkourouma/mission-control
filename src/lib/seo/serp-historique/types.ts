@@ -144,8 +144,10 @@ export interface ReleveTop10 {
   date: string;
   appareil: RankDevice;
   codeLieu: number;
-  /** Position naturelle du site (1-100), null = non classé. */
+  /** Position naturelle du site (1-100), null = non classé, sauf si `positionNote` est présent. */
   positionSite: number | null;
+  /** Position non mesurée (page de résultats tronquée) : « non mesuré au-delà du rang N ». Le site n'est alors PAS dit non classé. */
+  positionNote?: string;
   /** URL du site classée, null si non classé. */
   urlSite: string | null;
   detail: NiveauDetailTop10;

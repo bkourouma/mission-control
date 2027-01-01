@@ -5,6 +5,7 @@
     {
       "name": "Alliance",
       "repo": "bkourouma/allianceconsultants_net",
+      "origin": "https://allianceconsultants.net",
       "branch": "main",
       "packageManager": "npm",
       "install": "npm ci --no-audit --no-fund",
@@ -26,6 +27,7 @@
     {
       "name": "CliniquePro",
       "repo": "bkourouma/cliniquepro_web_v2",
+      "origin": "https://cliniquepro.cloud",
       "branch": "main",
       "packageManager": "npm",
       "install": "npm ci --no-audit --no-fund",
@@ -40,11 +42,12 @@
         "/tarifs"
       ],
       "autopilotEnabledObserved": true,
-      "validationRef": "a49a9efd8a0449c4682553c23285800ae42af737"
+      "validationRef": "e3dfaff8600351c66af9590661aac62bacc44bbe"
     },
     {
       "name": "EcoleDigitale",
       "repo": "bkourouma/ecoledigitale_web",
+      "origin": "https://ecoledigitale.cloud",
       "branch": "main",
       "packageManager": "pnpm@9.12.0",
       "install": "pnpm install --frozen-lockfile",
@@ -66,6 +69,7 @@
     {
       "name": "ImmoTopia",
       "repo": "bkourouma/immotopia_website_v2",
+      "origin": "https://immotopia.cloud",
       "branch": "main",
       "packageManager": "npm",
       "install": "npm ci --no-audit --no-fund",

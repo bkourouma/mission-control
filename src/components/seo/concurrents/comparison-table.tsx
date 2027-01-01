@@ -56,7 +56,7 @@ export function ComparisonTable({ rows, siteDomain }: { rows: ComparisonRow[]; s
         title: "Visites mensuelles estimées",
         accessor: (r) => r.current?.estimatedTraffic ?? null,
         render: (r) => formatCount(r.current?.estimatedTraffic),
-        csv: (r) => (r.current ? Math.round(r.current.estimatedTraffic) : null),
+        csv: (r) => r.current?.estimatedTraffic ?? null,
       },
       {
         key: "top10",

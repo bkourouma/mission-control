@@ -90,10 +90,10 @@ beforeAll(() => {
   );
   // b : modifie la même ligne que a → conflit
   pushBranch("claude/b", () => writeFileSync(join(seedDir, "index.html"), HOME.replace("<h1>Bienvenue</h1>", "<h1>Cabinet de conseil</h1>")), "feat: autre h1");
-  // c : nouvelle page sans toucher aux fichiers de a et b
+  // c : nouvelle page (et mise à jour du sitemap) sans toucher aux fichiers de a et b
   pushBranch(
     "claude/c",
-    () =>
+    () => {
       writeFileSync(
         join(seedDir, "contact.html"),
         page({
@@ -102,7 +102,12 @@ beforeAll(() => {
           h1: "Nous contacter",
           canonical: "https://exemple.test/contact.html",
         }),
-      ),
+      );
+      writeFileSync(
+        join(seedDir, "sitemap.xml"),
+        '<?xml version="1.0"?><urlset><url><loc>https://exemple.test/</loc></url><url><loc>https://exemple.test/contact.html</loc></url></urlset>\n',
+      );
+    },
     "feat: page contact",
   );
   git(root, "clone", "-q", remoteDir, cloneDir);
@@ -212,6 +217,52 @@ describe("intégration sur un dépôt factice", () => {
     expect(sha(remoteDir, "refs/heads/main")).toBe(mainBefore);
     expect(sha(remoteDir, "refs/heads/claude/integration")).toBe(r.integrationSha);
     expect(git(remoteDir, "show", "claude/integration:index.html")).not.toMatch(/Cabinet de conseil/);
+  });
+
+  it("juge les pages neuves avec le domaine public fourni et un lien 404 ajouté comme une erreur de la PR", { timeout: 180_000 }, async () => {
+    const neuve = (name, canonical, body = "") =>
+      writeFileSync(
+        join(seedDir, `${name}.html`),
+        page({
+          title: "Accompagnement — Cabinet Exemple",
+          description: "Le cabinet Exemple vous accompagne dans la durée, du diagnostic à la mise en place de votre organisation.",
+          h1: "Accompagnement",
+          canonical,
+        }).replace("<p>", `${body}<p>`),
+      );
+    // Sitemap à deux hôtes : sans le domaine fourni, aucun hôte ne peut être déduit.
+    const sitemap = '<urlset><url><loc>https://exemple.test/</loc></url><url><loc>https://aide.exemple.test/</loc></url></urlset>\n';
+    pushBranch("claude/saine", () => (neuve("saine", "https://exemple.test/saine.html"), writeFileSync(join(seedDir, "sitemap.xml"), sitemap)), "feat: page saine");
+    pushBranch(
+      "claude/defauts",
+      () => (neuve("defauts", "https://autre.test/defauts.html", '<a href="/nexiste-pas.html">lien</a>'), writeFileSync(join(seedDir, "sitemap.xml"), sitemap)),
+      "feat: page avec défauts",
+    );
+
+    const sans = await runIntegration(baseOpts({ branches: ["claude/saine"], noPush: true }), quiet);
+    expect(sans.siteOrigin).toBeNull();
+    const ok = await runIntegration(baseOpts({ branches: ["claude/saine"], siteOrigin: "https://exemple.test", noPush: true }), quiet);
+    expect(ok.siteOrigin).toBe("https://exemple.test");
+    expect(ok.verdict, ok.reasons.join("\n")).toBe("READY_TO_MERGE");
+    expect(ok.comparison.newIssues.map((i) => `${i.code}:${i.level}`)).toEqual(["sitemap_page_missing:warn"]);
+
+    const ko = await runIntegration(baseOpts({ branches: ["claude/defauts"], siteOrigin: "https://exemple.test", noPush: true }), quiet);
+    expect(ko.verdict).toBe("NEEDS_FIX");
+    expect(ko.reasons).toEqual([
+      "SEO : /defauts.html — Canonical hors origine : « https://autre.test/defauts.html ».",
+      "SEO : /defauts.html — Lien interne cassé : /nexiste-pas.html (HTTP 404).",
+    ]);
+  });
+
+  it("second passage : des liens nouveaux au-delà du plafond sont vérifiés avant le verdict", { timeout: 180_000 }, async () => {
+    const links = Array.from({ length: 505 }, (_, i) => `<a href="/index.html?n=${i}">${i}</a>`).join("");
+    pushBranch("claude/plan", () => writeFileSync(join(seedDir, "index.html"), HOME.replace("</h1>", `</h1>${links}`)), "feat: plan du site");
+    const logs = [];
+    const r = await runIntegration(baseOpts({ branches: ["claude/plan"], noPush: true }), { log: (m) => logs.push(m) });
+    expect(logs.join("\n")).toMatch(/5 cible\(s\) nouvelle\(s\) non vérifiée\(s\), 0 connue\(s\) : second passage/);
+    expect(r.verdict, r.reasons.join("\n")).toBe("READY_TO_MERGE");
+    expect(r.comparison.uncheckedNew).toEqual([]);
+    expect(r.smoke.targets).toBeUndefined();
   });
 
   it("refuse d'écrire sur la branche par défaut, sous quelque forme que ce soit", { timeout: 120_000 }, async () => {

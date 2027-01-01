@@ -22,6 +22,8 @@ export const ON_DEMAND_MAX_KEYWORDS = 10;
 export const ON_DEMAND_MIN_INTERVAL_MS = 60 * 60_000;
 /** Suffixe de l'étiquette d'une tâche à la demande : `acc:<keywordId>:<d|m>:<lieu>:<lundi>:od`. */
 export const ON_DEMAND_TAG_SUFFIX = ":od";
+/** Suffixe de l'étiquette d'une tâche de confirmation automatique bornée : `acc:<keywordId>:<d|m>:<lieu>:<lundi>:cf`. */
+export const CONFIRM_TAG_SUFFIX = ":cf";
 /** Service du journal d'événements dans DataForSeoSpend. */
 export const RANK_EVENT_SERVICE = "serp_event";
 /** Durée de conservation du journal. */
@@ -35,13 +37,13 @@ export const FAILURE_RECENT_MS = 24 * 3_600_000;
 // Journal
 // ─────────────────────────────────────────────────────────────
 
-/** Origine d'un échec. */
-export type FailureSource = "ingest" | "post" | "list" | "expired";
+/** Origine d'un échec. `task` : relevé à la demande que DataForSEO n'a pas su exécuter ou a perdu (aucun résultat reçu, il peut être redemandé). */
+export type FailureSource = "ingest" | "post" | "list" | "expired" | "task";
 
 /** Événements du journal (messages en français, sans identifiant ni clé). `at` = date ISO. */
 export type RankEvent =
   | { type: "request"; siteId: string; at: string; device: RankDevice; tags: string[]; estimatedUsd: number }
-  | { type: "done"; siteId: string | null; at: string; tag: string; checkedAt: string }
+  | { type: "done"; siteId: string | null; at: string; tag: string; checkedAt: string; /** Précision à afficher, par exemple une chute non appliquée. */ message?: string }
   | { type: "failure"; siteId: string | null; at: string; tag: string | null; source: FailureSource; message: string; onDemand: boolean };
 
 /** Événement relu, avec l'identifiant de sa ligne (sert d'identifiant de demande pour `request`). */
@@ -138,7 +140,7 @@ export interface ReleveRunItem {
   state: ItemState;
   /** Date ISO du relevé (SERP) quand state = done. */
   checkedAt: string | null;
-  /** Échec, ou dernière tentative en échec d'un relevé encore en cours (nouvelle tentative automatique). */
+  /** Échec, dernière tentative en échec d'un relevé encore en cours (nouvelle tentative automatique), ou précision d'un relevé terminé. */
   message: string | null;
 }
 

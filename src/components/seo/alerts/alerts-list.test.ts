@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SITE_ALERT_SETTINGS, type SeoAlertDto } from "@/lib/seo/alerts/types";
+import { DEFAULT_SITE_ALERT_SETTINGS, RESOLVED_CAUSE_TEXTS, type SeoAlertDto } from "@/lib/seo/alerts/types";
 import { AlertCard, AlertDetailView } from "./alert-card";
 import { AlertsList } from "./alerts-list";
 import { createDemoAlertsListApi } from "./demo-alerts-list";
@@ -82,6 +82,12 @@ describe("AlertCard", () => {
     expect(resolved).not.toContain("Marquer comme vue");
     expect(resolved).toContain("Résolue automatiquement");
   });
+  it("résolution automatique : le motif est écrit en clair, jamais sur une alerte résolue à la main", () => {
+    const detail = { before: 5, after: null, unit: "place", resolvedCause: "unconfirmed" as const };
+    const close = { status: "RESOLVED" as const, resolvedAt: "2026-10-20T00:00:00.000Z", detail };
+    expect(card(alert({ ...close, autoResolved: true }))).toContain(RESOLVED_CAUSE_TEXTS.unconfirmed.replaceAll("'", "&#x27;"));
+    expect(card(alert({ ...close, autoResolved: false }))).not.toContain(RESOLVED_CAUSE_TEXTS.unconfirmed.slice(0, 20));
+  });
   it("message d'échec en role=alert et pas de détail sans contenu", () => {
     const h = card(alert({ detail: {}, kind: "digest" }), { error: "Échec." });
     expect(h).toContain('role="alert"');
@@ -112,10 +118,73 @@ describe("AlertCard", () => {
     expect(h).toContain('dateTime="2026-10-19"');
     expect(h).toContain('href="/seo/s1/positions/vue-ensemble?appareil=ordinateur"');
   });
+
+  it("affiche detail.current clairement sur AlertCard et AlertDetailView lorsqu'il diffère de after (et le masque sinon)", () => {
+    const withDiff = card(
+      alert({
+        kind: "position_drop",
+        detail: { before: 4, after: 18, current: 24, unit: "place", device: "mobile", weekStart: "2026-10-19" },
+      }),
+    );
+    expect(withDiff).toContain("Position actuelle :");
+    expect(withDiff).toContain("24e place");
+
+    const sameAsAfter = card(
+      alert({
+        kind: "position_drop",
+        detail: { before: 4, after: 18, current: 18, unit: "place", device: "mobile", weekStart: "2026-10-19" },
+      }),
+    );
+    expect(sameAsAfter).not.toContain("Position actuelle :");
+
+    const detailHtml = html(
+      createElement(AlertDetailView, {
+        alert: alert({
+          kind: "position_drop",
+          detail: { before: 4, after: 18, current: 6, unit: "place", device: "mobile" },
+        }),
+        id: "d-cur",
+      }),
+    );
+    expect(detailHtml).toContain("Actuelle");
+    expect(detailHtml).toContain("6e place");
+  });
+
+  it("affiche une alerte position_drop_batch avec aperçu et tableau des mots-clés impactés", () => {
+    const batchAlert = alert({
+      kind: "position_drop_batch",
+      severity: "warning",
+      subject: "5 mots-clés (mobile)",
+      title: "Chute groupée de 5 mots-clés sur mobile (semaine du 2026-10-19)",
+      detail: {
+        device: "mobile",
+        weekStart: "2026-10-19",
+        unit: "place",
+        items: [
+          { label: "logiciel syndic", keywordId: "k1", query: "logiciel syndic", before: 3, after: null },
+          { label: "gestion locative", keywordId: "k2", query: "gestion locative", before: 5, after: 74 },
+        ],
+        note: "Chute groupée de 5 mots-clés sur le même relevé — anomalie probable de collecte, d'indexation ou de pénalité globale.",
+      },
+    });
+    const cardHtml = card(batchAlert);
+    expect(cardHtml).toContain("Chute groupée de positions");
+    expect(cardHtml).toContain("Mots-clés impactés :");
+    expect(cardHtml).toContain("logiciel syndic, gestion locative");
+    expect(cardHtml).toContain('href="/seo/s1/positions/vue-ensemble?appareil=mobile"');
+
+    const detailHtml = html(createElement(AlertDetailView, { alert: batchAlert, id: "d-batch" }));
+    expect(detailHtml).toContain(">Mot-clé<");
+    expect(detailHtml).toContain("logiciel syndic");
+    expect(detailHtml).toContain("Hors top 100");
+    expect(detailHtml).toContain("gestion locative");
+    expect(detailHtml).toContain("74");
+    expect(detailHtml).toContain("anomalie probable de collecte");
+  });
 });
 
 describe("AlertDetailView", () => {
-  it("avant → après, semaines comparées, page, lignes et note", () => {
+  it("avant → après, page, lignes et note ; les semaines comparées ne sont affichées qu'une fois, dans la carte", () => {
     const h = html(
       createElement(AlertDetailView, {
         alert: alert({ detail: { ...alert().detail, beforeWeek: "2026-10-05", weekStart: "2026-10-19" } }),
@@ -124,9 +193,10 @@ describe("AlertDetailView", () => {
     );
     expect(h).toContain("Avant");
     expect(h).toContain("Après");
-    expect(h).toContain("Semaines comparées");
-    expect(h).toContain("5 octobre 2026");
-    expect(h).toContain("19 octobre 2026");
+    expect(h).not.toContain("Semaines comparées");
+    expect(h).not.toContain("5 octobre 2026");
+    const carte = card(alert({ detail: { ...alert().detail, beforeWeek: "2026-10-05", weekStart: "2026-10-19" } }));
+    expect(carte.match(/Référence : semaine du/g)).toHaveLength(1);
     expect(h).toContain("503");
     expect(h).toContain("overflow-x-auto");
     expect(h).toContain('scope="col"');

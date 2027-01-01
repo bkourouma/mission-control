@@ -39,6 +39,7 @@ import { normalizeDomain } from "./domain";
 import {
   BACKLINKS_SUBSCRIPTION_TEXT,
   DATAFORSEO_NO_SEARCH_RESULTS_CODE,
+  DATAFORSEO_PARTIAL_RESULTS_CODE,
   DataForSeoApiError,
   DataForSeoCapReachedError,
   DataForSeoNotConfiguredError,
@@ -491,10 +492,10 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
 
   async function getTask(id: string): Promise<ParsedSerp> {
     const tasks = readEnvelope(await request("GET", `/serp/google/organic/task_get/advanced/${encodeURIComponent(id)}`));
-    const ok = requireOk(tasks[0], [20000, DATAFORSEO_NO_SEARCH_RESULTS_CODE]);
-    const parsed = parseSerpTask({ id: ok.id ?? id, result: ok.result, data: ok.data }, now());
+    const ok = requireOk(tasks[0], [20000, DATAFORSEO_NO_SEARCH_RESULTS_CODE, DATAFORSEO_PARTIAL_RESULTS_CODE]);
+    const parsed = parseSerpTask({ id: ok.id ?? id, status_code: ok.statusCode, result: ok.result, data: ok.data }, now());
     if (parsed) return { ...parsed, taskId: parsed.taskId || id };
-    if (ok.statusCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE) {
+    if (ok.statusCode === DATAFORSEO_NO_SEARCH_RESULTS_CODE || ok.statusCode === DATAFORSEO_PARTIAL_RESULTS_CODE) {
       const data = ok.data;
       return {
         taskId: ok.id ?? id,
@@ -507,6 +508,10 @@ export function createDataForSeoClient(options: DataForSeoClientOptions): DataFo
         features: [],
         featureDomains: {},
         totalResults: 0,
+        resolvedOrganicCount: 0,
+        gotoCount: 0,
+        gotoRatio: 0,
+        statusCode: ok.statusCode,
       };
     }
     throw unexpectedResponseError();

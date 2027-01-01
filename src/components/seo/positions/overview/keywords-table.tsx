@@ -2,7 +2,7 @@
 
 import { ListFilter } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { FeatureChips, PlacesChange, PositionValue } from "@/components/seo/rank/cells";
+import { FeatureChips, PlacesChange, PositionValue, positionNoteTitle } from "@/components/seo/rank/cells";
 import { ImpressionsMention } from "@/components/seo/rank/estimation-note";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
@@ -14,6 +14,7 @@ import { EMPTY_FILTERS, VARIATION_LABELS, activeRules, applyRankFilters, type Ra
 import { FilterPills, FiltersPanel } from "./filters-panel";
 import { KeywordDialog } from "./keyword-dialog";
 import {
+  competitorNote,
   competitorPosition,
   devicesText,
   featuresText,
@@ -29,6 +30,7 @@ import {
   rowCheckedCsv,
   rowCheckedLabel,
   rowStaleText,
+  rowSuspectText,
   tagsText,
 } from "./logic";
 
@@ -39,6 +41,21 @@ const dash = <span className="text-muted-foreground">—</span>;
 function StaleMark({ row }: { row: OverviewRow }) {
   const text = rowStaleText(row);
   return text ? <span className="ml-1 rounded border border-border px-1 text-[11px] font-medium text-foreground">{text}</span> : null;
+}
+
+/** Mention « À confirmer » en texte pour un relevé `SUSPECT` (jamais la couleur seule). */
+function SuspectMark({ row }: { row: OverviewRow }) {
+  const text = rowSuspectText(row);
+  if (!text) return null;
+  const title = positionNoteTitle(text);
+  return (
+    <span
+      className="ml-1 inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      title={title}
+    >
+      {text}
+    </span>
+  );
 }
 
 export function buildColumns(
@@ -90,8 +107,9 @@ export function buildColumns(
         const both = devicesText(r, device);
         return (
           <div className="min-w-0">
-            <PositionValue position={r.position} checked={r.checked} />
-            {both ? <span className="block text-[11px] leading-tight whitespace-nowrap text-muted-foreground">{both}</span> : null}
+            <PositionValue position={r.position} checked={r.checked} note={r.positionNote} />
+            <SuspectMark row={r} />
+            {both ? <span className="block text-[11px] leading-tight whitespace-normal text-muted-foreground">{both}</span> : null}
             {/* Téléphone : la colonne « Dernier relevé » est masquée, sa date passe sous la position. */}
             {r.checked ? (
               <span className="block text-[11px] leading-tight text-muted-foreground md:hidden">
@@ -132,7 +150,7 @@ export function buildColumns(
       accessor: (r) => otherDeviceSortValue(r),
       render: (r) => {
         const text = otherDeviceText(r);
-        return text === null ? dash : <span className="text-xs whitespace-nowrap">{`${otherDeviceName(r)} ${text}`}</span>;
+        return text === null ? dash : <span className="text-xs whitespace-normal">{`${otherDeviceName(r)} ${text}`}</span>;
       },
       csv: (r) => otherDeviceText(r),
     },
@@ -153,8 +171,8 @@ export function buildColumns(
       numeric: true,
       hideOnMobile: true,
       accessor: (r) => competitorPosition(r, c.domain),
-      render: (r) => competitorPosition(r, c.domain) ?? dash,
-      csv: (r) => competitorPosition(r, c.domain),
+      render: (r) => competitorPosition(r, c.domain) ?? (competitorNote(r, c.domain) ? <span className="text-xs text-muted-foreground">{competitorNote(r, c.domain)}</span> : dash),
+      csv: (r) => competitorPosition(r, c.domain) ?? competitorNote(r, c.domain),
     })),
     {
       key: "volume",

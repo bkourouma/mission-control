@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@/generated/prisma/client";
+import { formatUsdNumber } from "@/lib/format-usd";
 import { estimateSerpTasksCost, roundUsd } from "@/lib/dataforseo/config";
 import { seDomainForLocationCode } from "@/lib/dataforseo/locations";
 import { DataForSeoApiError, DataForSeoCapReachedError } from "@/lib/dataforseo/errors";
@@ -8,7 +9,7 @@ import type { DataForSeoClient, SerpTaskInput } from "@/lib/dataforseo/client";
 import { HttpError } from "@/lib/http";
 import { PENDING_MAX_AGE_MS, PENDING_SERVICE, NOT_CONFIGURED_MESSAGE } from "@/lib/seo/rank-collect";
 import { baseRankTag, buildRankTag, type RankKey } from "@/lib/seo/rank-collect-logic";
-import { recordRankEvent } from "@/lib/seo/rank-events";
+import { loadOnDemandOutcomes, recordRankEvent } from "@/lib/seo/rank-events";
 import { resolveKeywordPlace } from "@/lib/seo/rank-place";
 import {
   ON_DEMAND_MAX_KEYWORDS,
@@ -91,7 +92,7 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 // ─────────────────────────────────────────────────────────────
 
 function formatUsd(value: number): string {
-  return value.toFixed(3).replace(".", ",");
+  return formatUsdNumber(value);
 }
 
 function keyString(key: RankKey): string {
@@ -108,6 +109,8 @@ interface Candidate {
   tag: string;
   /** Étiquette du relevé hebdomadaire de la même clé. */
   weeklyTag: string;
+  /** Étiquette `:cf` (confirmation automatique) de la même clé. */
+  confirmTag: string;
 }
 
 async function deleteMarkerRows(db: PrismaClient, ids: number[]): Promise<void> {
@@ -214,6 +217,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
         key,
         tag: buildRankTag({ ...key, onDemand: true }),
         weeklyTag: buildRankTag(key),
+        confirmTag: buildRankTag({ ...key, confirm: true }),
       });
     }
   }
@@ -222,7 +226,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
   if (candidates.length > 0) {
     const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
     const markers = await db.dataForSeoSpend.findMany({
-      where: { service: PENDING_SERVICE, createdAt: { gte: cutoff }, taskId: { in: candidates.flatMap((c) => [c.tag, c.weeklyTag]) } },
+      where: { service: PENDING_SERVICE, createdAt: { gte: cutoff }, taskId: { in: candidates.flatMap((c) => [c.tag, c.weeklyTag, c.confirmTag]) } },
       select: { taskId: true },
     });
     const pendingTags = new Set(markers.map((m) => m.taskId));
@@ -236,12 +240,14 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       select: { keywordId: true, device: true, locationCode: true, weekStart: true },
     });
     const recent = new Set(recentChecks.map((r) => `${r.keywordId}|${r.device}|${r.locationCode}|${r.weekStart}`));
+    // Un relevé payé dont la page était illisible laisse la ligne de la semaine telle quelle : sa date n'est que dans le journal.
+    const outcomes = await loadOnDemandOutcomes(db, { siteId: site.id, since: new Date(now.getTime() - ON_DEMAND_MIN_INTERVAL_MS + 1) });
     for (let i = candidates.length - 1; i >= 0; i--) {
       const c = candidates[i]!;
-      if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag)) {
+      if (pendingTags.has(c.tag) || pendingTags.has(c.weeklyTag) || pendingTags.has(c.confirmTag)) {
         refuse(c.keywordId, c.query, "already_pending", MESSAGES.already_pending, c.key.device);
         candidates.splice(i, 1);
-      } else if (recent.has(keyString(c.key))) {
+      } else if (recent.has(keyString(c.key)) || outcomes.get(c.tag)?.noResult === false) {
         refuse(c.keywordId, c.query, "recent", MESSAGES.recent, c.key.device);
         candidates.splice(i, 1);
       }
@@ -313,7 +319,7 @@ async function run(opts: OnDemandOptions): Promise<OnDemandResponse> {
       markerIds.set(c.tag, row.id);
     }
     const group = await db.dataForSeoSpend.findMany({
-      where: { service: PENDING_SERVICE, createdAt: { gte: new Date(now.getTime() - PENDING_MAX_AGE_MS) }, taskId: { in: accepted.flatMap((c) => [c.tag, c.weeklyTag]) } },
+      where: { service: PENDING_SERVICE, createdAt: { gte: new Date(now.getTime() - PENDING_MAX_AGE_MS) }, taskId: { in: accepted.flatMap((c) => [c.tag, c.weeklyTag, c.confirmTag]) } },
       select: { id: true, taskId: true },
       orderBy: { id: "asc" },
     });

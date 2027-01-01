@@ -18,6 +18,7 @@ import {
   type SeoAlertKind,
   type SiteAlertSettings,
 } from "@/lib/seo/alerts/types";
+import { weekLabel } from "@/lib/seo/alerts/week-label";
 import { indexationDetailHref } from "@/lib/seo/indexation/labels";
 import { RANK_DEVICE_PARAM_VALUES, RANK_PARAMS } from "@/lib/seo/rank-metrics-types";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
@@ -240,9 +241,11 @@ export function absoluteDateLabel(iso: string): string {
 }
 
 /** Date lisible d'une semaine ISO (AAAA-MM-JJ), ex. « 12 octobre 2026 ». */
-export function weekDateLabel(isoDay: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) return isoDay;
-  return absoluteDateLabel(`${isoDay}T00:00:00.000Z`);
+export const weekDateLabel = weekLabel;
+
+/** Anciens textes enregistrés (« semaine du 2026-12-21 ») : date mise en français à l'affichage, la donnée n'est pas modifiée. */
+export function readableWeeks(text: string): string {
+  return text.replace(/(semaine du )(\d{4}-\d{2}-\d{2})/gi, (_, prefix: string, iso: string) => prefix + weekLabel(iso));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -251,14 +254,18 @@ export function weekDateLabel(isoDay: string): string {
 
 const NUMBER = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
 
-/** Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. */
+/**
+ * Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. Une position
+ * (unité « place ») est un rang, pas une quantité : « 1re place », « 8e place ».
+ */
 export function formatDetailValue(value: AlertDetailValue | undefined, unit?: string): string {
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "oui" : "non";
   const text = typeof value === "number" ? NUMBER.format(value) : value;
   if (!unit) return text;
   if (unit === "%") return `${text} %`;
-  // Accord de l'unité : « 1 place », « 5 places » (inchangée si elle finit déjà par s ou x).
+  if (unit === "place" && typeof value === "number") return `${text}${value === 1 ? "re" : "e"} place`;
+  // Accord de l'unité : « 1 clic », « 5 clics » (inchangée si elle finit déjà par s ou x).
   const many = typeof value === "number" && Math.abs(value) >= 2 && !/[sx]$/.test(unit);
   return `${text} ${many ? `${unit}s` : unit}`;
 }
@@ -271,13 +278,39 @@ export interface BeforeAfter {
 /** Texte des deux côtés d'un « avant → après » ; null s'il n'y a ni avant ni après à montrer. */
 export function beforeAfterText(d: { before?: AlertDetailValue; after?: AlertDetailValue; unit?: string }): BeforeAfter | null {
   if (d.before === undefined && d.after === undefined) return null;
-  return { before: formatDetailValue(d.before, d.unit), after: formatDetailValue(d.after, d.unit) };
+  const text = (v: AlertDetailValue | undefined) => (v === null && d.unit === "place" ? "Hors top 100" : formatDetailValue(v, d.unit));
+  return { before: text(d.before), after: text(d.after) };
+}
+
+/** Texte de la dernière position observée (`detail.current`) lorsqu'elle diffère de `detail.after` ; null sinon. */
+export function currentDetailText(d: { after?: AlertDetailValue; current?: AlertDetailValue; unit?: string }): string | null {
+  if (d.current === undefined || d.current === d.after) return null;
+  if (d.current === null && d.unit === "place") return "Hors top 100";
+  return formatDetailValue(d.current, d.unit);
+}
+
+/** Aperçu compact des premiers mots-clés d'une alerte groupée (`position_drop_batch`), ou null s'il n'y en a aucun. */
+export function batchKeywordsPreview(items: SeoAlertDto["detail"]["items"], max = 5): string | null {
+  if (!items || items.length === 0) return null;
+  const shown = items.slice(0, max).map((i) => i.query ?? i.label);
+  const rest = items.length - shown.length;
+  return rest > 0 ? `${shown.join(", ")} +${rest} autre${rest > 1 ? "s" : ""}` : shown.join(", ");
 }
 
 /** Y a-t-il quelque chose à déplier pour cette alerte ? */
 export function hasDetail(alert: Pick<SeoAlertDto, "detail">): boolean {
   const d = alert.detail;
-  return beforeAfterText(d) !== null || !!d.beforeWeek || !!d.weekStart || !!d.device || !!d.page || !!d.keyword || !!d.note || (d.items?.length ?? 0) > 0;
+  return (
+    beforeAfterText(d) !== null ||
+    d.current !== undefined ||
+    !!d.device ||
+    !!d.page ||
+    !!d.targetPage ||
+    !!d.url ||
+    !!d.keyword ||
+    !!d.note ||
+    (d.items?.length ?? 0) > 0
+  );
 }
 
 export const DEVICE_LABELS = { desktop: "Ordinateur", mobile: "Mobile" } as const;

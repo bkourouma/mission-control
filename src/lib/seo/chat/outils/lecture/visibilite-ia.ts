@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { botDefinition } from "@/lib/seo/bots/catalog";
 import { modelLabel } from "@/lib/seo/ai-visibility/models";
+import { PROMPT_METHOD_NOTICE, PROMPT_VERSION, promptVersionOf, sameMethod } from "@/lib/seo/ai-visibility/method";
 import { computeTrend, scoreByModel, shareOfVoice, summarize } from "@/lib/seo/ai-visibility/scores";
 import type { ScoreRow } from "@/lib/seo/ai-visibility/types";
 import { definirOutil, reussite, type ResultatExecution } from "../contrat";
@@ -73,7 +74,7 @@ export const lireVisibiliteIa = definirOutil({
         where: { siteId: site.id },
         orderBy: [{ startedAt: "desc" }, { id: "desc" }],
         take: RELEVES_HISTORIQUE,
-        select: { id: true, state: true, startedAt: true, finishedAt: true, models: true, promptCount: true, costUsd: true, estimatedCostUsd: true, error: true },
+        select: { id: true, state: true, startedAt: true, finishedAt: true, promptsSnapshot: true, models: true, promptCount: true, costUsd: true, estimatedCostUsd: true, error: true },
       }),
       prisma.seoAiPrompt.count({ where: { siteId: site.id } }),
       prisma.seoAiPrompt.count({ where: { siteId: site.id, active: true } }),
@@ -129,7 +130,9 @@ export const lireVisibiliteIa = definirOutil({
       );
     }
     const index = releves.findIndex((x) => x.id === affiche.id);
-    const precedent = affiche.state === "DONE" ? (releves.slice(index + 1).find((x) => x.state === "DONE" && (parReleve.get(x.id)?.total ?? 0) > 0) ?? null) : null;
+    const dernierComplet = affiche.state === "DONE" ? (releves.slice(index + 1).find((x) => x.state === "DONE" && (parReleve.get(x.id)?.total ?? 0) > 0) ?? null) : null;
+    // Aucune tendance à cheval sur un changement de méthode d'interrogation.
+    const precedent = dernierComplet && sameMethod(affiche, dernierComplet) ? dernierComplet : null;
 
     const lignes = await prisma.seoAiVisibilityResult.findMany({
       where: { runId: affiche.id },
@@ -191,6 +194,7 @@ export const lireVisibiliteIa = definirOutil({
       questions: questionsSortie(parPrompt),
       questionsActives,
       concurrentsSuivis: concurrents.map((c) => c.domain),
+      ...(releves.some((x) => (parReleve.get(x.id)?.total ?? 0) > 0 && promptVersionOf(x) < PROMPT_VERSION) ? { note: PROMPT_METHOD_NOTICE } : {}),
       historique: releves
         .filter((x) => (parReleve.get(x.id)?.total ?? 0) > 0)
         .map((x) => ({ releveId: x.id, le: iso(x.startedAt), etat: x.state, tauxCitationPct: pct(x.id), reponses: parReleve.get(x.id)?.total ?? 0 }))

@@ -100,6 +100,9 @@ export function buildTrafficBlock(hasProperty: boolean, days: ClickDay[], to: Is
  */
 export function visibilityBlockFromRank(data: SiteRankBlockData | undefined): VisibilityBlock {
   if (!data || data.trackedKeywords <= 0) return { state: "NO_KEYWORDS" };
+  if (data.hasData && data.visibilityPct === null && data.lastWeek !== null && data.excludedCount) {
+    return { state: "NOT_MEASURED", tracked: data.trackedKeywords, excludedCount: data.excludedCount, sparkline: data.sparkline.slice(-VISIBILITY_WEEKS), lastCheckAt: `${data.lastWeek}T00:00:00.000Z` };
+  }
   if (!data.hasData || data.visibilityPct === null || data.lastWeek === null) return { state: "NO_CHECK", tracked: data.trackedKeywords };
   return {
     state: "OK",
@@ -112,6 +115,7 @@ export function visibilityBlockFromRank(data: SiteRankBlockData | undefined): Vi
     averagePosition: data.averagePosition,
     observedAveragePosition: data.observedAveragePosition ?? null,
     unrankedCount: data.unrankedCount ?? 0,
+    ...(data.excludedCount ? { excludedCount: data.excludedCount } : {}),
     estimatedTraffic: data.estimatedTraffic,
     sparkline: data.sparkline.slice(-VISIBILITY_WEEKS),
     device: data.device,

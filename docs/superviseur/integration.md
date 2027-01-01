@@ -26,7 +26,7 @@ par défaut et ne la pousse jamais.**
 | `smoke.mjs` | Test de fumée SEO : analyse HTML, anomalies, comparaison avant/après, pages déduites des fichiers modifiés. |
 | `static-server.mjs` | Mini serveur statique (127.0.0.1) pour les sites sans serveur propre. |
 
-Tests : `integration-core.test.mjs`, `integration-preview.test.mjs`, `integration-smoke.test.mjs` (logique pure et petits
+Tests : `integration-core.test.mjs`, `integration-preview.test.mjs`, `integration-smoke.test.mjs`, `integration-smoke-jugement.test.mjs` (logique pure et petits
 processus) et `integration-e2e.test.mjs` (dépôt factice : dépôt distant nu local, site statique, trois branches dont deux en
 conflit, sans réseau).
 
@@ -51,6 +51,7 @@ node scripts/integration/integrate.mjs --repo-dir /home/node/mc-claude/work/org_
 | `--no-push` | Ne pousse pas la branche d'intégration. |
 | `--no-baseline` | Pas de comparaison avec la branche par défaut (économise une installation et une construction). |
 | `--out <fichier>` | Fichier du résultat JSON (défaut : `<work-root>/<dépôt>-<date>/resultat-integration.json`). |
+| `--site-origin <adresse>` | Adresse publique du site (`https://exemple.fr`), pour juger les canonical. Défaut : déduite du dépôt distant s'il est l'un des sites suivis (`SITE_ORIGINS` dans `core.mjs`, copie du champ `origin` de [sites.json](sites.json)), sinon de l'hôte unique du sitemap. |
 | `--work-root <dossier>` | Dossier de travail (défaut `MC_INTEGRATION_WORK_ROOT` ou `<temp>/mc-integration`). |
 | `--help` | Affiche l'aide. |
 
@@ -102,25 +103,67 @@ Le choix automatique écarte les [ports interdits par Fetch](https://fetch.spec.
 
 ## Test de fumée SEO
 
-Sur chaque page demandée (`GET`, redirections suivies seulement vers la même origine, 8 s, 2 Mo) :
+**Règle de jugement** : une erreur exige une preuve. La prévisualisation tourne sans base de données ni secret : une page qui lit la base y
+répond 500 sans que la PR y soit pour quelque chose. Pour un lien ou une cible (canonical, hreflang), ce qui n'a pas pu être vérifié (5xx,
+accès refusé, délai, réseau) est donc un **avertissement**, sauf deux cas : la cible répond 200 sur la branche par défaut et 5xx sur la
+branche (`target_server_error`, erreur), ou une cible **nouvelle** n'a pas été sondée faute de temps (contrôle incomplet, `FAILED`).
+Une page **sondée** qui ne répond pas 200 reste une erreur ; elle n'est ignorée que si la branche par défaut rend le **même** statut, et
+si ce n'est ni 404 ni 410, ou si la page est indisponible des deux côtés (5xx ou délai dépassé) (une page neuve en 500 est donc un défaut de la PR ; seule la page `/404` du site peut répondre 404).
+
+Sur chaque page demandée (`GET`, 8 s, 2 Mo ; redirections suivies sur le serveur sondé, y compris vers la boucle locale ou un hôte du site, dont seul le chemin est repris) :
 
 | Code | Niveau | Condition |
 |---|---|---|
 | `http_status` / `fetch_error` | erreur | statut ≠ 200, réseau ou délai |
+| `page_empty` / `page_not_html` | erreur | réponse 200 sans contenu / qui n'est pas du HTML |
+| `content_collapsed` | erreur | avant/après seulement : moins de 20 % du texte de la référence, si elle en avait au moins 500 caractères (texte de `<main>`, sinon de la page hors menu, en-tête et pied de page du site) |
 | `title_missing` / `title_length` | erreur / avertissement | absent / hors 20–60 caractères |
 | `description_missing` / `description_length` | erreur / avertissement | absente / hors 70–160 caractères |
 | `h1_missing` / `h1_multiple` | erreur | aucun H1 / plus d'un H1 |
-| `canonical_missing` / `canonical_invalid` | avertissement | absente / non absolue |
-| `noindex` | erreur | `noindex` (ou `none`) dans la balise robots/googlebot |
+| `canonical_missing` / `canonical_invalid` | erreur | absente / non absolue |
+| `canonical_out_of_origin` / `canonical_origin_unverified` | erreur / avertissement | vers un autre hôte que celui du site / domaine public du site inconnu |
+| `canonical_target_error` / `canonical_target_unverified` / `canonical_target_noindex` | erreur / avertissement / erreur | cible locale en 404, 410 ou boucle de redirections / non vérifiable / en noindex |
+| `noindex` / `noindex_header` | erreur | `noindex` (ou `none`) dans la balise robots/googlebot / dans l'en-tête `X-Robots-Tag` |
+| `sitemap_page_missing` | avertissement | page absente du sitemap (Google n'exige pas d'y figurer) ; sans objet pour une page noindex ou si le sitemap n'a pas été lu en entier |
+| `internal_link_broken` / `internal_link_unverified` | erreur / avertissement | lien interne en 404, 410 ou boucle de redirections / autre échec (un lien qui redirige vers un autre site est valide) |
+| `internal_links_truncated` | avertissement | plus de 500 liens internes sur la page : le reste n'est pas vérifié par ce relevé |
+| `target_server_error` | erreur | avant/après seulement : lien, canonical ou hreflang en 5xx alors que la cible répond 200 sur la branche par défaut |
+| `hreflang_invalid_code` / `hreflang_duplicate` / `hreflang_invalid_url` | erreur | code de langue invalide / en double / adresse invalide |
+| `hreflang_target_error` / `hreflang_target_unverified` / `hreflang_target_noindex` | erreur / avertissement / erreur | cible locale en 404, 410 ou boucle de redirections / non vérifiable / en noindex (10 cibles par page) |
+| `hreflang_no_return` | erreur | la cible ne renvoie pas vers la page ; sans objet pour une page noindex |
 | `robots_missing` / `robots_disallow_all` | erreur | `robots.txt` inaccessible / `Disallow: /` pour `*` |
 | `sitemap_missing` / `sitemap_empty` | erreur / avertissement | `sitemap.xml` inaccessible / sans `<loc>` |
+| `sitemap_other_host` | avertissement | le sitemap annonce un autre domaine que celui du site |
+| `probe_budget_exceeded` | avertissement | temps épuisé : le message donne le nombre de liens et cibles non vérifiés ; toujours affiché, même si la référence est lente aussi |
+
+Les valeurs reprises d'une page (canonical, liens) sont tronquées à 200 caractères ; dans le Markdown, aucune ne devient un lien cliquable.
+
+**Hôtes du site** : la boucle locale (tout port : un site construit sans `NEXT_PUBLIC_SITE_URL` annonce `localhost`) et l'adresse publique
+fournie ou déduite du dépôt. L'hôte du sitemap, s'il est unique, ne sert qu'à défaut d'adresse publique : une canonical et un sitemap partis
+ensemble vers un autre domaine ne se valident pas l'un l'autre.
+
+**Durée** : liens, cibles et sitemaps enfants partagent un budget de 3 minutes par relevé, qui démarre une fois les pages chargées, réduit au
+temps restant de l'intégration. Les cibles nouvelles ne sont connues qu'après le relevé de la référence : s'il en reste de non vérifiées,
+le site de la branche est redémarré (sans reconstruction) pour un **second passage** qui commence par elles, puis sonde les cibles connues
+restantes, et reprend les liens déjà vérifiés. Ce passage n'a lieu que s'il reste plus de 60 s. S'il reste encore des cibles nouvelles, le verdict est `FAILED` ; s'il ne reste que des cibles déjà citées par la référence, c'est un avertissement.
 
 Le test ne sonde que `127.0.0.1`, `localhost` ou `[::1]`.
 
 **Avant/après** : sauf `--no-baseline`, la branche par défaut est aussi construite et démarrée (second worktree, autre port, puis arrêtée)
 avec les mêmes pages. `comparison` distingue les anomalies **nouvelles** (seules celles de niveau erreur peuvent faire passer le verdict à
 `NEEDS_FIX`), **existantes** (déjà sur la branche par défaut : n'empêchent pas de fusionner), **corrigées**, et liste les champs modifiés
-(title, description, nombre de H1, canonical, noindex, statut). Si la référence ne démarre pas, la comparaison est ignorée (note dans
+(title, description, nombre de H1, canonical, noindex, statut).
+
+- Une anomalie qui vise une cible (lien, hreflang) est identifiée par cette cible (`issue.target`) **sur tout le site** : un lien
+  déjà cassé du menu n'est jamais reproché à une page neuve, et un deuxième lien cassé sur une page déjà imparfaite est bien vu.
+  La canonical et `hreflang_no_return` restent propres à chaque page. Les cibles en erreur ou en 5xx de la branche sont vérifiées en
+  priorité sur la référence, même si aucune de ses pages sondées n'y renvoie.
+- `uncheckedNew` liste les cibles nouvelles non vérifiées, `uncheckedKnown` les cibles connues. Sans référence, toutes sont réputées nouvelles.
+- Une cible en erreur que la référence cite déjà, mais n'a pas eu le temps de vérifier, est un avertissement.
+- Si **toutes** les pages de la référence sont déjà en noindex, c'est la prévisualisation qui l'impose : une page neuve n'est pas condamnée.
+  Un noindex nouveau sur une page existante reste une erreur, comme une page neuve en noindex sur un site indexable.
+
+Si la référence ne démarre pas, la comparaison est ignorée (note dans
 `baseline.note`) et toutes les erreurs de l'intégration comptent.
 
 ## Verdict
@@ -129,7 +172,7 @@ avec les mêmes pages. `comparison` distingue les anomalies **nouvelles** (seule
 |---|---|
 | `READY_TO_MERGE` | Toutes les branches sont intégrées, le site s'installe, se construit et démarre, aucune **nouvelle** erreur SEO. Les avertissements ne bloquent pas. |
 | `NEEDS_FIX` | Au moins un conflit ou une branche introuvable/refusée, une nouvelle erreur SEO, ou **une poussée refusée** (la branche d'intégration n'est pas publiée : jamais « prêt à fusionner »). Les branches sans conflit sont quand même intégrées et testées. |
-| `FAILED` | La prévisualisation n'a pas pu être produite : erreur git, branche d'intégration interdite, port imposé hors plage ou occupé, installation/construction/démarrage en échec ou délai dépassé, test de fumée inexécutable, rien à intégrer, **interruption par signal**. `FAILED` prime sur `NEEDS_FIX`. |
+| `FAILED` | La prévisualisation n'a pas pu être produite : erreur git, branche d'intégration interdite, port imposé hors plage ou occupé, installation/construction/démarrage en échec ou délai dépassé, test de fumée inexécutable, rien à intégrer, **interruption par signal**. Ou contrôle incomplet : aucune page sondée n'a rendu de HTML en 200, ou des liens ou cibles nouveaux n'ont pas pu être vérifiés. `FAILED` prime sur `NEEDS_FIX`, sauf pour un contrôle incomplet accompagné d'un défaut à corriger (`NEEDS_FIX`, car relancer ne le corrigerait pas). |
 
 ## Format du résultat JSON
 
@@ -143,15 +186,15 @@ avec les mêmes pages. `comparison` distingue les anomalies **nouvelles** (seule
   "branches": [{ "name": "claude/a", "status": "integree|conflit|deja_a_jour|introuvable|erreur", "detail": "…", "sha": "…" }],
   "conflicts": [{ "branch": "claude/b", "files": ["index.html"] }],
   "detection": { "kind": "next|vite|astro|node|static", "source": { "install": "detecte|parametre|aucun", … }, "notes": ["…"] },
-  "pages": ["/", "/contact.html"], "previewPort": 4137,
+  "pages": ["/", "/contact.html"], "siteOrigin": "https://exemple.fr", "previewPort": 4137,   // siteOrigin : null si inconnu
   "steps": {
     "install": { "name": "installation", "command": "npm ci …", "ok": true, "skipped": false, "exitCode": 0, "timedOut": false, "durationMs": 21000, "logExcerpt": "…" },
     "build": { … }, "start": { … }
   },
   "smoke": { "baseUrl": "…", "pages": [{ "path": "/", "status": 200, "analysis": { "title": "…", "h1Count": 1, … }, "issues": [] }],
-             "robots": { … }, "sitemap": { … }, "issues": [{ "path": "/", "code": "…", "level": "error|warn", "message": "…" }], "errors": 0, "warnings": 1 },
+             "robots": { … }, "sitemap": { … }, "issues": [{ "path": "/", "code": "…", "level": "error|warn", "message": "…", "target": "/cible" }], "errors": 0, "warnings": 1 },
   "baseline": { "ran": true, "note": null, "steps": { … }, "smoke": { … } },
-  "comparison": { "hasBaseline": true, "newIssues": [], "existingIssues": [], "fixedIssues": [], "changes": [{ "path": "/", "field": "title", "before": "…", "after": "…" }] },
+  "comparison": { "hasBaseline": true, "newIssues": [], "existingIssues": [], "fixedIssues": [], "uncheckedNew": [], "uncheckedKnown": [], "changes": [{ "path": "/", "field": "title", "before": "…", "after": "…" }] },
   "push": { "done": true, "reason": null, "branch": "claude/integration" },
   "preview": null,            // ou { "keptRunning": true, "pid": 1234, "port": 4137, "url": "http://127.0.0.1:4137", "worktree": "…", "logFile": "…" }
   "verdict": "READY_TO_MERGE", "reasons": ["…"],

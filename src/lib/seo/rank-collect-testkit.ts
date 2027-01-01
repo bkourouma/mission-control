@@ -21,9 +21,15 @@ export interface FakeTask {
   read: boolean;
 }
 
-/** Contenu SERP d'une tâche : résultats ordonnés (rang 1, 2, …, complétés jusqu'à 100) et éléments de page avec leurs domaines. */
+/** Contenu SERP d'une tâche : résultats ordonnés (rang 1, 2, …, complétés jusqu'à 100 sauf `exactResults: true`) et éléments de page avec leurs domaines. */
 export interface FakeSerpSpec {
-  results?: Array<{ domain: string; url: string }>;
+  results?: Array<{ domain: string; url: string; breadcrumb?: string; title?: string }>;
+  /** Vrai : n'ajoute pas de résultats de remplissage `filler-*` après `results` (permet de simuler une SERP vide ou dégradée). */
+  exactResults?: boolean;
+  /** Code d'état de la tâche DataForSEO. Défaut : 20000 ; 40106 garde les résultats (partiels) ; tout autre code rend une tâche sans résultat. */
+  statusCode?: number;
+  /** Nombre de pages lues annoncé (`pages_count`) ; absent par défaut. */
+  pagesCount?: number;
   features?: Partial<Record<SerpFeature, string[]>>;
   /** Questions « Autres questions posées » : ajoutées à l'élément people_also_ask (créé au besoin), forme `title` + `expanded_element`. */
   paaQuestions?: string[];
@@ -37,6 +43,8 @@ export interface FakeDataForSeoOptions {
   /** Réponse complète sur mesure (prioritaire sur `rankFor`). */
   serpFor?: (task: FakeTask) => FakeSerpSpec;
   costPerTask?: number;
+  /** Vrai : une tâche en échec (code d'erreur) reste dans tasks_ready après lecture. */
+  failedStayReady?: boolean;
   /** Date de la réponse SERP d'une tâche (format DataForSEO « AAAA-MM-JJ hh:mm:ss +00:00 ») ; défaut : 2026-10-21 10:00:00 UTC. */
   datetimeFor?: (task: FakeTask) => string;
 }
@@ -61,14 +69,33 @@ export interface FakeDataForSeo {
 
 /** Réponse SERP task_get/advanced d'une tâche. */
 export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, datetime = "2026-10-21 10:00:00 +00:00"): Record<string, unknown> {
+  if (spec.statusCode !== undefined && spec.statusCode !== 20000 && spec.statusCode !== 40106) {
+    return {
+      id: task.id,
+      status_code: spec.statusCode,
+      status_message: spec.statusCode === 40102 ? "No Search Results." : "Task Error.",
+      cost: 0,
+      result: null,
+      data: { keyword: task.keyword, location_code: task.locationCode, language_code: task.languageCode, device: task.device },
+    };
+  }
   const results = spec.results ?? [];
   const items: Array<Record<string, unknown>> = [];
   let abs = 1;
-  for (let rank = 1; rank <= Math.min(task.depth, 100); rank++) {
+  const totalOrganic = spec.exactResults ? results.length : Math.min(task.depth, 100);
+  for (let rank = 1; rank <= totalOrganic; rank++) {
     const given = results[rank - 1];
     const domain = given?.domain ?? `filler-${rank}.example.net`;
     const url = given?.url ?? `https://${domain}/page-${rank}`;
-    items.push({ type: "organic", rank_group: rank, rank_absolute: abs++, domain, url, title: `Résultat ${rank}` });
+    items.push({
+      type: "organic",
+      rank_group: rank,
+      rank_absolute: abs++,
+      domain,
+      url,
+      ...(given?.breadcrumb ? { breadcrumb: given.breadcrumb } : {}),
+      title: given?.title ?? `Résultat ${rank}`,
+    });
   }
   for (const [feature, domains] of Object.entries(spec.features ?? {})) {
     items.push({
@@ -90,7 +117,7 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, dateti
   }
   return {
     id: task.id,
-    status_code: 20000,
+    status_code: spec.statusCode ?? 20000,
     status_message: "Ok.",
     cost: 0,
     result: [
@@ -102,6 +129,7 @@ export function buildSerpTaskResponse(task: FakeTask, spec: FakeSerpSpec, dateti
         language_code: task.languageCode,
         datetime,
         se_results_count: 1_000_000,
+        ...(spec.pagesCount !== undefined ? { pages_count: spec.pagesCount } : {}),
         items,
       },
     ],
@@ -184,8 +212,10 @@ export function createFakeDataForSeo(options: FakeDataForSeoOptions = {}): FakeD
       }
       const task = tasks.find((t) => t.id === decodeURIComponent(m[1]!));
       if (!task) return { status: 200, json: { status_code: 20000, tasks: [{ id: m[1], status_code: 40400, result: null }] } };
-      task.read = true;
-      return ok([buildSerpTaskResponse(task, options.serpFor ? options.serpFor(task) : defaultSpec(task), options.datetimeFor?.(task))]);
+      const spec = options.serpFor ? options.serpFor(task) : defaultSpec(task);
+      const failed = spec.statusCode !== undefined && ![20000, 40102, 40106].includes(spec.statusCode);
+      task.read = !(failed && options.failedStayReady);
+      return ok([buildSerpTaskResponse(task, spec, options.datetimeFor?.(task))]);
     }
     return { status: 404, json: { status_code: 40400, tasks: [] } };
   };

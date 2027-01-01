@@ -15,7 +15,7 @@ import { Top10Panel } from "../top10/top10-panel";
 import { VARIATION_LABELS } from "@/lib/seo/rank-filters";
 import { normalizePage, normalizeTags } from "@/lib/seo/rank-keywords-import";
 import { deleteKeyword, getKeywordPlace, keywordsErrorMessage, patchKeyword } from "./keywords-api";
-import { comparedToLabel, competitorPosition, devicesText, intentLabel, keywordDescription, targetPageLabel } from "./logic";
+import { comparedToLabel, competitorNote, competitorPosition, devicesText, intentLabel, keywordDescription, targetPageLabel } from "./logic";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const CPC = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -70,7 +70,7 @@ type Onglet = "details" | "top10";
 function Contenu(props: { row: OverviewRow; device?: RankDevice; asOf?: string; siteId: string; competitors: { domain: string; name: string | null }[]; readOnly: boolean; onClose: () => void }) {
   const [onglet, setOnglet] = useState<Onglet>("details");
   return (
-    <DialogContent className={`max-h-[90vh] overflow-y-auto ${onglet === "top10" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
+    <DialogContent className={`max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto ${onglet === "top10" ? "sm:max-w-3xl" : "sm:max-w-lg"}`}>
       <Body {...props} onglet={onglet} onOnglet={setOnglet} />
     </DialogContent>
   );
@@ -154,7 +154,7 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
         <TabsContent value="details" className="space-y-4">
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
             <Detail label="Position">
-              <PositionValue position={row.position} checked={row.checked} />
+              <PositionValue position={row.position} checked={row.checked} note={row.positionNote} />
               {devicesText(row, device) ? <span className="mt-0.5 block text-xs text-muted-foreground">{devicesText(row, device)}</span> : null}
             </Detail>
             <Detail label="Variation">
@@ -182,7 +182,7 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
                       return (
                         <li key={c.domain} className="flex justify-between gap-3 text-sm">
                           <span className="break-all">{c.domain}</span>
-                          <span className="shrink-0 tabular-nums">{p ?? "—"}</span>
+                          <span className="shrink-0 tabular-nums">{p ?? competitorNote(row, c.domain) ?? "—"}</span>
                         </li>
                       );
                     })}

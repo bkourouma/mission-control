@@ -7,6 +7,7 @@
  * événements pris en compte. `runEventTriggers` les enregistre (table `AutopilotSiteState`) seulement après un passage réussi, de sorte
  * qu'un passage en échec est retenté au cycle suivant. Le passage horaire reste le filet de sécurité de tout ce qui n'a pas pu être traité.
  */
+import { CONFIRM_WAIT_MS, READABLE_CHECK } from "@/lib/seo/rank-measure";
 import { prisma } from "@/lib/db";
 import { PENDING_MAX_AGE_MS, PENDING_SERVICE } from "@/lib/seo/rank-collect";
 import { parseRankTag } from "@/lib/seo/rank-collect-logic";
@@ -143,11 +144,11 @@ type SiteLite = { id: string; umamiWebsiteId: string | null };
 
 /** Dernière semaine de relevé du site, si elle est postérieure au curseur ET complète ; sinon null (on la reverra au cycle suivant). */
 async function detectRankWeek(site: SiteLite, last: string | null, now: Date): Promise<string | null> {
-  const latest = await prisma.seoRankCheck.findFirst({ where: { siteId: site.id }, orderBy: { weekStart: "desc" }, select: { weekStart: true } });
+  const latest = await prisma.seoRankCheck.findFirst({ where: { siteId: site.id, ...READABLE_CHECK }, orderBy: { weekStart: "desc" }, select: { weekStart: true } });
   if (!latest || (last !== null && latest.weekStart <= last)) return null;
   const week = latest.weekStart;
 
-  const newest = await prisma.seoRankCheck.aggregate({ where: { siteId: site.id, weekStart: week }, _max: { checkedAt: true } });
+  const newest = await prisma.seoRankCheck.aggregate({ where: { siteId: site.id, weekStart: week, ...READABLE_CHECK }, _max: { checkedAt: true } });
   const checkedAt = newest._max.checkedAt;
   if (!checkedAt || now.getTime() - checkedAt.getTime() < RANK_SETTLE_MINUTES * 60_000) return null;
 
@@ -157,14 +158,19 @@ async function detectRankWeek(site: SiteLite, last: string | null, now: Date): P
   });
   const ids = new Set(keywords.map((k) => k.id));
   const markers = await prisma.dataForSeoSpend.findMany({
-    where: { service: PENDING_SERVICE, createdAt: { gt: new Date(now.getTime() - PENDING_MAX_AGE_MS) }, taskId: { endsWith: `:${week}` } },
+    where: { service: PENDING_SERVICE, createdAt: { gt: new Date(now.getTime() - PENDING_MAX_AGE_MS) }, taskId: { contains: `:${week}` } },
     select: { taskId: true },
   });
   const pending = markers.some((m) => {
     const key = parseRankTag(m.taskId);
     return key !== null && key.weekStart === week && ids.has(key.keywordId);
   });
-  return pending ? null : week;
+  if (pending) return null;
+  // Vérification automatique pas encore envoyée (aucun marqueur) : on l'attend au plus 24 h.
+  const awaiting = await prisma.seoRankCheck.count({
+    where: { siteId: site.id, weekStart: week, confirmStatus: "PENDING", checkedAt: { gt: new Date(now.getTime() - CONFIRM_WAIT_MS) } },
+  });
+  return awaiting > 0 ? null : week;
 }
 
 /**

@@ -768,9 +768,18 @@ model SeoRankCheck {
   source         String     @default("dataforseo") // « dataforseo » | « serper » (historique repris)
   taskId         String? // identifiant de tâche DataForSEO
   results        String     @default("[]") // JSON compact : [[rang, domaine, url?], …] (voir RankResult)
+  status         String     @default("OK") // « OK » | « ERREUR » | « SUSPECT »
+  statusReason   String? // « empty_serp » | « degraded_serp » | « goto_unresolved » | « no_results_40102 » | « sudden_drop » | « burst_drop » | « confirmed_null » | « truncated_serp » | « task_failed »
+  organicCount   Int? // nombre de résultats organiques résolus avec domaine TLD valide (hors google.com)
+  ownUrls        String     @default("[]") // JSON compact : [[rang, url], …] (max 5 URLs propres du domaine dans le top 100, jamais google.com/goto)
+  confirmStatus  String     @default("NONE") // « NONE » | « PENDING » | « CONFIRMED » | « UNCONFIRMED_CAP » | « EXPIRED »
+  confirmedAt    DateTime?
+  depthRead      Int? // rang jusqu'auquel la page de résultats a été lue (100 = toutes les pages demandées) ; null = inconnu (relevés d'avant). Voir rank-measure.ts
 
   @@unique([keywordId, device, locationCode, weekStart])
   @@index([siteId, weekStart, device])
+  @@index([siteId, status, weekStart, device])
+  @@index([siteId, confirmStatus, weekStart])
   // Index COUVRANT (précédent : GscRow) : les agrégats par site / appareil / semaine (visibilité, position moyenne,
   // répartition) se lisent dans l'index seul, sans toucher à la table ni au gros JSON `results`.
   @@index([siteId, device, weekStart, keywordId, position])
@@ -936,6 +945,7 @@ model Site {
   indexNowKey         String? // clé IndexNow du site (publique : servie à la racine du site) ; null = IndexNow non configuré
   webVitalsKey        String?                  @unique // clé publique du script de mesure de la vitesse réelle (présente dans le HTML du site, pas un secret)
   chartAnnotations    SeoChartAnnotation[]
+  releaseCheckups     SeoReleaseCheckup[] // positions de référence à la mise en ligne, points à J+7 et J+28
   paaQuestions        SeoPaaQuestion[]
   ctrCurves           SeoCtrCurve[]
   competitorSnapshots SeoCompetitorSnapshot[]
@@ -1826,6 +1836,7 @@ model SeoRecommendation {
   integrationState  String? // PENDING | MERGED | CONFLICT | BUILD_FAILED | PREVIEW_READY | PREVIEW_FAILED
   previewUrl        String? // site lancé pour le test, hors production
   integrationBranch String? // branche d'intégration où la PR a été réunie pour le test
+  integrationSha    String? // commit de tête de la PR au dernier essai ; NULL = jamais transmis (ancien relais)
   lastError         String?
   dismissReason     String? // motif saisi au rejet (500 caractères au plus), effacé à la réouverture
   seenCount         Int            @default(1)
@@ -3358,4 +3369,43 @@ model SeoChatAttachment {
   @@index([conversationId, createdAt])
   @@index([messageId])
   @@index([siteId, createdAt])
+}
+
+// Positions de référence à la mise en ligne d'une pull request, puis points à J+7 et J+28 (lus en base, aucune dépense).
+// La variation affichée est un repère temporel : jamais une preuve de cause à effet.
+model SeoReleaseCheckup {
+  id           String    @id @default(cuid())
+  siteId       String
+  site         Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  ref          String // « pr:proprietaire/depot#42 », dépôt en minuscules : une PR ne crée qu'une référence par site
+  repo         String // « proprietaire/depot »
+  prNumber     Int
+  title        String
+  prUrl        String?
+  pages        String    @default("[]") // JSON : chemins des pages concernées
+  releasedAt   DateTime // mise en ligne (déploiement confirmé quand il est connu, sinon fusion)
+  baseline     String // JSON immuable : positions existantes à la mise en ligne (sans « results »)
+  due7At       DateTime
+  status7      String    @default("PENDING") // PENDING | DONE | INSUFFICIENT
+  result7      String? // JSON
+  evaluated7At DateTime?
+  notified7At  DateTime?
+  due28At      DateTime
+  status28     String    @default("PENDING")
+  result28     String?
+  evaluated28At DateTime?
+  notified28At DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([siteId, ref])
+  @@index([siteId, releasedAt])
+  @@index([status7, due7At])
+  @@index([status28, due28At])
+}
+
+// Date d'activation du suivi des mises en ligne (une seule ligne, id « default ») : aucune référence n'est créée pour les PR antérieures.
+model SeoReleaseActivation {
+  id          String   @id
+  activatedAt DateTime @default(now())
 }

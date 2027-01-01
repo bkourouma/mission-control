@@ -19,13 +19,14 @@
  */
 import { formatDayFr } from "@/lib/seo/period";
 import type { CtrFn } from "@/lib/seo/rank-ctr";
-import { computeIndicators, keywordWeights, round1, type Selected } from "@/lib/seo/rank-metrics-core";
+import { hasStraddlingComparison, RANK_METHOD_WARNING, straddlesRankBreak } from "@/lib/seo/rank-method";
+import { computeIndicators, isExcludedRankPoint, keywordWeights, round1, type Selected } from "@/lib/seo/rank-metrics-core";
 import { loadCompetitorRanks } from "@/lib/seo/rank-queries";
 import { shareOfVoicePct } from "@/lib/seo/rank-share-of-voice";
 import { NOT_RANKED_POSITION } from "@/lib/seo/rank-types";
 import { dataBlockTitle, periodLength, type BarBlock, type DataBlock, type DonutBlock, type LineBlock, type MetricBlock, type ReportPeriod, type TableBlock } from "../types";
 import { blockPeriods, changeOf, columnFor, emptyDataBlock, noDataNote } from "./helpers";
-import { alignPrevious, assembleGrouped, lastWeekIn, loadRankSource, mondaysIn, NO_WEEKLY_READING_NOTE, readingsAt, type GroupRow, type RankSource } from "./ranks";
+import { alignPrevious, assembleGrouped, excludedNote, lastWeekIn, loadRankSource, mondaysIn, NO_WEEKLY_READING_NOTE, readingsAt, type GroupRow, type RankSource } from "./ranks";
 import type { ResolveContext, ResolvedDataBlock, ResolvedLine, ResolvedMetric, ResolvedSeriesPoint } from "./types";
 
 const SOURCE_LABEL = "Concurrents";
@@ -47,6 +48,8 @@ interface CompWeek {
   known: boolean;
   /** Courbe de taux de clic des écrans Positions (calibrée du site si elle existe), la même pour le site et les concurrents. */
   ctr: CtrFn;
+  /** « 1 non mesuré, exclu du calcul. » (absence du site non établie) ; null quand rien n'est exclu. */
+  excluded: string | null;
 }
 
 type CompValues = Record<"share_of_voice" | "avg_position" | "keywords_ahead", number | null>;
@@ -56,13 +59,15 @@ const NO_VALUES: CompValues = { share_of_voice: null, avg_position: null, keywor
 const isAhead = (site: number | null, competitor: number | null): boolean => competitor !== null && (site === null || competitor < site);
 
 async function loadWeek(source: RankSource, week: string): Promise<CompWeek> {
-  const sel: Selected[] = readingsAt(source.idx, week);
+  const all: Selected[] = readingsAt(source.idx, week);
+  const sel = all.filter((s) => !isExcludedRankPoint(s.point));
   const domains = source.rctx.site.competitors.map((c) => c.domain);
   const ranks = await loadCompetitorRanks(source.rctx, sel.map((s) => s.keyword.id), [week]);
   const byKeyword = new Map(ranks.map((r) => [r.keywordId, r]));
   return {
     known: ranks.some((r) => r.hasResults),
     ctr: source.ctr,
+    excluded: excludedNote(all),
     rows: sel.map((s) => ({
       query: s.keyword.query,
       position: s.point.position,
@@ -70,6 +75,12 @@ async function loadWeek(source: RankSource, week: string): Promise<CompWeek> {
       ranks: domains.map((d) => byKeyword.get(s.keyword.id)?.ranks[d] ?? null),
     })),
   };
+}
+
+/** Vrai si les semaines qui portent une valeur (dans n'importe quel ordre) vont d'avant la rupture de méthode à après. */
+function weeksStraddle(weeks: readonly string[]): boolean {
+  const sorted = [...weeks].sort();
+  return hasStraddlingComparison([[sorted[0], sorted.at(-1)]]);
 }
 
 /** Fraction (0..1, au dixième de point) à partir d'un pourcentage déjà arrondi. */
@@ -156,6 +167,7 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
   const prevWeek = previous ? lastWeekIn(source.idx.weeks, previous) : null;
   const prev = prevWeek ? valueOf(siteValues(await loadWeek(source, prevWeek)), block.measure) : null;
   const column = columnFor("competitors", block.measure);
+  const straddles = value !== null && prev !== null && straddlesRankBreak(prevWeek, week);
   const result: ResolvedMetric = {
     id: block.id,
     title: dataBlockTitle(block),
@@ -167,7 +179,7 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
     value,
     previous: prev,
     change: changeOf(value, prev, column.lowerIsBetter),
-    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, !data.known && block.measure !== "avg_position" ? NO_DETAIL_NOTE : null, previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null]
+    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, data.excluded, !data.known && block.measure !== "avg_position" ? NO_DETAIL_NOTE : null, previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null, straddles ? RANK_METHOD_WARNING : null]
       .filter(Boolean)
       .join(" "),
   };
@@ -200,7 +212,9 @@ async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<Resol
     series.push({ column: columnFor("competitors", m), points: await pointsFor(weeks, m), previousPoints: prevWeeks ? await pointsFor(prevWeeks, m) : null });
   }
   if (!series.some((s) => s.points.some((p) => p.value !== null))) return emptyDataBlock(block, ctx, NO_WEEKLY_READING_NOTE);
-  return { id: block.id, title: dataBlockTitle(block), source: "competitors", period: current, previousPeriod: previous, type: "line", series, note: "Une valeur par semaine (relevés hebdomadaires)." };
+  const drawn = series.flatMap((s) => [...s.points, ...(s.previousPoints ?? [])]).flatMap((p) => (p.value === null ? [] : [p.date]));
+  const note = ["Une valeur par semaine (relevés hebdomadaires).", weeksStraddle(drawn) ? RANK_METHOD_WARNING : null].filter(Boolean).join(" ");
+  return { id: block.id, title: dataBlockTitle(block), source: "competitors", period: current, previousPeriod: previous, type: "line", series, note };
 }
 
 async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: ResolveContext, current: ReportPeriod): Promise<{ rows: GroupRow[]; note: string | null } | { empty: string }> {
@@ -211,15 +225,16 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
   if (domains.length === 0) return { empty: NO_COMPETITOR_NOTE };
   if (block.dimension === "date") {
     const rows: GroupRow[] = [];
-    for (const w of source.idx.weeks.filter((x) => x >= current.start && x <= current.end)) {
+    const weeks = source.idx.weeks.filter((x) => x >= current.start && x <= current.end);
+    for (const w of weeks) {
       rows.push({ label: `Semaine du ${formatDayFr(w)}`, values: { ...siteValues(await loadWeek(source, w)) } });
     }
-    return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: null };
+    return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: weeksStraddle(weeks) ? RANK_METHOD_WARNING : null };
   }
   const week = lastWeekIn(source.idx.weeks, current);
   if (week === null) return { empty: NO_WEEKLY_READING_NOTE };
   const data = await loadWeek(source, week);
-  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, data.known ? null : NO_DETAIL_NOTE].filter(Boolean).join(" ");
+  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, data.excluded, data.known ? null : NO_DETAIL_NOTE].filter(Boolean).join(" ");
   if (block.dimension === "domain") return { rows: domainRows(data, `${source.rctx.site.domain} (votre site)`, domains), note };
   if (block.dimension === "keyword") return { rows: keywordRows(data), note };
   return { empty: "Cette dimension n'existe pas pour les concurrents." };

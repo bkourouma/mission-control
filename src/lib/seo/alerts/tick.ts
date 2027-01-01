@@ -48,14 +48,29 @@ export interface SeoAlertsTickDeps {
 
 async function computeFingerprint(siteId: string, now: Date): Promise<string> {
   const [rank, audit, gsc, gscSync, settings, rules, keywords, competitorCount] = await Promise.all([
-    // Index [siteId, weekStart, device] : le plus récent lundi, puis le nombre et la dernière écriture des relevés de cette semaine.
+    // Index [siteId, weekStart, device] : le plus récent lundi, puis le nombre, dernière écriture, confirmation et statuts de cette semaine.
     (async () => {
       const last = await prisma.seoRankCheck.aggregate({ where: { siteId }, _max: { weekStart: true } });
       const week = last._max.weekStart;
-      if (!week) return { week, checks: 0, at: null };
-      // Bornée à cette semaine : le nombre de relevés et la dernière écriture (un relevé refait sur place la fait avancer).
-      const inWeek = await prisma.seoRankCheck.aggregate({ where: { siteId, weekStart: week }, _count: { _all: true }, _max: { checkedAt: true } });
-      return { week, checks: inWeek._count._all, at: inWeek._max.checkedAt };
+      if (!week) return { week, checks: 0, at: null, confirmedAt: null, statusSummary: null };
+      // Bornée à cette semaine : une confirmation `:cf` ou transition `status`/`confirmStatus` fait aussitôt avancer l'empreinte.
+      const [inWeek, byStatus] = await Promise.all([
+        prisma.seoRankCheck.aggregate({
+          where: { siteId, weekStart: week },
+          _count: { _all: true },
+          _max: { checkedAt: true, confirmedAt: true },
+        }),
+        prisma.seoRankCheck.groupBy({
+          by: ["status", "confirmStatus"],
+          where: { siteId, weekStart: week },
+          _count: { _all: true },
+        }),
+      ]);
+      const statusSummary = byStatus
+        .map((g) => `${g.status}:${g.confirmStatus}:${g._count._all}`)
+        .sort()
+        .join(",");
+      return { week, checks: inWeek._count._all, at: inWeek._max.checkedAt, confirmedAt: inWeek._max.confirmedAt, statusSummary };
     })(),
     prisma.siteAudit.findFirst({ where: { siteId, status: "SUCCESS" }, orderBy: [{ finishedAt: "desc" }, { queuedAt: "desc" }], select: { id: true, finishedAt: true } }),
     prisma.gscDay.aggregate({ where: { siteId }, _max: { date: true } }),
@@ -69,6 +84,8 @@ async function computeFingerprint(siteId: string, now: Date): Promise<string> {
     lastRankWeek: rank.week,
     lastRankWeekChecks: rank.checks,
     lastRankCheckAt: rank.at,
+    lastRankConfirmedAt: rank.confirmedAt,
+    lastRankStatusSummary: rank.statusSummary,
     lastAuditId: audit?.id ?? null,
     lastAuditFinishedAt: audit?.finishedAt ?? null,
     lastGscDate: gsc._max.date,
@@ -113,7 +130,18 @@ async function processSite(site: { id: string; name: string; domain: string }, n
     try {
       const openAlerts = await loadOpenAlerts(site.id, ev.kinds);
       const result = await ev.run({ site, settings, rules, openAlerts, now });
-      count += changed(await reconcileAlerts({ siteId: site.id, kinds: ev.kinds, candidates: result.candidates, keepKeys: result.keepKeys, now }));
+      count += changed(
+        await reconcileAlerts({
+          siteId: site.id,
+          kinds: ev.kinds,
+          candidates: result.candidates,
+          keepKeys: result.keepKeys,
+          ...(result.keepCurrent ? { keepCurrent: result.keepCurrent } : {}),
+          ...(result.returnedKeys ? { returnedKeys: result.returnedKeys } : {}),
+          ...(result.resolveCauses ? { resolveCauses: result.resolveCauses } : {}),
+          now,
+        }),
+      );
     } catch (err) {
       ok = false;
       logFailure(site.id, err);

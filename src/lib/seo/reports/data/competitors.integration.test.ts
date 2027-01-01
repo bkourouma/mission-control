@@ -85,6 +85,12 @@ async function seed() {
   );
   await seedSite("c2", ["intrus"], [["intrus", "2026-09-21", 1, [[2, "conc-z.com"]]]], ["conc-z.com"]);
   await seedSite("c3", ["seul"], [["seul", "2026-09-21", 3]], []); // aucun concurrent suivi
+  await seedSite(
+    "c5",
+    ["k"],
+    ["2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04", "2027-01-11"].map((week): Check => ["k", week, 5, [[4, "conc-a.com"]]]),
+    ["conc-a.com"],
+  );
   await db.prisma.site.create({ data: { id: "c4", name: "c4", domain: "c4.com", scopeValue: "c4.com" } });
 }
 
@@ -92,6 +98,31 @@ async function seed() {
 const site = ctrAt(2) + ctrAt(14) + ctrAt(null);
 const a = ctrAt(1) + ctrAt(3);
 const b = ctrAt(7) + ctrAt(20);
+
+describe("rupture de méthode du 28/12/2026", () => {
+  const notes = async (period: { start: string; end: string }) => {
+    const out: Array<string | null> = [];
+    for (const block of [
+      { type: "metric", measure: "avg_position", compare: true },
+      { type: "line", measures: ["avg_position"], compare: true },
+      { type: "table", measures: ["avg_position"], dimension: "date", limit: 10, sortDir: "asc" },
+    ]) {
+      const b = await comp.resolveCompetitorsBlock({ id: "b1", source: "competitors", period: "report", ...block } as unknown as DataBlock, { siteId: "c5", period, now: new Date("2027-01-20T09:00:00") });
+      out.push("note" in b ? (b.note ?? null) : null);
+    }
+    return out;
+  };
+
+  it("périodes à cheval : note sous les variations", async () => {
+    // Le tableau par semaine couvre ici les deux côtés de la rupture.
+    for (const note of await notes({ start: "2026-12-21", end: "2027-01-03" })) expect(note).toContain("deux méthodes différentes");
+    for (const note of (await notes({ start: "2026-12-28", end: "2027-01-03" })).slice(0, 2)) expect(note).toContain("deux méthodes différentes");
+  });
+
+  it("après la rupture : aucune note", async () => {
+    for (const note of await notes({ start: "2027-01-11", end: "2027-01-17" })) expect(note ?? "").not.toContain("méthodes");
+  });
+});
 
 describe("nombre", () => {
   it("part de voix du site : fraction, avec comparaison à la dernière semaine de la période précédente", async () => {

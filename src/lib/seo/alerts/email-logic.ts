@@ -9,6 +9,7 @@
  *  - `seomail:batch:<siteId>:<millisecondes>` : un enregistrement par e-mail réellement parti (limite horaire par site).
  */
 import { z } from "zod";
+import { aggravatedBatchTitle, groupByKeyword, isAggravated, keywordTitle } from "./keyword-lines";
 import {
   ALERT_KIND_SWITCH,
   ALERT_SEVERITY_LABELS,
@@ -155,13 +156,17 @@ export interface HandledAlerts {
   attempts: Map<string, number>;
 }
 
-/** Lit les journaux d'e-mail : ce qui est parti, et ce qui ne doit pas être retenté tout de suite. */
-export function summarizeLogs(logs: readonly MailLog[], now: Date, retryDelayMs: number, maxAttempts: number): HandledAlerts {
+/**
+ * Lit les journaux d'e-mail : ce qui est parti, et ce qui ne doit pas être retenté tout de suite. `startedAt` : début de l'épisode de
+ * chaque alerte ; une ligne de débordement plus ancienne parle de l'épisode d'avant (alerte réarmée depuis) et ne compte pas.
+ */
+export function summarizeLogs(logs: readonly MailLog[], now: Date, retryDelayMs: number, maxAttempts: number, startedAt?: ReadonlyMap<string, Date>): HandledAlerts {
   const sent = new Set<string>();
   const blocked = new Set<string>();
   const attempts = new Map<string, number>();
   for (const log of logs) {
-    const ids = log.dedupKey.startsWith(MAIL_MORE_PREFIX) ? mailOverflowIds(log.dedupKey) : log.dedupKey.startsWith(MAIL_BATCH_PREFIX) ? [] : [log.dedupKey.slice(MAIL_PREFIX.length)];
+    const current = (id: string): boolean => !(log.updatedAt < (startedAt?.get(id) ?? log.updatedAt));
+    const ids = log.dedupKey.startsWith(MAIL_MORE_PREFIX) ? mailOverflowIds(log.dedupKey).filter(current) : log.dedupKey.startsWith(MAIL_BATCH_PREFIX) ? [] : [log.dedupKey.slice(MAIL_PREFIX.length)];
     if (!ids.length) continue;
     attempts.set(log.dedupKey, log.attempts);
     if (log.status === "SENT") {
@@ -188,16 +193,18 @@ export function selectAlerts(alerts: readonly MailAlert[], handled: HandledAlert
 }
 
 export interface MailPlan {
+  /** Alertes détaillées ; l'ordinateur et le mobile d'un même mot-clé se suivent et tiennent sur une ligne. */
   individual: MailAlert[];
   overflow: MailAlert[];
   /** Alertes résumées par la ligne de débordement (la clé n'en liste que 100 au plus). */
   overflowListed: MailAlert[];
 }
 
-/** Au plus MAX_INDIVIDUAL alertes détaillées, le reste dans une seule ligne. */
+/** Au plus MAX_INDIVIDUAL lignes détaillées (une par mot-clé pour les baisses), le reste dans une seule ligne. */
 export function planBatch(selected: readonly MailAlert[]): MailPlan {
-  const individual = selected.slice(0, MAX_INDIVIDUAL);
-  const overflow = selected.slice(MAX_INDIVIDUAL);
+  const groups = groupByKeyword(selected);
+  const individual = groups.slice(0, MAX_INDIVIDUAL).flat();
+  const overflow = groups.slice(MAX_INDIVIDUAL).flat();
   return { individual, overflow, overflowListed: overflow.slice(0, MAX_OVERFLOW_IDS) };
 }
 
@@ -220,9 +227,13 @@ function formatValue(v: AlertDetailValue | undefined): string {
 }
 
 function detailLine(detail: AlertDetail): string | null {
-  if (detail.before === undefined && detail.after === undefined) return null;
+  if (detail.before === detail.after) return null; // rien à comparer, ou position inchangée (cannibalisation)
   const unit = detail.unit ? ` ${truncate(detail.unit, 20)}` : "";
-  return truncate(`${formatValue(detail.before)} → ${formatValue(detail.after)}${unit}`, 200);
+  // Une position absente est une information : « 5 → hors du top 100 », jamais « 5 → — place ».
+  const unranked = (v: AlertDetailValue | undefined): boolean => v === null && detail.unit === "place";
+  const before = unranked(detail.before) ? "hors du top 100" : formatValue(detail.before);
+  const after = unranked(detail.after) ? "hors du top 100" : `${formatValue(detail.after)}${unit}`;
+  return truncate(`${before} → ${after}`, 200);
 }
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
@@ -239,13 +250,24 @@ export const EMAIL_FOOTER =
 /** Objet et corps (texte brut, vouvoiement, sans emoji) du message groupé d'un site. */
 export function buildAlertEmail(input: { siteId: string; siteName: string; plan: MailPlan; appUrl?: string | null }): { subject: string; text: string } {
   const { individual, overflowListed } = input.plan;
-  const total = individual.length + overflowListed.length;
+  const groups = groupByKeyword(individual);
+  const total = groups.length + overflowListed.length;
   const siteName = truncate(input.siteName, 80);
   const subject = `Alertes SEO — ${siteName} (${total})`;
 
   const lines: string[] = ["Bonjour,", "", total > 1 ? `Mission Control a relevé ${total} alertes SEO sur le site ${siteName}.` : `Mission Control a relevé une alerte SEO sur le site ${siteName}.`, ""];
-  individual.forEach((a, i) => {
+  groups.forEach((group, i) => {
+    const a = group[0]!;
     const label = ALERT_SEVERITY_LABELS[a.severity as AlertSeverity] ?? ALERT_SEVERITY_LABELS.warning;
+    const aggravated = group.some((g) => isAggravated(g, "mailedAt"));
+    if (aggravated && a.kind === "position_drop_batch") {
+      lines.push(`${i + 1}. ${label} — ${aggravatedBatchTitle(a.detail)}`);
+      return;
+    }
+    if (group.length > 1 || aggravated) {
+      lines.push(`${i + 1}. ${label} — ${truncate(keywordTitle(parseAlertDetail(a.detail).keyword ?? a.title, group, aggravated), 200)}`);
+      return;
+    }
     lines.push(`${i + 1}. ${label} — ${truncate(a.title, 140)}`);
     const detail = detailLine(parseAlertDetail(a.detail));
     if (detail) lines.push(`   ${detail}`);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { VariationRow, VisibilitySeries } from "@/lib/seo/competitors-types";
-import { competitorsSentence, diff, filterVariations, formatPointsChange, formatRankChange, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
+import { competitorsSentence, diff, filterVariations, formatPointsChange, formatRankChange, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries, comparisonStraddlesRankBreak } from "./format";
 
 const series = (domain: string, isSite: boolean, values: Array<number | null>): VisibilitySeries => ({
   domain,
@@ -66,5 +66,15 @@ describe("séries du graphique", () => {
     const t = toTrendSeries(all, ["b.com", "a.com", "c.com", "d.com"]);
     expect(t.map((s) => s.id)).toEqual(["site.com", "a.com", "b.com", "c.com"]);
     expect(t.find((s) => s.id === "b.com")?.points).toHaveLength(1);
+  });
+});
+
+describe("comparisonStraddlesRankBreak (rupture de méthode du 28/12/2026)", () => {
+  const report = (previousWeek: string, latestWeek: string) => ({ previousWeek, latestWeek, series: [{ domain: "a.com", isSite: true, points: [previousWeek, latestWeek].map((week) => ({ week, value: 10 })) }] });
+  it("à cheval : avertit", () => {
+    expect(comparisonStraddlesRankBreak(report("2026-12-21", "2026-12-28"))).toBe(true);
+  });
+  it("après la rupture : rien", () => {
+    expect(comparisonStraddlesRankBreak(report("2027-01-04", "2027-01-11"))).toBe(false);
   });
 });

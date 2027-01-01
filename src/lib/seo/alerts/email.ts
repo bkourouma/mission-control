@@ -107,7 +107,7 @@ async function dispatchSite(
     select: { dedupKey: true, status: true, attempts: true, updatedAt: true },
   });
   const mailAlerts: MailAlert[] = alerts.map((a) => ({ ...a, ruleEnabled: a.rule ? a.rule.enabled : null }));
-  const selected = selectAlerts(mailAlerts, summarizeLogs(logs, now, RETRY_DELAY_MS, MAX_ATTEMPTS), row.switches, now);
+  const selected = selectAlerts(mailAlerts, summarizeLogs(logs, now, RETRY_DELAY_MS, MAX_ATTEMPTS, new Map(alerts.map((a) => [a.id, a.firstSeenAt]))), row.switches, now);
   if (!selected.length) return "none";
 
   const accountId = await senderAccountId(row.siteId);

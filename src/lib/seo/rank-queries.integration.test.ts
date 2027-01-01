@@ -705,4 +705,54 @@ describe("fraîcheur et autre appareil (affichage honnête des positions)", () =
     // q-err est exclu : 2 relevés retenus (q-ok et q-sus), position observée moyenne = 2
     expect(block).toMatchObject({ checkedKeywords: 2, observedAveragePosition: 2 });
   });
+
+  it("loadCannibalizationView exploite ownUrls lu en base (double classement intra-SERP sur une seule semaine)", async () => {
+    const site = await addSite("IntraSerp");
+    await db.prisma.seoKeyword.createMany({
+      data: [
+        { id: "c-multi", siteId: site.id, seoSiteId: site.id, siteDomain: "intraserp.com", query: "gestion locative", status: "TRACKED", page: "/gestion-locative" },
+        { id: "c-seul", siteId: site.id, seoSiteId: site.id, siteDomain: "intraserp.com", query: "syndic", status: "TRACKED", page: "/syndic" },
+      ],
+    });
+    await db.prisma.seoRankCheck.createMany({
+      data: [
+        {
+          siteId: site.id,
+          keywordId: "c-multi",
+          device: "mobile",
+          locationCode: 2384,
+          languageCode: "fr",
+          weekStart: LAST_WEEK,
+          position: 3,
+          url: "https://intraserp.com/logiciel-immobilier",
+          ownUrls: JSON.stringify([
+            [3, "https://intraserp.com/logiciel-immobilier"],
+            [12, "https://intraserp.com/gestion-locative"],
+          ]),
+        },
+        {
+          siteId: site.id,
+          keywordId: "c-seul",
+          device: "mobile",
+          locationCode: 2384,
+          languageCode: "fr",
+          weekStart: LAST_WEEK,
+          position: 2,
+          url: "https://intraserp.com/syndic",
+          ownUrls: JSON.stringify([[2, "https://intraserp.com/syndic"]]),
+        },
+      ],
+    });
+
+    const ctx = (await q.loadRankContext(site.id, new URLSearchParams(), NOW))!;
+    const view = await q.loadCannibalizationView(ctx);
+    expect(view.rankedKeywords).toBe(2);
+    expect(view.healthPct).toBe(50);
+    expect(view.cannibalized).toHaveLength(1);
+    expect(view.cannibalized[0]).toMatchObject({ keywordId: "c-multi", query: "gestion locative", position: 3, targetPage: "/gestion-locative" });
+    expect(view.cannibalized[0]!.urls.map((u) => [u.url, u.bestPosition, u.current])).toEqual([
+      ["https://intraserp.com/logiciel-immobilier", 3, true],
+      ["https://intraserp.com/gestion-locative", 12, false],
+    ]);
+  });
 });

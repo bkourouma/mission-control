@@ -388,6 +388,42 @@ describe("buildCannibalizationView", () => {
     expect(v.cannibalized).toEqual([]);
     expect(v.healthPct).toBe(100);
   });
+
+  it("détecte le double classement intra-SERP via ownUrls (même sur une seule semaine, sans alternance temporelle)", () => {
+    const base = makeDataset({
+      keywords: [
+        { id: "co", volume: 500, target: "/cible" },
+        { id: "ok", volume: 300, target: "/seule" },
+      ],
+      points: [
+        ["co", "2026-10-19", 3, "https://exemple.com/generique"],
+        ["ok", "2026-10-19", 2, "https://exemple.com/seule"],
+      ],
+    });
+    base.points[0] = {
+      ...base.points[0],
+      ownUrls: [
+        [3, "/generique"],
+        [12, "/cible"],
+      ],
+    };
+    base.points[1] = {
+      ...base.points[1],
+      ownUrls: [
+        [2, "https://www.exemple.com/seule/"], // même URL normalisée que p.url -> pas de fausse cannibalisation
+      ],
+    };
+    const v = buildCannibalizationView(base);
+    expect(v.rankedKeywords).toBe(2);
+    expect(v.healthPct).toBe(50);
+    expect(v.cannibalized).toHaveLength(1);
+    const co = v.cannibalized[0];
+    expect(co).toMatchObject({ keywordId: "co", position: 3, targetPage: "/cible" });
+    expect(co.urls.map((u) => [u.url, u.bestPosition, u.weeks, u.current])).toEqual([
+      ["https://exemple.com/generique", 3, 1, true],
+      ["/cible", 12, 1, false],
+    ]);
+  });
 });
 
 describe("buildSerpFeaturesView", () => {

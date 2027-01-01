@@ -55,6 +55,7 @@ import {
   otherDeviceOf,
   parseRankResults,
   parseFeatureHolders,
+  parseOwnUrls,
   parseSerpFeatures,
   parseTags,
   type IsoDay,
@@ -308,7 +309,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       ? Promise.resolve([])
       : prisma.seoRankCheck.findMany({
           where: { siteId: site.id, status: { not: "ERREUR" }, device: { in: ["mobile", "desktop"] }, locationCode: settings.locationCode, weekStart: { gte: from } },
-          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true, status: true, confirmStatus: true },
+          select: { keywordId: true, device: true, weekStart: true, checkedAt: true, position: true, url: true, features: true, ownFeatures: true, featureHolders: true, ownUrls: true, status: true, confirmStatus: true },
           orderBy: [{ weekStart: "asc" }, { keywordId: "asc" }],
         }),
     keywords.length === 0
@@ -335,6 +336,7 @@ export async function loadRankDataset(ctx: RankContext): Promise<RankDataset> {
       features: c.features === "[]" ? [] : parseSerpFeatures(c.features),
       ownFeatures: c.ownFeatures === "[]" ? [] : parseSerpFeatures(c.ownFeatures),
       featureHolders: c.featureHolders === "{}" ? {} : parseFeatureHolders(c.featureHolders),
+      ...(c.ownUrls && c.ownUrls !== "[]" ? { ownUrls: parseOwnUrls(c.ownUrls) } : {}),
       status: isRankCheckStatus(c.status) ? c.status : "OK",
       confirmStatus: isRankConfirmStatus(c.confirmStatus) ? c.confirmStatus : "NONE",
     });

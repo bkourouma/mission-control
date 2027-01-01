@@ -15,7 +15,7 @@
  * - « variation » / « gain » en places : POSITIF = le site monte (previousPosition − position) ;
  * - l'unité d'un relevé est la semaine (`weekStart` = lundi) : une « période » est un ensemble de semaines.
  */
-import type { FeatureHolders, KeywordIntent, IsoDay, PositionBucketId, RankCheckStatus, RankConfirmStatus, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
+import type { FeatureHolders, KeywordIntent, IsoDay, OwnUrlEntry, PositionBucketId, RankCheckStatus, RankConfirmStatus, RankDevice, SerpFeature, SiteRankSummary } from "@/lib/seo/rank-types";
 import type { PeriodState } from "@/lib/seo/period";
 import type { ResolvedPeriod } from "@/lib/seo/types";
 
@@ -181,6 +181,8 @@ export interface RankPoint {
    * (si `features` n'est pas vide) : voir `holdersKnown` dans rank-feature-holders.ts.
    */
   featureHolders?: FeatureHolders;
+  /** URLs propres du domaine classées dans la même SERP (`[[rang, url], …]`, issu de `SeoRankCheck.ownUrls`). Absent = vide. */
+  ownUrls?: OwnUrlEntry[];
   /** Statut de collecte du relevé (« OK » | « ERREUR » | « SUSPECT »). Absent = « OK » (rétrocompatibilité). */
   status?: RankCheckStatus;
   /** État de confirmation automatique (`:cf`) du relevé. Absent = « NONE ». */

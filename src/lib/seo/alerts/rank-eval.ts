@@ -5,12 +5,22 @@
  * (`rank-rules.ts`) et respecte les interrupteurs du site. Ne fait aucune écriture en base.
  */
 import { weekStartOf } from "@/lib/seo/rank-types";
-import { evaluateCannibalisation } from "./cannibalisation-rules";
+import { cannibalisationStillHolds, evaluateCannibalisation, type SerieCannibalisation } from "./cannibalisation-rules";
 import { loadCannibalisationSeries } from "./cannibalisation-data";
 import { loadRankData } from "./rank-data";
-import { evaluateCompetitorAhead, evaluateCustomRules, evaluateDigest, evaluateLeaveTop10, evaluatePositionDrop, stillHolds, type RankPair, type RankRuleContext } from "./rank-rules";
+import {
+  currentObservationFor,
+  evaluateCompetitorAhead,
+  evaluateCustomRules,
+  evaluateDigest,
+  evaluateLeaveTop10,
+  evaluatePositionDrop,
+  stillHolds,
+  type RankPair,
+  type RankRuleContext,
+} from "./rank-rules";
 import { RANK_EVAL_KINDS, type AlertCandidate, type EvalInput, type EvaluationResult } from "./eval-types";
-import type { SeoAlertKind } from "./types";
+import type { AlertDetailValue, SeoAlertKind } from "./types";
 
 export { RANK_EVAL_KINDS };
 
@@ -24,7 +34,10 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
 
   const customRules = input.rules.filter((r) => r.enabled);
   const active = new Set<SeoAlertKind>();
-  if (settings.positionDrop) active.add("position_drop");
+  if (settings.positionDrop) {
+    active.add("position_drop");
+    active.add("position_drop_batch");
+  }
   if (settings.leaveTop10) active.add("leave_top10");
   if (settings.competitorAhead) active.add("competitor_ahead");
   if (settings.cannibalisation) active.add("cannibalisation");
@@ -41,13 +54,14 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
   };
 
   const candidates: AlertCandidate[] = [];
+  let cannibalisationSeries: SerieCannibalisation[] = [];
   if (active.has("position_drop")) candidates.push(...evaluatePositionDrop(data.pairs, ctx));
   if (active.has("leave_top10")) candidates.push(...evaluateLeaveTop10(data.pairs, ctx));
   if (active.has("competitor_ahead")) candidates.push(...evaluateCompetitorAhead(data.pairs, ctx));
   if (active.has("cannibalisation")) {
     // Lecture à part, seulement quand l'interrupteur est actif : relevés et changements de page des mots-clés qui ont une page cible.
-    const series = await loadCannibalisationSeries(site.id);
-    candidates.push(...evaluateCannibalisation(series, { siteId: site.id, places: settings.cannibalisationPlaces }));
+    cannibalisationSeries = await loadCannibalisationSeries(site.id);
+    candidates.push(...evaluateCannibalisation(cannibalisationSeries, { siteId: site.id, places: settings.cannibalisationPlaces }));
   }
   if (active.has("custom")) candidates.push(...evaluateCustomRules(data.pairs, customRules, ctx));
   if (active.has("digest")) {
@@ -60,11 +74,31 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
   const unique = candidates.filter((c) => (seen.has(c.dedupKey) ? false : (seen.add(c.dedupKey), true)));
 
   const keep = new Set<string>();
+  const keepCurrent: Record<string, AlertDetailValue> = {};
   for (const open of input.openAlerts) {
     if (!active.has(open.kind) || open.kind === "digest" || seen.has(open.dedupKey)) continue;
-    if (stillHolds(open, data.pairs, { positionDropPlaces: settings.positionDropPlaces, rules: customRules, pending: data.pending, priority: { priorityTag: ctx.priorityTag, hasTaggedKeywords: data.hasTaggedKeywords } })) keep.add(open.dedupKey);
+    if (open.kind === "cannibalisation") {
+      if (cannibalisationStillHolds(open, cannibalisationSeries, data.pending)) keep.add(open.dedupKey);
+      continue;
+    }
+    if (
+      stillHolds(open, data.pairs, {
+        positionDropPlaces: settings.positionDropPlaces,
+        rules: customRules,
+        pending: data.pending,
+        priority: { priorityTag: ctx.priorityTag, hasTaggedKeywords: data.hasTaggedKeywords },
+      })
+    ) {
+      keep.add(open.dedupKey);
+      const obs = currentObservationFor(open, data.pairs);
+      if (obs !== undefined) keepCurrent[open.dedupKey] = obs;
+    }
   }
-  return { candidates: unique, keepKeys: [...keep] };
+  return {
+    candidates: unique,
+    keepKeys: [...keep],
+    ...(Object.keys(keepCurrent).length > 0 ? { keepCurrent } : {}),
+  };
 }
 
 /**

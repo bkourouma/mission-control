@@ -2,6 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { AlertCandidate, OpenAlertRef, RecentAlertRef } from "./eval-types";
 import { MAIL_MORE_PREFIX, mailKey } from "./email-logic";
+import { rankOf } from "./keyword-lines";
 import { MORE_PREFIX, overflowIds } from "./overflow-key";
 import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertStatus, type ResolvedCause, type SeoAlertKind } from "./types";
 
@@ -24,11 +25,23 @@ import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetail, 
  * d'apparition d'origine d'une alerte réarmée reste dans `detail.appearedAt` (voir `appearedAtOf` dans `types.ts`).
  */
 
-/** Ce qu'une mise à jour du contenu doit garder de l'ancien détail ; `severity` : gravité de la mise à jour. */
-function carriedOver(row: { severity: string; notifiedAt: Date | null; detail: string }, severity: AlertSeverity): Pick<AlertDetail, "appearedAt" | "announcedAt" | "mailedAt" | "criticalNotified"> {
-  const { appearedAt, announcedAt, mailedAt, criticalNotified } = parseAlertDetail(row.detail);
-  const lowered = row.severity === "critical" && severity !== "critical" && row.notifiedAt !== null;
-  return { ...(appearedAt ? { appearedAt } : {}), ...(announcedAt ? { announcedAt } : {}), ...(mailedAt ? { mailedAt } : {}), ...(criticalNotified || lowered ? { criticalNotified: true } : {}) };
+/** Alertes de baisse : les seules dont on note la position annoncée. */
+const RANKED_KINDS: readonly SeoAlertKind[] = ["position_drop", "position_drop_batch", "leave_top10"];
+
+/** Ce que la mise à jour `c` doit garder de l'ancien détail. */
+function carriedOver(row: { severity: string; notifiedAt: Date | null; detail: string }, c: Pick<AlertCandidate, "kind" | "severity">): Pick<AlertDetail, "appearedAt" | "announcedAt" | "mailedAt" | "announcedRank" | "criticalNotified"> {
+  const old = parseAlertDetail(row.detail);
+  const { appearedAt, announcedAt, mailedAt, criticalNotified } = old;
+  const lowered = row.severity === "critical" && c.severity !== "critical" && row.notifiedAt !== null;
+  // Premier changement de contenu après l'envoi : la position annoncée est notée avant d'être remplacée.
+  const announcedRank = old.announcedRank ?? (row.notifiedAt && RANKED_KINDS.includes(c.kind) ? rankOf(old) : null);
+  return {
+    ...(appearedAt ? { appearedAt } : {}),
+    ...(announcedAt ? { announcedAt } : {}),
+    ...(mailedAt ? { mailedAt } : {}),
+    ...(announcedRank !== null ? { announcedRank } : {}),
+    ...(criticalNotified || lowered ? { criticalNotified: true } : {}),
+  };
 }
 
 export interface ReconcileSummary {
@@ -169,7 +182,7 @@ export async function reconcileAlerts(o: {
       // 3. Création, mise à jour, réouverture.
       for (const c of candidates) {
         const row = existing.get(c.dedupKey);
-        const kept = row ? carriedOver(row, c.severity) : {};
+        const kept = row ? carriedOver(row, c) : {};
         const common = { subject: c.subject, title: c.title, detail: serializeAlertDetail({ ...c.detail, ...kept }), severity: c.severity, lastSeenAt: now };
         if (!row) {
           await tx.seoAlert.create({
@@ -216,7 +229,8 @@ export async function reconcileAlerts(o: {
           // Même alerte, devenue critique : rouverte à la lecture et réarmée, un seul nouveau message.
           const sent = await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
           const announcedAt = sent.announcedAt ?? row.notifiedAt;
-          const announced = { ...(announcedAt ? { announcedAt: announcedAt.toISOString() } : {}), ...(sent.mailedAt ? { mailedAt: sent.mailedAt.toISOString() } : {}) };
+          const rank = kept.announcedRank ?? rankOf(parseAlertDetail(row.detail));
+          const announced = { ...(rank !== null && (announcedAt || sent.mailedAt) ? { announcedRank: rank } : {}), ...(announcedAt ? { announcedAt: announcedAt.toISOString() } : {}), ...(sent.mailedAt ? { mailedAt: sent.mailedAt.toISOString() } : {}) };
           await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, detail: rearmedDetail({ ...c.detail, ...announced }, kept.appearedAt, row.firstSeenAt), status: "OPEN", notifiedAt: null, firstSeenAt: now } });
           summary.updated++;
         } else {

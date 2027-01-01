@@ -45,6 +45,8 @@ const DEFAULT_MAX_AGE_MS = 12 * 3_600_000;
  */
 const PATIENCE_MS = 7 * 86_400_000;
 const PATIENT_KINDS: readonly SeoAlertKind[] = ["position_drop", "leave_top10", "cannibalisation"];
+/** Une alerte de position jamais envoyée le reste tant qu'elle est ouverte, quelle que soit son ancienneté : voir `windowStart`. */
+const LASTING_KINDS: readonly SeoAlertKind[] = [...PATIENT_KINDS, "position_drop_batch"];
 /** Alertes individuelles par cycle ; le reste passe dans la ligne de débordement. */
 const MAX_INDIVIDUAL = 5;
 /** Alertes lues par cycle. */
@@ -74,7 +76,7 @@ function formatValue(v: AlertDetailValue | undefined): string {
 
 /** Ligne « avant → après » (avec l'unité) ; vide quand le détail n'en porte pas. */
 export function detailLine(detail: AlertDetail): string | null {
-  if (detail.before === undefined && detail.after === undefined) return null;
+  if (detail.before === detail.after) return null; // rien à comparer, ou position inchangée (cannibalisation)
   const unit = detail.unit ? ` ${truncate(detail.unit, 20)}` : "";
   // Une position absente est une information : « 5 → hors du top 100 », jamais « 5 → — place ».
   const unranked = (v: AlertDetailValue | undefined): boolean => v === null && detail.unit === "place";
@@ -189,28 +191,32 @@ function singleText(row: CollectedRow, appUrl: string): string {
 }
 
 /**
- * Début de la fenêtre des alertes qui attendent le prochain message. Un moteur activé depuis moins de 12 h (borne plus récente) ne
- * remonte pas avant son activation.
+ * Début de la fenêtre des alertes de position : l'activation des alertes WhatsApp (null = date inconnue, aucune borne). Retenue parce que
+ * la position était revenue, close avant l'envoi puis rouverte, ou créée pendant un arrêt du moteur, une alerte encore ouverte part
+ * donc au passage suivant, même des semaines après. Ce qui est né pendant une coupure volontaire est antérieur à l'activation : il ne
+ * part jamais. Cette date borne aussi les journaux relus : un message ne peut pas être plus ancien que l'alerte qu'il annonce.
  */
-const patientSinceOf = (now: Date, since: Date): Date => (now.getTime() - since.getTime() < DEFAULT_MAX_AGE_MS ? since : new Date(now.getTime() - PATIENCE_MS - DEFAULT_MAX_AGE_MS));
+const windowStart = (settings: Pick<AlertSettings, "enabledSince">): Date => settings.enabledSince ?? new Date(0);
 
-/** Alertes encore à notifier : la fenêtre du moteur, élargie pour les alertes qui savent attendre. */
-const windowWhere = (now: Date, since: Date) => ({ OR: [{ firstSeenAt: { gte: since } }, { firstSeenAt: { gte: patientSinceOf(now, since) }, kind: { in: [...PATIENT_KINDS] } }] });
+/** Alertes encore à notifier : la fenêtre du moteur (12 h), et depuis l'activation pour les alertes de position. */
+const windowWhere = (since: Date, start: Date) => ({ OR: [{ firstSeenAt: { gte: since } }, { firstSeenAt: { gte: start }, kind: { in: [...LASTING_KINDS] } }] });
 
 /** Alerte de position qui peut attendre le prochain message. */
 const isPatient = (r: Pick<CollectedRow, "kind" | "severity">): boolean => PATIENT_KINDS.includes(r.kind as SeoAlertKind) && r.severity !== "critical";
 
 /** Pose `notifiedAt` sur les alertes dont l'envoi est confirmé par le journal du moteur. */
-async function syncNotified(now: Date, since: Date): Promise<void> {
+async function syncNotified(since: Date, start: Date): Promise<void> {
   const pending = await prisma.seoAlert.findMany({
-    where: { notifiedAt: null, ...windowWhere(now, since) },
+    where: { notifiedAt: null, ...windowWhere(since, start) },
     select: { id: true, dedupKey: true },
+    // Les ouvertes d'abord (« OPEN » < « RESOLVED » < « SEEN ») : ce sont les seules qui pourraient partir.
+    orderBy: [{ status: "asc" }, { firstSeenAt: "desc" }],
     take: MAX_SYNC,
   });
   const logs = await prisma.alertLog.findMany({
     where: {
       status: "SENT",
-      OR: [{ dedupKey: { in: pending.map((p) => p.dedupKey) } }, { dedupKey: { startsWith: MORE_PREFIX }, updatedAt: { gte: patientSinceOf(now, since) } }],
+      OR: [{ dedupKey: { in: pending.map((p) => p.dedupKey) } }, { dedupKey: { startsWith: MORE_PREFIX }, updatedAt: { gte: start } }],
     },
     select: { dedupKey: true, updatedAt: true },
   });
@@ -244,14 +250,16 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
   if (!settings.alertSeo) return [];
   const since = ctx.since ?? new Date(ctx.now.getTime() - DEFAULT_MAX_AGE_MS);
 
-  await syncNotified(ctx.now, since);
+  const start = windowStart(settings);
+
+  await syncNotified(since, start);
 
   // Alertes que le moteur supprimera : journal FAILED depuis moins de 5 minutes, ou FAILED après 3 essais.
   const failedLogs = await prisma.alertLog.findMany({
     where: {
       status: "FAILED",
       dedupKey: { startsWith: "seo:" },
-      updatedAt: { gte: patientSinceOf(ctx.now, since) },
+      updatedAt: { gte: start },
       OR: [{ attempts: { gte: MAX_ATTEMPTS } }, { updatedAt: { gt: new Date(ctx.now.getTime() - RETRY_DELAY_MS) } }],
     },
     select: { dedupKey: true },
@@ -264,7 +272,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     where: {
       status: "OPEN",
       notifiedAt: null,
-      AND: [windowWhere(ctx.now, since)],
+      AND: [windowWhere(since, start)],
       kind: { in: [...ALERT_KINDS] },
       NOT: SILENT_ALERT_WHERE, // hausses du trafic : visibles à l'écran, jamais poussées
       site: { archivedAt: null },
@@ -283,7 +291,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
       site: { select: { name: true } },
       rule: { select: { enabled: true } },
     },
-    orderBy: { firstSeenAt: "asc" },
+    orderBy: { firstSeenAt: "desc" }, // d'anciennes alertes retenues ne doivent pas cacher les nouvelles
     take: MAX_READ,
   });
 
@@ -294,7 +302,6 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
   const defaults: SiteSwitches = DEFAULT_SITE_ALERT_SETTINGS;
 
   const all: CollectedRow[] = rows
-    .filter((r) => r.firstSeenAt >= since || isPatient(r))
     .filter((r) => !isBack(r, placesBySite.get(r.siteId) ?? DEFAULT_SITE_ALERT_SETTINGS.positionDropPlaces))
     .filter((r) => kindAllowed(r.kind, r.rule ? r.rule.enabled : null, switchesBySite.get(r.siteId) ?? defaults))
     .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, kind: r.kind, dedupKey: r.dedupKey, subject: r.subject, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));

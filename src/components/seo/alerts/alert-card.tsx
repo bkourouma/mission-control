@@ -46,7 +46,13 @@ export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detai
     <div id={id} className="mt-3 min-w-0 space-y-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
       {(ba || currentText) && (
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1" aria-label="Avant et après">
-          {ba && (
+          {ba && ba.before === ba.after && (
+            <>
+              <span className="text-xs text-muted-foreground">Inchangé</span>
+              <span className="font-medium tabular-nums">{ba.after}</span>
+            </>
+          )}
+          {ba && ba.before !== ba.after && (
             <>
               <span className="text-xs text-muted-foreground">Avant</span>
               <span className="font-medium tabular-nums">{ba.before}</span>

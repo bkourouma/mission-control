@@ -94,6 +94,26 @@ describe("niveau de départ", () => {
   });
 });
 
+describe("baisse par étapes", () => {
+  it("se juge contre le niveau tenu à son début : 8, 8, 12, 40, 41", () => {
+    const run = last(serie(8, 8, 12, 40, 41))!;
+    expect(run).toMatchObject({ base: { position: 8, weekStart: WEEKS[1] }, baseSeen: "yes", baseHeld: true, confirmation: { week: WEEKS[4] } });
+    expect(run.lows.map((l) => lossOf(run, l))).toEqual([32, 33]);
+    expect(heldTwice(run, () => true)).toBe(true);
+  });
+
+  it("un relevé isolé ne fait pas un niveau : ni pic d'une semaine, ni simples variations", () => {
+    for (const list of [[8, 8, 12, 12], [14, 5, 9, 12, 12], [8, 5, 9, 12, 12], [43, 3, 41, 44, 45]] as R[][]) expect(last(serie(...list))?.confirmation ?? null).toBeNull();
+  });
+
+  it("après une baisse terminée, une nouvelle doit partir aussi du niveau retrouvé", () => {
+    expect(runs(serie(3, 3, 25, 25, 7, 7)).length).toBe(1);
+    const suite = (...list: number[]) => runs([...serie(3, 3, 25, 25, 7, 7), ...list.map((position, i) => ({ weekStart: ["2026-11-30", "2026-12-07"][i]!, position, depthRead: 100 }))]);
+    expect(suite(9, 9)).toHaveLength(1); // 9 contre 7 : rien de nouveau, même si 3 était tenu il y a un mois
+    expect(suite(13, 13)).toMatchObject([{ ended: true }, { base: { position: 7 }, confirmation: { proof: "two_readings" } }]);
+  });
+});
+
 describe("disparition", () => {
   it("deux absences sûres de suite, comparées au meilleur niveau tenu, même hors du top 10 au moment de disparaître", () => {
     const run = last(serie(1, 1, 56, 54, null, null))!;

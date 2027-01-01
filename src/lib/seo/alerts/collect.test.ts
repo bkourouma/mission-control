@@ -456,6 +456,36 @@ describe("collectSeoAlerts : alertes de position « à surveiller »", () => {
     expect((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("OPEN");
   });
 
+  it("jamais envoyée : elle part même des semaines après, critique et chute groupée comprises, mais jamais si elle date d'avant l'activation", async () => {
+    const site = await seedSite(t);
+    const vieux = new Date(NOW.getTime() - 30 * 86_400_000);
+    const keys = async (enabledSince: Date) => (await collect({ ...settings, enabledSince }, { now: NOW, since: hoursAgo(12), appUrl: APP })).map((p) => p.key).sort();
+    const list = [await drop(site.id, { firstSeenAt: vieux }), await drop(site.id, { firstSeenAt: vieux, severity: "critical" }), await drop(site.id, { firstSeenAt: vieux, kind: "position_drop_batch" })];
+    await alert(site.id, { firstSeenAt: vieux }); // les autres types gardent leur fenêtre de 12 h
+    expect(await keys(new Date(vieux.getTime() - 1))).toEqual(list.map((a) => a.dedupKey).sort());
+    expect(await keys(new Date(vieux.getTime() + 1))).toEqual([]); // créée pendant une coupure volontaire
+  });
+
+  it("déjà annoncée il y a longtemps, seule ou dans un message groupé : ne repart jamais, même journal effacé", async () => {
+    const site = await seedSite(t);
+    const vieux = new Date(NOW.getTime() - 30 * 86_400_000);
+    const seule = await drop(site.id, { firstSeenAt: vieux });
+    const groupe = [await drop(site.id, { firstSeenAt: vieux }), await drop(site.id, { firstSeenAt: vieux })];
+    // Le moteur s'est arrêté juste après l'envoi : rien n'a été noté sur les alertes.
+    await log(seule.dedupKey, "SENT", { updatedAt: new Date(vieux.getTime() + 3_600_000) });
+    await log(overflowKey(groupe.map((a) => a.id)), "SENT", { updatedAt: new Date(vieux.getTime() + 3_600_000) });
+    const moteur = () => collect({ ...settings, enabledSince: new Date(vieux.getTime() - 1) }, { now: NOW, since: hoursAgo(12), appUrl: APP });
+    expect(await moteur()).toEqual([]);
+    await t.db.prisma.alertLog.deleteMany();
+    expect(await moteur()).toEqual([]);
+  });
+
+  it("position inchangée (cannibalisation) : aucune variation affichée", async () => {
+    const site = await seedSite(t);
+    await alert(site.id, { kind: "cannibalisation", severity: "critical", detail: JSON.stringify({ before: 12, after: 12, unit: "place" }) });
+    expect((await run())[0].text).not.toMatch(/→|12/);
+  });
+
   it("échec d'envoi après 3 essais : elle ne repart pas pendant toute son attente", async () => {
     const site = await seedSite(t);
     const a = await drop(site.id);

@@ -6,6 +6,8 @@
  * donc UNE suite, quel que soit le nombre de semaines qu'elle dure : c'est ce qui évite deux alertes pour la même chute et permet
  * d'aggraver l'alerte existante.
  *
+ * Une baisse par étapes (8, 12, puis 40) se juge contre le niveau tenu à son début (8), pas contre le relevé précédent.
+ *
  * Un relevé a trois lectures possibles par rapport à la base (`stateOf`) :
  *  - « low » : perte prouvée, y compris par la borne basse d'une page de résultats lue en partie (5e, puis absent des 18 premiers
  *    résultats = au moins 14 places perdues) ;
@@ -146,6 +148,22 @@ function heldLevel(solid: readonly RankReading[]): RankReading | null {
   return best?.reading ?? null;
 }
 
+/**
+ * Niveau tenu au début d'une baisse par étapes (8, 8, 12, 40) : le meilleur niveau du top 10 que deux relevés sûrs de suite ont tenu dans
+ * les 28 jours d'avant `low`. On rend le moins bon des deux relevés : un pic d'une semaine ne fait pas un niveau.
+ */
+function slideStart(solid: readonly RankReading[], low: RankReading): RankReading | null {
+  let best: RankReading | null = null;
+  for (let i = 1; i < solid.length; i++) {
+    const [a, b] = [solid[i - 1]!, solid[i]!];
+    if (!inTop(a.position, 10) || !inTop(b.position, 10)) continue;
+    if (weekGapDays(a.weekStart, b.weekStart) > MAX_WEEK_GAP_DAYS || weekGapDays(b.weekStart, low.weekStart) > MAX_BASE_GAP_DAYS) continue;
+    const level = a.position! > b.position! ? a : b;
+    if (!best || level.position! <= best.position!) best = level;
+  }
+  return best;
+}
+
 const isSolidAbsence = (r: RankReading): boolean => r.position === null && isSolidReading(r);
 
 /** Relevé de l'autre appareil la semaine de `low`, s'il a lui-même baissé depuis une base comparable. */
@@ -166,9 +184,12 @@ export function declineRuns(history: readonly RankReading[], other: readonly Ran
   const solid: RankReading[] = [];
   /**
    * `before` : relevés sûrs d'avant le départ (null : la suite n'est suivie que pour une disparition). `level` : meilleur niveau tenu.
-   * `normals` : relevés sûrs revenus au niveau de départ depuis le dernier relevé bas.
+   * `slide` : pour une baisse par étapes, dernier relevé sûr d'avant le premier relevé bas (null sinon). `normals` : relevés sûrs revenus au niveau de
+   * départ depuis le dernier relevé bas.
    */
-  let open: { run: DeclineRun; before: RankReading[] | null; level: RankReading | null; normals: number } | null = null;
+  let open: { run: DeclineRun; before: RankReading[] | null; level: RankReading | null; slide: RankReading | null; normals: number } | null = null;
+  /** Niveau retrouvé à la fin d'une baisse confirmée : une nouvelle baisse doit partir de là aussi. */
+  let settled: RankReading | null = null;
 
   const add = (o: NonNullable<typeof open>, low: RankReading): void => {
     const { run } = o;
@@ -180,7 +201,7 @@ export function declineRuns(history: readonly RankReading[], other: readonly Ran
     const consecutive = previous !== undefined && weekGapDays(previous.weekStart, low.weekStart) <= MAX_WEEK_GAP_DAYS;
     // Disparition : deux absences sûres de suite suffisent, comparées au meilleur niveau tenu.
     const vanished = consecutive && isSolidAbsence(previous) && isSolidAbsence(low);
-    let seen = o.before ? corroborationOf(run.base, o.before, run.lows, declined) : "no";
+    let seen: DeclineRun["baseSeen"] = o.slide ? (weekGapDays(o.slide.weekStart, run.lows[0]!.weekStart) <= MAX_WEEK_GAP_DAYS ? "yes" : "unknown") : o.before ? corroborationOf(run.base, o.before, run.lows, declined) : "no";
     if (vanished && seen !== "yes" && run.baseSeen !== "yes" && o.level && declined(o.level.position, null)) {
       run.base = o.level;
       seen = inTop(o.level.position, 10) ? "yes" : "unknown";
@@ -209,16 +230,24 @@ export function declineRuns(history: readonly RankReading[], other: readonly Ran
       if (state === "low") add(open, r);
       if (state === "normal" && (++open.normals >= HYSTERESIS_RECOVERY_READINGS || !open.run.confirmation)) {
         open.run.ended = true;
+        if (open.run.confirmation) settled = r;
         open = null;
       }
     } else {
       const last = solid.at(-1);
       const level = heldLevel(solid);
-      const fromTop10 = last && inTop(last.position, 10) && weekGapDays(last.weekStart, r.weekStart) <= MAX_BASE_GAP_DAYS && stateOf(last.position, r, declined) === "low";
-      const vanishing = last && last.position !== null && level && isSolidAbsence(r) && declined(level.position, null);
-      if (fromTop10 || vanishing) {
-        const run: DeclineRun = { base: fromTop10 ? last : level!, lows: [], twins: [], proofs: [], baseSeen: "no", baseHeld: false, confirmation: null, latest: null, ended: false };
-        open = { run, before: fromTop10 ? solid.slice(0, -1) : null, level, normals: 0 };
+      // Départ : le dernier relevé sûr, ou le niveau tenu avant lui s'il était meilleur (baisse par étapes).
+      const recent = last && weekGapDays(last.weekStart, r.weekStart) <= MAX_BASE_GAP_DAYS ? last : null;
+      const isLow = (base: RankReading): boolean => stateOf(base.position, r, declined) === "low";
+      const held = recent && slideStart(solid, r);
+      const reached = !held || !settled || held.weekStart >= settled.weekStart || isLow(settled);
+      const slide = held && reached && held.position! < at100(recent.position) && isLow(held) ? held : null;
+      const fromTop10 = recent && inTop(recent.position, 10) && isLow(recent) ? recent : null;
+      const vanishing = last && last.position !== null && level && isSolidAbsence(r) && declined(level.position, null) ? level : null;
+      const base = slide ?? fromTop10 ?? vanishing;
+      if (base) {
+        const run: DeclineRun = { base, lows: [], twins: [], proofs: [], baseSeen: "no", baseHeld: slide !== null, confirmation: null, latest: null, ended: false };
+        open = { run, before: !slide && fromTop10 ? solid.slice(0, -1) : null, level, slide: slide && recent, normals: 0 };
         add(open, r);
         runs.push(run);
       }

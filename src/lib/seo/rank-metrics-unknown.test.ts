@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeDomainMetrics } from "@/lib/seo/competitors-rank";
 import { positionNoteOf } from "@/lib/seo/rank-metrics-core";
 import { buildLandscapeView, buildOverviewView, buildPagesView } from "@/lib/seo/rank-metrics";
 import { rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
@@ -85,5 +86,21 @@ describe("résumé du Paysage avec un mot-clé non mesuré", () => {
     const text = buildLandscapeView(truncated).summary.join(" ");
     expect(text).toContain("de son mot-clé mesuré");
     expect(text).not.toContain("mot-clé suivi");
+  });
+});
+
+describe("trafic estimé sans aucune donnée de demande", () => {
+  const sans = makeDataset({ keywords: [{ id: "a" }, { id: "b" }], points: POINTS });
+
+  it("Paysage, Vue d'ensemble et Pages : absent, jamais 0", () => {
+    expect(buildLandscapeView(sans).estimatedTraffic.value).toBeNull();
+    expect(buildOverviewView(sans, new Map(), { proposals: [] }).series.map((w) => w.estimatedTraffic)).toEqual([null, null]);
+    expect(buildPagesView(sans).pages.map((p) => p.estimatedTraffic)).toEqual([null]);
+  });
+
+  it("concurrents : absent sans volume, 0 avec un volume connu et aucun classement", () => {
+    const m = (volume: number | null) => computeDomainMetrics([{ volume } as never], { volumeWeighted: false } as never, () => null);
+    expect(m(null).estimatedTraffic).toBeNull();
+    expect(m(100).estimatedTraffic).toBe(0);
   });
 });

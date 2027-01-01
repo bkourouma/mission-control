@@ -77,8 +77,8 @@ export interface DomainMetrics {
   visibilityPct: number;
   /** Position moyenne des seuls mots-clés classés (`RANKED_AVERAGE_DEFINITION`) ; null si aucun n'est classé (`ranked === 0`). */
   averagePosition: number | null;
-  /** Visites mensuelles estimées : somme des volumes × CTR de la position. */
-  estimatedTraffic: number;
+  /** Visites mensuelles estimées : somme des volumes × CTR de la position ; null si aucun volume n'est connu. */
+  estimatedTraffic: number | null;
   top3: number;
   top10: number;
   /** Mots-clés où le domaine est classé dans le top 100. */

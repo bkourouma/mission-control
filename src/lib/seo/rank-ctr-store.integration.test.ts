@@ -271,7 +271,7 @@ describe("écrans Positions : trafic estimé sans volume", () => {
     const legacy = buildLandscapeView(await q.loadRankDataset(ctx));
     expect(view.visibility).toEqual(legacy.visibility);
     expect(view.estimatedTraffic).toEqual(legacy.estimatedTraffic);
-    expect(view.estimatedTraffic.value).toBe(0);
+    expect(view.estimatedTraffic.value).toBeNull();
     expect(view.ctrCurve).toEqual({ source: "standard", device: null, sampleImpressions: 0, computedAt: null });
     expect(view.demandCoverage).toEqual({ keywords: 6, withVolume: 0, fromImpressions: 0, withoutDemand: 6 });
   });

@@ -146,6 +146,7 @@ export function computeIndicators(rows: readonly IndicatorInput[], ctrOf: CtrFn 
   let weightSum = 0;
   let weightedCtr = 0;
   let traffic = 0;
+  let hasDemand = false;
   let positionSum = 0;
   let ranked = 0;
   let top3 = 0;
@@ -155,7 +156,10 @@ export function computeIndicators(rows: readonly IndicatorInput[], ctrOf: CtrFn 
     weightSum += weights[i];
     weightedCtr += weights[i] * ctr;
     const demand = demandOf(row.volume, row.demand);
-    if (demand !== null) traffic += demand * ctr;
+    if (demand !== null) {
+      traffic += demand * ctr;
+      hasDemand = true;
+    }
     positionSum += row.position ?? NOT_RANKED_POSITION;
     if (row.position !== null) {
       ranked++;
@@ -166,7 +170,8 @@ export function computeIndicators(rows: readonly IndicatorInput[], ctrOf: CtrFn 
   return {
     checked,
     visibilityPct: round1((weightedCtr / weightSum) * 100),
-    estimatedTraffic: Math.round(traffic),
+    // Aucune demande connue : le trafic n'est pas estimable (jamais un 0 inventé).
+    estimatedTraffic: hasDemand ? Math.round(traffic) : null,
     averagePosition: round1(positionSum / checked),
     observedAveragePosition: rankedAverage(rows.map((r) => r.position)).value,
     unrankedCount: checked - ranked,
@@ -424,7 +429,7 @@ export function computeVariation(idx: RankIndex, endWeek: IsoDay | null, days: 7
   const n = computeIndicators(now, ctrOf);
   const p = computeIndicators(before, ctrOf);
   out.visibilityPoints = round1((n.visibilityPct ?? 0) - (p.visibilityPct ?? 0));
-  out.trafficChange = (n.estimatedTraffic ?? 0) - (p.estimatedTraffic ?? 0);
+  out.trafficChange = n.estimatedTraffic === null || p.estimatedTraffic === null ? null : n.estimatedTraffic - p.estimatedTraffic;
   // Moyennes des seuls mots-clés CLASSÉS (même définition que la courbe) ; null si l'une des deux est inconnue.
   const nowAvg = n.observedAveragePosition ?? null;
   const beforeAvg = p.observedAveragePosition ?? null;

@@ -243,6 +243,11 @@ export function absoluteDateLabel(iso: string): string {
 /** Date lisible d'une semaine ISO (AAAA-MM-JJ), ex. « 12 octobre 2026 ». */
 export const weekDateLabel = weekLabel;
 
+/** Anciens textes enregistrés (« semaine du 2026-12-21 ») : date mise en français à l'affichage, la donnée n'est pas modifiée. */
+export function readableWeeks(text: string): string {
+  return text.replace(/(semaine du )(\d{4}-\d{2}-\d{2})/gi, (_, prefix: string, iso: string) => prefix + weekLabel(iso));
+}
+
 // ─────────────────────────────────────────────────────────────
 // Avant / après
 // ─────────────────────────────────────────────────────────────

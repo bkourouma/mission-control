@@ -63,7 +63,7 @@ function Release({ siteId, release, readOnly }: { siteId: string; release: Relea
             release.title
           )}
         </h3>
-        <p className="mt-0.5 text-xs break-all text-muted-foreground">
+        <p className="mt-0.5 text-xs break-words text-muted-foreground">
           Mise en ligne le <time dateTime={release.releasedAt}>{releaseDateLabel(release.releasedAt)}</time>
           {release.pages.length > 0 ? ` · ${release.pages.length > 1 ? "Pages" : "Page"} : ${release.pages.join(", ")}` : ""}
         </p>

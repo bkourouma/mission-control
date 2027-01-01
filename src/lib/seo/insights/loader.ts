@@ -121,7 +121,7 @@ export async function loadKeywordExits(siteId: string): Promise<KeywordExit[]> {
     if (measureCheck(p) === "unknown") continue;
     if (seen.has(p.query)) continue;
     seen.add(p.query);
-    out.push({ query: p.query, previousPosition: p.previousPosition, position: p.position });
+    out.push({ query: p.query, previousPosition: p.previousPosition, position: p.position, device: p.device });
   }
   return out;
 }

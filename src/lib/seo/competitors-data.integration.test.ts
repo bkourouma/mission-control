@@ -262,7 +262,7 @@ describe("loadComparison", () => {
     expect(r.rows[0].previous).toBeNull();
     // Sans volume : tous pèsent 1 ; position 1 partout = 30 %. Concurrent absent : zéro, position moyenne null, pas d'erreur.
     expect(r.rows[0].current?.visibilityPct).toBeCloseTo(30, 2);
-    expect(r.rows[1].current).toMatchObject({ visibilityPct: 0, averagePosition: null, estimatedTraffic: 0, ranked: 0, keywords: 1 });
+    expect(r.rows[1].current).toMatchObject({ visibilityPct: 0, averagePosition: null, estimatedTraffic: null, ranked: 0, keywords: 1 });
     expect(r.series[1].points).toEqual([{ week: W4, value: 0 }]);
 
     const vide = await addSite("Rien", "rien.com", [{ domain: "x.com", createdAt: "2026-09-01T00:00:00Z" }]);

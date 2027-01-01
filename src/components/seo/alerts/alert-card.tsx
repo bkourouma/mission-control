@@ -16,6 +16,7 @@ import {
   currentDetailText,
   formatDetailValue,
   hasDetail,
+  readableWeeks,
   relativeDateLabel,
   tasksLink,
   weekDateLabel,
@@ -131,7 +132,7 @@ export function AlertDetailView({ alert, id }: { alert: Pick<SeoAlertDto, "detai
           </table>
         </div>
       )}
-      {d.note && <p className="break-words text-muted-foreground">{d.note}</p>}
+      {d.note && <p className="break-words text-muted-foreground">{readableWeeks(d.note)}</p>}
     </div>
   );
 }
@@ -194,8 +195,8 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
         {alert.autoResolved && alert.status === "RESOLVED" && <span className="text-muted-foreground">Résolue automatiquement</span>}
         {resolvedCause && <span className="basis-full text-muted-foreground">{resolvedCause}</span>}
       </div>
-      <h3 id={titleId} className="mt-2 break-words text-base font-semibold leading-snug">{alert.title}</h3>
-      <p className="mt-1 break-words text-sm text-muted-foreground">{alert.subject}</p>
+      <h3 id={titleId} className="mt-2 break-words text-base font-semibold leading-snug">{readableWeeks(alert.title)}</h3>
+      <p className="mt-1 break-words text-sm text-muted-foreground">{readableWeeks(alert.subject)}</p>
       <p className="mt-1 text-xs text-muted-foreground">
         Apparue <time dateTime={alert.firstSeenAt}>{relativeDateLabel(alert.firstSeenAt, now)}</time> · {absoluteDateLabel(alert.firstSeenAt)}
         {alert.lastSeenAt !== alert.firstSeenAt && (
@@ -266,7 +267,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
 
       <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:flex-wrap sm:items-center">
         {alertActions(alert.status).map((a) => (
-          <Button key={a.target} type="button" size="sm" variant={a.primary ? "default" : "secondary"} disabled={pending} aria-label={`${a.label} : ${alert.title}`} onClick={() => onChangeStatus(alert, a.target)}>
+          <Button key={a.target} type="button" size="sm" variant={a.primary ? "default" : "secondary"} disabled={pending} aria-label={`${a.label} : ${readableWeeks(alert.title)}`} onClick={() => onChangeStatus(alert, a.target)}>
             {a.label}
           </Button>
         ))}
@@ -281,7 +282,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
             </Link>
           </p>
         ) : (
-          <Button type="button" size="sm" variant="outline" disabled={task === "creating"} aria-label={`Créer une tâche : ${alert.title}`} onClick={createTask}>
+          <Button type="button" size="sm" variant="outline" disabled={task === "creating"} aria-label={`Créer une tâche : ${readableWeeks(alert.title)}`} onClick={createTask}>
             {task === "creating" ? "Création…" : "Créer une tâche"}
           </Button>
         )}

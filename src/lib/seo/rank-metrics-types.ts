@@ -483,7 +483,7 @@ export interface LandingPage {
   url: string;
   keywords: number;
   averagePosition: number;
-  estimatedTraffic: number;
+  estimatedTraffic: number | null;
   top3: number;
   /** Meilleur mot-clé de la page (position la plus haute, puis volume). */
   bestKeyword: { query: string; position: number };
@@ -670,7 +670,7 @@ export interface PageRow {
   url: string;
   keywords: PageKeyword[];
   averagePosition: number;
-  estimatedTraffic: number;
+  estimatedTraffic: number | null;
   top3: number;
   top10: number;
 }

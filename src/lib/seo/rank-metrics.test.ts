@@ -76,7 +76,7 @@ describe("computeIndicators", () => {
     expect(r.visibilityPct).toBe(Math.round(((100 * 0.3 + 300 * 0.3) / 600) * 1000) / 10);
   });
 
-  it("aucun volume connu : tous les poids valent 1, trafic 0", () => {
+  it("aucun volume connu : tous les poids valent 1, trafic inconnu", () => {
     const rows = [
       { position: 1, volume: null },
       { position: null, volume: null },
@@ -84,7 +84,7 @@ describe("computeIndicators", () => {
     expect(keywordWeights(rows)).toEqual([1, 1]);
     const r = computeIndicators(rows);
     expect(r.visibilityPct).toBe(15);
-    expect(r.estimatedTraffic).toBe(0);
+    expect(r.estimatedTraffic).toBeNull();
   });
 
   it("volume 0 = poids 0 ; si tous les poids sont 0, repli sur des poids de 1", () => {
@@ -185,7 +185,7 @@ describe("buildLandscapeView", () => {
     expect(view.landingPages.map((p) => [p.url, p.keywords, p.estimatedTraffic])).toEqual([
       [A, 1, 150],
       ["https://exemple.com/blog/x", 1, 15],
-      ["https://exemple.com/c", 1, 0],
+      ["https://exemple.com/c", 1, null],
     ]);
     expect(view.landingPages[0]).toMatchObject({ averagePosition: 2, top3: 1, bestKeyword: { query: "a", position: 2 } });
   });
@@ -300,7 +300,7 @@ describe("buildPagesView", () => {
     expect(v.pages.map((p) => [p.url, p.estimatedTraffic])).toEqual([
       [A, 150],
       ["https://exemple.com/blog/x", 15],
-      ["https://exemple.com/c", 0],
+      ["https://exemple.com/c", null],
     ]);
     expect(v.pages[0].keywords[0]).toMatchObject({ keywordId: "a", position: 2, places: 1, isTarget: true });
     expect(Object.fromEntries(v.targets.map((t) => [t.keywordId, t.state]))).toEqual({ a: "match", b: "mismatch", c: "no-target", d: "unranked" });

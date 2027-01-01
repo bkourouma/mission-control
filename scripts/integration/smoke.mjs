@@ -1,6 +1,7 @@
 /**
  * Test de fumée SEO d'un site servi en local : sonde quelques pages, robots.txt et sitemap.xml,
- * relève les anomalies (titre, description, H1, canonical, noindex, statut HTTP) et compare deux relevés
+ * relève les anomalies (titre, description, H1, canonical, noindex meta + X-Robots-Tag, présence
+ * dans le sitemap, liens internes sortants, hreflang, statut HTTP) et compare deux relevés
  * (référence vs branche d'intégration).
  *
  * Garde-fou : l'outil ne sonde QUE la boucle locale (127.0.0.1, localhost, [::1]) — jamais un site distant.
@@ -10,9 +11,36 @@
 /** Seuils de longueur (en caractères) en dessous / au-dessus desquels on signale un avertissement. */
 export const LIMITS = { titleMin: 20, titleMax: 60, descMin: 70, descMax: 160 };
 
+export const MAX_INTERNAL_LINKS_PER_PAGE = 50;
+export const MAX_HREFLANG_TARGETS = 10;
+
 const MAX_PAGES = 20;
 const MAX_REDIRECTS = 3;
+const PROBE_CONCURRENCY = 4;
+const MAX_SITEMAP_CHILDREN = 20;
+const MAX_SITEMAP_DEPTH = 3;
+const MAX_SITEMAP_URLS = 50_000;
+const DEFAULT_SITEMAP_EXCLUDED_PATHS = new Set(["/404", "/404.html"]);
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** Directives X-Robots-Tag prenant une valeur après « : » (à ne pas confondre avec un nom de robot). */
+const HEADER_DIRECTIVES_WITH_VALUE = new Set([
+  "unavailable_after",
+  "max-snippet",
+  "max-image-preview",
+  "max-video-preview",
+]);
+
+/** Codes de langue ISO 639-1 (aligné sur checks-logic-pages-b.ts). */
+const ISO_639_1 = new Set(
+  (
+    "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo es et eu " +
+    "fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn " +
+    "ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om or os " +
+    "pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw " +
+    "ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu"
+  ).split(" "),
+);
 
 // ---------------------------------------------------------------------------------------------
 // Analyse HTML (pure)
@@ -97,12 +125,23 @@ export function analyzeHtml(html) {
   while ((h1 = h1Re.exec(source)) !== null) h1Texts.push(cleanText(h1[2].replace(/<[^>]*>/g, " ")));
 
   let canonical = null;
+  const hreflangs = [];
   for (const link of findTags(source, "link")) {
-    const rels = (link.rel ?? "").toLowerCase().split(/\s+/);
-    if (rels.includes("canonical") && link.href !== undefined && link.href.trim() !== "") {
+    const rels = (link.rel ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    if (canonical === null && rels.includes("canonical") && link.href !== undefined && link.href.trim() !== "") {
       canonical = link.href.trim();
-      break;
     }
+    if (rels.includes("alternate") && link.hreflang !== undefined && link.hreflang.trim() !== "") {
+      hreflangs.push({ lang: link.hreflang.trim(), href: (link.href ?? "").trim() });
+    }
+  }
+
+  const links = [];
+  for (const anchor of findTags(source, "a")) {
+    const rawHref = (anchor.href ?? "").trim();
+    if (!rawHref || rawHref.startsWith("#")) continue;
+    if (/^(?:mailto|tel|javascript|data|blob):/i.test(rawHref)) continue;
+    links.push(rawHref);
   }
 
   const htmlTag = findTags(source, "html")[0];
@@ -119,6 +158,8 @@ export function analyzeHtml(html) {
     robotsMeta: robotsMetaTag ? robotsMetaTag.content.trim() : null,
     noindex: noindexIn(robotsMetaTag) || noindexIn(googlebotTag),
     lang,
+    links,
+    hreflangs,
   };
 }
 
@@ -126,28 +167,85 @@ export function analyzeHtml(html) {
 // Évaluation d'une page (pure)
 // ---------------------------------------------------------------------------------------------
 
+function normalizeHost(hostname) {
+  return String(hostname ?? "").trim().toLowerCase().replace(/^www\./, "");
+}
+
+function normalizePathKey(pathname, search = "") {
+  let cleanPath = String(pathname ?? "/").replace(/\/index\.html?$/i, "/");
+  cleanPath = cleanPath.replace(/\/+$/, "") || "/";
+  return `${cleanPath}${search ?? ""}`;
+}
+
 function isAbsoluteHttpUrl(value) {
   try {
     const url = new URL(value);
-    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "";
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname !== "" && !url.username && !url.password;
   } catch {
     return false;
   }
 }
 
+/** Vérifie si l'en-tête HTTP X-Robots-Tag contient une directive noindex/none applicable à Googlebot ou globale. */
+export function hasXRobotsNoindex(rawHeader) {
+  if (!rawHeader) return false;
+  const value = String(rawHeader).trim().toLowerCase();
+  if (!value) return false;
+  let applies = true;
+  for (const part of value.split(",")) {
+    let directive = part.trim();
+    const m = /^([a-z0-9_-]+)\s*:\s*(.*)$/.exec(directive);
+    if (m && !HEADER_DIRECTIVES_WITH_VALUE.has(m[1])) {
+      applies = m[1] === "googlebot" || m[1] === "mission-control-audit" || m[1] === "missioncontrolaudit";
+      directive = m[2].trim();
+    }
+    if (applies && directive) {
+      const tokens = directive.split(/[\s;]+/).filter(Boolean);
+      if (tokens.some((token) => token === "noindex" || token === "none")) return true;
+    }
+  }
+  return false;
+}
+
+/** Code hreflang valide : « x-default », ou langue ISO 639-1 [+ script 4 lettres] [+ région 2 lettres ou UN M.49 à 3 chiffres]. */
+export function isValidHreflangCode(code) {
+  const c = String(code ?? "").trim().toLowerCase();
+  if (c === "x-default") return true;
+  const m = /^([a-z]{2})(?:-([a-z]{4}))?(?:-([a-z]{2}|[0-9]{3}))?$/.exec(c);
+  return Boolean(m && ISO_639_1.has(m[1]));
+}
+
+function isAllowedCanonicalOrigin(urlString, allowedOrigins, allowedHosts) {
+  if (!allowedOrigins && !allowedHosts) return true;
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return false;
+  }
+  if (allowedOrigins && allowedOrigins.has(parsed.origin)) return true;
+  if (allowedHosts && allowedHosts.has(normalizeHost(parsed.hostname))) return true;
+  return false;
+}
+
 /**
  * Transforme le relevé d'une page en anomalies. Si la page n'a pas répondu 200 (ou a échoué),
  * seule l'anomalie réseau / statut est renvoyée.
- * @param {{ path: string, status?: number|null, analysis?: object|null, error?: string|null }} page
+ * @param {{ path: string, status?: number|null, analysis?: object|null, error?: string|null, xRobotsTag?: string|null, allowedOrigins?: Set<string>|null, allowedHosts?: Set<string>|null }} page
  */
-export function evaluatePage({ path, status, analysis, error }) {
+export function evaluatePage({ path, status, analysis, error, xRobotsTag = null, allowedOrigins = null, allowedHosts = null }) {
   const issue = (code, level, message) => ({ path, code, level, message });
 
   if (error) return [issue("fetch_error", "error", `Page injoignable : ${error}.`)];
   if (status !== 200) return [issue("http_status", "error", `Statut HTTP ${status ?? "inconnu"} au lieu de 200.`)];
-  if (!analysis) return [];
 
   const issues = [];
+
+  if (hasXRobotsNoindex(xRobotsTag)) {
+    issues.push(issue("noindex_header", "error", "La page est en noindex (en-tête HTTP X-Robots-Tag)."));
+  }
+
+  if (!analysis) return issues;
 
   if (!analysis.title) issues.push(issue("title_missing", "error", "Balise <title> absente ou vide."));
   else if (analysis.titleLength < LIMITS.titleMin || analysis.titleLength > LIMITS.titleMax) {
@@ -174,12 +272,62 @@ export function evaluatePage({ path, status, analysis, error }) {
   if (analysis.h1Count === 0) issues.push(issue("h1_missing", "error", "Aucun titre H1."));
   else if (analysis.h1Count > 1) issues.push(issue("h1_multiple", "error", `${analysis.h1Count} titres H1 (un seul attendu).`));
 
-  if (!analysis.canonical) issues.push(issue("canonical_missing", "warn", "Lien canonical absent."));
+  if (!analysis.canonical) issues.push(issue("canonical_missing", "error", "Lien canonical absent."));
   else if (!isAbsoluteHttpUrl(analysis.canonical)) {
-    issues.push(issue("canonical_invalid", "warn", `Canonical « ${analysis.canonical} » : une URL absolue http(s) est attendue.`));
+    issues.push(issue("canonical_invalid", "error", `Canonical « ${analysis.canonical} » : une URL absolue http(s) est attendue.`));
+  } else if (!isAllowedCanonicalOrigin(analysis.canonical, allowedOrigins, allowedHosts)) {
+    issues.push(issue("canonical_out_of_origin", "error", `Canonical hors origine : « ${analysis.canonical} ».`));
   }
 
   if (analysis.noindex) issues.push(issue("noindex", "error", "La page est en noindex (meta robots ou googlebot)."));
+
+  // Validation statique des balises hreflang (codes langue/région, doublons, URLs valides)
+  const hreflangs = Array.isArray(analysis.hreflangs) ? analysis.hreflangs : [];
+  if (hreflangs.length > 0) {
+    const invalidCodes = [];
+    const seenCodes = new Set();
+    const duplicateCodes = new Set();
+    const invalidUrls = [];
+    for (const entry of hreflangs) {
+      const code = String(entry?.lang ?? "").trim();
+      const normalized = code.toLowerCase();
+      if (!isValidHreflangCode(code)) invalidCodes.push(code || "(vide)");
+      if (seenCodes.has(normalized)) duplicateCodes.add(normalized);
+      else seenCodes.add(normalized);
+      const rawHref = String(entry?.href ?? "").trim();
+      const isRootRelative = rawHref.startsWith("/") && !rawHref.startsWith("//");
+      if (!rawHref || (!isRootRelative && !isAbsoluteHttpUrl(rawHref))) {
+        invalidUrls.push(rawHref || "(vide)");
+      }
+    }
+    if (invalidCodes.length > 0) {
+      issues.push(
+        issue(
+          "hreflang_invalid_code",
+          "error",
+          `Code(s) hreflang invalide(s) : ${invalidCodes.slice(0, 5).join(", ")}.`,
+        ),
+      );
+    }
+    if (duplicateCodes.size > 0) {
+      issues.push(
+        issue(
+          "hreflang_duplicate",
+          "error",
+          `Code(s) hreflang en double : ${[...duplicateCodes].slice(0, 5).join(", ")}.`,
+        ),
+      );
+    }
+    if (invalidUrls.length > 0) {
+      issues.push(
+        issue(
+          "hreflang_invalid_url",
+          "error",
+          `URL(s) hreflang invalide(s) : ${invalidUrls.slice(0, 5).join(", ")}.`,
+        ),
+      );
+    }
+  }
 
   return issues;
 }
@@ -230,9 +378,9 @@ async function readBody(res, maxBytes) {
  * Télécharge une page de la boucle locale. Ne lève jamais (sauf baseUrl non local) : l'échec est dans `error`.
  * Les redirections sont suivies à la main (3 au plus), seulement vers la même origine.
  */
-export async function fetchPage(baseUrl, path, { timeoutMs = 8000, maxBytes = 2_000_000, fetchImpl = fetch } = {}) {
+export async function fetchPage(baseUrl, path, { timeoutMs = 8000, maxBytes = 2_000_000, fetchImpl = fetch, method = "GET" } = {}) {
   const base = assertLoopback(baseUrl);
-  const result = { path, url: null, status: null, contentType: null, body: "", finalPath: null, error: null };
+  const result = { path, url: null, status: null, contentType: null, xRobotsTag: null, body: "", finalPath: null, error: null };
 
   let current;
   try {
@@ -248,7 +396,7 @@ export async function fetchPage(baseUrl, path, { timeoutMs = 8000, maxBytes = 2_
   try {
     for (let hops = 0; ; hops += 1) {
       const res = await fetchImpl(current.href, {
-        method: "GET",
+        method,
         redirect: "manual",
         signal: controller.signal,
         headers: { accept: "text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.5" },
@@ -256,6 +404,7 @@ export async function fetchPage(baseUrl, path, { timeoutMs = 8000, maxBytes = 2_
       result.url = current.href;
       result.status = res.status;
       result.contentType = res.headers?.get?.("content-type") ?? null;
+      result.xRobotsTag = res.headers?.get?.("x-robots-tag") ?? null;
       result.finalPath = current.pathname + current.search;
 
       if (res.status >= 300 && res.status < 400 && res.headers?.get?.("location")) {
@@ -272,7 +421,12 @@ export async function fetchPage(baseUrl, path, { timeoutMs = 8000, maxBytes = 2_
         continue;
       }
 
-      result.body = await readBody(res, maxBytes);
+      if (method === "HEAD") {
+        await res.body?.cancel?.().catch(() => {});
+        result.body = "";
+      } else {
+        result.body = await readBody(res, maxBytes);
+      }
       return result;
     }
   } catch (err) {
@@ -295,6 +449,21 @@ function normalizePage(page) {
 
 const looksLikeHtml = (page) =>
   /html/i.test(page.contentType ?? "") || (!page.contentType && /^\s*(<!doctype html|<html)/i.test(page.body));
+
+/** Exécute un travailleur asynchrone sur une liste avec une concurrence bornée. */
+async function runWithConcurrency(items, concurrency, worker) {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let cursor = 0;
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        await worker(items[idx], idx);
+      }
+    }),
+  );
+}
 
 /** Analyse le contenu de robots.txt : interdiction totale pour `*` et références Sitemap. */
 function parseRobots(body) {
@@ -321,11 +490,144 @@ function parseRobots(body) {
   return { disallowAll, sitemapRefs };
 }
 
+/** Extrait les URLs `<loc>` d'un document XML de sitemap et indique s'il s'agit d'un sitemap index. */
+function parseSitemapXml(body) {
+  const clean = String(body ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, " ");
+  const isIndex = /<\s*(?:[a-z0-9_-]+:)?sitemapindex\b/i.test(clean);
+  const locs = [];
+  for (const m of clean.matchAll(/<\s*(?:[a-z0-9_-]+:)?loc\b[^>]*>\s*([\s\S]*?)\s*<\/\s*(?:[a-z0-9_-]+:)?loc\s*>/gi)) {
+    const raw = decodeEntities(m[1]).trim();
+    if (raw !== "") locs.push(raw);
+  }
+  return { isIndex, locs };
+}
+
+/** Charge le sitemap local (et ses enfants si `<sitemapindex>`), toujours borné sur la boucle locale. */
+async function loadLocalSitemap(baseUrl, base, robotsInfo, fetchOptions) {
+  const candidates = ["/sitemap.xml"];
+  for (const ref of robotsInfo.sitemapRefs) {
+    try {
+      const url = new URL(ref, base);
+      if (url.origin === base.origin && url.pathname !== "/sitemap.xml") candidates.push(url.pathname + url.search);
+    } catch {
+      // référence illisible : ignorée
+    }
+  }
+  let rootPath = candidates[0];
+  let sitemapFetch = null;
+  for (const candidate of candidates) {
+    rootPath = candidate;
+    sitemapFetch = await fetchPage(baseUrl, candidate, fetchOptions);
+    if (!sitemapFetch.error && sitemapFetch.status === 200) break;
+  }
+
+  const sitemapOk = Boolean(sitemapFetch && !sitemapFetch.error && sitemapFetch.status === 200);
+  const sitemapIssues = [];
+  const urls = [];
+  const pathKeys = new Set();
+
+  if (!sitemapOk) {
+    sitemapIssues.push({
+      path: "/sitemap.xml",
+      code: "sitemap_missing",
+      level: "error",
+      message: sitemapFetch?.error
+        ? `sitemap.xml injoignable : ${sitemapFetch.error}.`
+        : `sitemap.xml absent (statut ${sitemapFetch?.status}).`,
+    });
+    return {
+      status: sitemapFetch?.status ?? null,
+      ok: false,
+      urlCount: 0,
+      urls,
+      pathKeys,
+      inferredSiteHost: null,
+      issues: sitemapIssues,
+    };
+  }
+
+  const visited = new Set([normalizePathKey(sitemapFetch.finalPath ?? rootPath)]);
+  const queue = [{ body: sitemapFetch.body, depth: 0 }];
+  let fetchedChildren = 0;
+
+  while (queue.length > 0 && urls.length < MAX_SITEMAP_URLS) {
+    const current = queue.shift();
+    const { isIndex, locs } = parseSitemapXml(current.body);
+    if (isIndex && current.depth < MAX_SITEMAP_DEPTH) {
+      for (const loc of locs) {
+        if (fetchedChildren >= MAX_SITEMAP_CHILDREN) break;
+        let childPath = null;
+        try {
+          const u = new URL(loc, base);
+          if (u.protocol === "http:" || u.protocol === "https:") {
+            childPath = u.pathname + u.search;
+          }
+        } catch {
+          continue;
+        }
+        if (!childPath) continue;
+        const key = normalizePathKey(childPath);
+        if (visited.has(key)) continue;
+        visited.add(key);
+        fetchedChildren += 1;
+        const childFetch = await fetchPage(baseUrl, childPath, fetchOptions);
+        if (!childFetch.error && childFetch.status === 200) {
+          queue.push({ body: childFetch.body, depth: current.depth + 1 });
+        }
+      }
+      continue;
+    }
+
+    for (const loc of locs) {
+      if (urls.length >= MAX_SITEMAP_URLS) break;
+      urls.push(loc);
+      try {
+        const u = new URL(loc, base);
+        if (u.protocol === "http:" || u.protocol === "https:") {
+          pathKeys.add(normalizePathKey(u.pathname, u.search));
+        }
+      } catch {
+        // URL de sitemap illisible : comptée dans urlCount mais sans chemin exploitable
+      }
+    }
+  }
+
+  if (urls.length === 0) {
+    sitemapIssues.push({ path: "/sitemap.xml", code: "sitemap_empty", level: "warn", message: "sitemap.xml ne contient aucune URL." });
+  }
+
+  // Origine de production déduite uniquement si toutes les URLs non-loopback du sitemap partagent un hôte unique.
+  const externalHosts = new Set();
+  for (const loc of urls) {
+    try {
+      const u = new URL(loc);
+      if ((u.protocol === "http:" || u.protocol === "https:") && u.origin !== base.origin) {
+        const host = normalizeHost(u.hostname);
+        if (host) externalHosts.add(host);
+      }
+    } catch {
+      // ignorée
+    }
+  }
+  const inferredSiteHost = externalHosts.size === 1 ? [...externalHosts][0] : null;
+
+  return {
+    status: sitemapFetch.status,
+    ok: true,
+    urlCount: urls.length,
+    urls,
+    pathKeys,
+    inferredSiteHost,
+    issues: sitemapIssues,
+  };
+}
+
 /**
- * Sonde les pages, robots.txt et sitemap.xml d'un site local.
- * @param {{ baseUrl: string, pages?: string[], timeoutMs?: number, fetchImpl?: typeof fetch }} options
+ * Sonde les pages, robots.txt et sitemap.xml d'un site local, vérifie X-Robots-Tag, canonical,
+ * présence dans le sitemap, liens internes sortants et hreflang.
+ * @param {{ baseUrl: string, pages?: string[], excludeFromSitemap?: string[], siteOrigin?: string|null, timeoutMs?: number, fetchImpl?: typeof fetch }} options
  */
-export async function runSmoke({ baseUrl, pages = ["/"], timeoutMs, fetchImpl } = {}) {
+export async function runSmoke({ baseUrl, pages = ["/"], excludeFromSitemap = [], siteOrigin = null, timeoutMs, fetchImpl } = {}) {
   const base = assertLoopback(baseUrl);
   const fetchOptions = {};
   if (timeoutMs !== undefined) fetchOptions.timeoutMs = timeoutMs;
@@ -344,17 +646,32 @@ export async function runSmoke({ baseUrl, pages = ["/"], timeoutMs, fetchImpl } 
     });
   }
 
-  const pageResults = [];
+  // 1. Téléchargement des pages demandées (cache local réutilisé pour canonical / liens / hreflang).
+  const pageCache = new Map();
+  const rawPages = [];
   for (const path of probed) {
     const fetched = await fetchPage(baseUrl, path, fetchOptions);
     const isHtml = !fetched.error && fetched.status === 200 && looksLikeHtml(fetched);
     const analysis = isHtml ? analyzeHtml(fetched.body) : null;
-    const pageIssues = evaluatePage({ path, status: fetched.status, analysis, error: fetched.error });
-    pageResults.push({ path, url: fetched.url, status: fetched.status, error: fetched.error, analysis, issues: pageIssues });
-    issues.push(...pageIssues);
+    const entry = { path, fetched, analysis };
+    rawPages.push(entry);
+    pageCache.set(normalizePathKey(path), entry);
+    if (fetched.finalPath) pageCache.set(normalizePathKey(fetched.finalPath), entry);
   }
 
-  // robots.txt
+  const getLocalPage = async (localPath) => {
+    const key = normalizePathKey(localPath);
+    if (pageCache.has(key)) return pageCache.get(key);
+    const fetched = await fetchPage(baseUrl, localPath, fetchOptions);
+    const isHtml = !fetched.error && fetched.status === 200 && looksLikeHtml(fetched);
+    const analysis = isHtml ? analyzeHtml(fetched.body) : null;
+    const entry = { path: localPath, fetched, analysis };
+    pageCache.set(key, entry);
+    if (fetched.finalPath) pageCache.set(normalizePathKey(fetched.finalPath), entry);
+    return entry;
+  };
+
+  // 2. robots.txt
   const robotsFetch = await fetchPage(baseUrl, "/robots.txt", fetchOptions);
   const robotsOk = !robotsFetch.error && robotsFetch.status === 200;
   const robotsIssues = [];
@@ -377,44 +694,241 @@ export async function runSmoke({ baseUrl, pages = ["/"], timeoutMs, fetchImpl } 
       });
     }
   }
-  issues.push(...robotsIssues);
 
-  // sitemap.xml (sinon, les références « Sitemap: » de robots.txt qui visent la même origine)
-  const candidates = ["/sitemap.xml"];
-  for (const ref of robotsInfo.sitemapRefs) {
+  // 3. sitemap.xml (y compris sitemap index local)
+  const sitemap = await loadLocalSitemap(baseUrl, base, robotsInfo, fetchOptions);
+
+  // 4. Origines autorisées pour les contrôles locaux (boucle locale + éventuelle origine de production déclarée / sitemap)
+  const allowedOrigins = new Set([base.origin]);
+  const allowedHosts = new Set();
+  if (siteOrigin) {
     try {
-      const url = new URL(ref, base);
-      if (url.origin === base.origin && url.pathname !== "/sitemap.xml") candidates.push(url.pathname + url.search);
+      const u = new URL(siteOrigin);
+      if (u.protocol === "http:" || u.protocol === "https:") {
+        allowedOrigins.add(u.origin);
+        const h = normalizeHost(u.hostname);
+        if (h) allowedHosts.add(h);
+      }
     } catch {
-      // référence illisible : ignorée
+      // siteOrigin invalide : ignorée
     }
+  } else if (sitemap.inferredSiteHost) {
+    allowedHosts.add(sitemap.inferredSiteHost);
   }
-  let sitemapFetch = null;
-  for (const candidate of candidates) {
-    sitemapFetch = await fetchPage(baseUrl, candidate, fetchOptions);
-    if (!sitemapFetch.error && sitemapFetch.status === 200) break;
+
+  const isAllowedUrlObj = (u) =>
+    (u.protocol === "http:" || u.protocol === "https:") &&
+    (allowedOrigins.has(u.origin) || (allowedHosts.size > 0 && allowedHosts.has(normalizeHost(u.hostname))));
+
+  const toLocalPath = (rawHref, currentPath) => {
+    try {
+      const resolved = new URL(rawHref, new URL(currentPath, base));
+      if (!isAllowedUrlObj(resolved)) return null;
+      return resolved.pathname + resolved.search;
+    } catch {
+      return null;
+    }
+  };
+
+  // Exclusions explicites du contrôle sitemap (ex. pages 404 attendues)
+  const excludedFromSitemap = new Set(DEFAULT_SITEMAP_EXCLUDED_PATHS);
+  for (const p of excludeFromSitemap ?? []) {
+    const norm = normalizePage(p);
+    if (norm) excludedFromSitemap.add(normalizePathKey(norm));
   }
-  const sitemapOk = !sitemapFetch.error && sitemapFetch.status === 200;
-  const sitemapIssues = [];
-  let urlCount = 0;
-  if (!sitemapOk) {
-    sitemapIssues.push({
-      path: "/sitemap.xml",
-      code: "sitemap_missing",
-      level: "error",
-      message: sitemapFetch.error
-        ? `sitemap.xml injoignable : ${sitemapFetch.error}.`
-        : `sitemap.xml absent (statut ${sitemapFetch.status}).`,
+
+  const linkProbeCache = new Map();
+  const probeLink = async (localPath) => {
+    const key = normalizePathKey(localPath);
+    if (pageCache.has(key)) {
+      const cached = pageCache.get(key).fetched;
+      return { status: cached.status, error: cached.error };
+    }
+    if (linkProbeCache.has(key)) return linkProbeCache.get(key);
+    let res = await fetchPage(baseUrl, localPath, { ...fetchOptions, method: "HEAD" });
+    if (!res.error && (res.status === 405 || res.status === 501)) {
+      res = await fetchPage(baseUrl, localPath, { ...fetchOptions, method: "GET", maxBytes: 1024 });
+    }
+    const probe = { status: res.status, error: res.error };
+    linkProbeCache.set(key, probe);
+    return probe;
+  };
+
+  // 5. Évaluation complète de chaque page sondée
+  const pageResults = [];
+  for (const { path, fetched, analysis } of rawPages) {
+    const pageIssues = evaluatePage({
+      path,
+      status: fetched.status,
+      analysis,
+      error: fetched.error,
+      xRobotsTag: fetched.xRobotsTag,
+      allowedOrigins,
+      allowedHosts,
     });
-  } else {
-    for (const m of sitemapFetch.body.matchAll(/<loc\b[^>]*>\s*([\s\S]*?)\s*<\/loc>/gi)) {
-      if (m[1].trim() !== "") urlCount += 1;
+
+    const currentPath = fetched.finalPath ?? path;
+    const currentKey = normalizePathKey(currentPath);
+    const requestedKey = normalizePathKey(path);
+
+    if (!fetched.error && fetched.status === 200) {
+      // 5a. Cible locale de la canonical (si distincte de la page courante)
+      if (analysis?.canonical && isAbsoluteHttpUrl(analysis.canonical) && isAllowedCanonicalOrigin(analysis.canonical, allowedOrigins, allowedHosts)) {
+        const canonLocal = toLocalPath(analysis.canonical, currentPath);
+        if (canonLocal && normalizePathKey(canonLocal) !== currentKey && normalizePathKey(canonLocal) !== requestedKey) {
+          const target = await getLocalPage(canonLocal);
+          if (target.fetched.error || target.fetched.status !== 200) {
+            pageIssues.push({
+              path,
+              code: "canonical_target_error",
+              level: "error",
+              message: target.fetched.error
+                ? `La cible canonical « ${canonLocal} » est injoignable (${target.fetched.error}).`
+                : `La cible canonical « ${canonLocal} » répond HTTP ${target.fetched.status} (200 attendu).`,
+            });
+          } else if (hasXRobotsNoindex(target.fetched.xRobotsTag) || target.analysis?.noindex) {
+            pageIssues.push({
+              path,
+              code: "canonical_target_noindex",
+              level: "error",
+              message: `La cible canonical « ${canonLocal} » interdit l'indexation (noindex).`,
+            });
+          }
+        }
+      }
+
+      // 5b. Présence de la page sondée dans le sitemap local
+      if (sitemap.ok && !excludedFromSitemap.has(requestedKey) && !excludedFromSitemap.has(currentKey)) {
+        if (!sitemap.pathKeys.has(requestedKey) && !sitemap.pathKeys.has(currentKey)) {
+          pageIssues.push({
+            path,
+            code: "sitemap_page_missing",
+            level: "error",
+            message: `La page « ${path} » ne figure pas dans le sitemap local.`,
+          });
+        }
+      }
+
+      // 5c. Liens internes sortants (max 50/page, concurrence bornée, HEAD avec fallback GET sur 405/501)
+      if (analysis?.links?.length > 0) {
+        const seenLinkKeys = new Set();
+        const internalLinks = [];
+        for (const rawHref of analysis.links) {
+          const localLink = toLocalPath(rawHref, currentPath);
+          if (!localLink) continue;
+          const linkKey = normalizePathKey(localLink);
+          if (linkKey === currentKey || linkKey === requestedKey) continue;
+          if (seenLinkKeys.has(linkKey)) continue;
+          seenLinkKeys.add(linkKey);
+          internalLinks.push(localLink);
+          if (internalLinks.length >= MAX_INTERNAL_LINKS_PER_PAGE) break;
+        }
+        const brokenLinks = [];
+        await runWithConcurrency(internalLinks, PROBE_CONCURRENCY, async (linkPath) => {
+          const probe = await probeLink(linkPath);
+          if (probe.error || probe.status === null || probe.status >= 400) {
+            brokenLinks.push({ path: linkPath, status: probe.status, error: probe.error });
+          }
+        });
+        if (brokenLinks.length > 0) {
+          const preview = brokenLinks
+            .slice(0, 5)
+            .map((b) => `${b.path} (${b.error ? b.error : `HTTP ${b.status}`})`)
+            .join(", ");
+          const more = brokenLinks.length > 5 ? ` et ${brokenLinks.length - 5} autre(s)` : "";
+          pageIssues.push({
+            path,
+            code: "internal_link_broken",
+            level: "error",
+            message: `${brokenLinks.length} lien(s) interne(s) cassé(s) : ${preview}${more}.`,
+          });
+        }
+      }
+
+      // 5d. Cibles hreflang locales (max 10/page) : HTTP 200, non-noindex (meta + X-Robots-Tag), lien retour réciproque
+      if (analysis?.hreflangs?.length > 0) {
+        const seenTargets = new Set();
+        const localTargets = [];
+        for (const entry of analysis.hreflangs) {
+          const rawHref = String(entry?.href ?? "").trim();
+          const isRootRelative = rawHref.startsWith("/") && !rawHref.startsWith("//");
+          if (!rawHref || (!isRootRelative && !isAbsoluteHttpUrl(rawHref))) continue;
+          const targetPath = toLocalPath(rawHref, currentPath);
+          if (!targetPath) continue;
+          const targetKey = normalizePathKey(targetPath);
+          if (targetKey === currentKey || targetKey === requestedKey) continue;
+          if (seenTargets.has(targetKey)) continue;
+          seenTargets.add(targetKey);
+          localTargets.push(targetPath);
+          if (localTargets.length >= MAX_HREFLANG_TARGETS) break;
+        }
+
+        const errorTargets = [];
+        const noindexTargets = [];
+        const missingReturnTargets = [];
+
+        await runWithConcurrency(localTargets, PROBE_CONCURRENCY, async (targetPath) => {
+          const target = await getLocalPage(targetPath);
+          if (target.fetched.error || target.fetched.status !== 200) {
+            errorTargets.push(`${targetPath} (${target.fetched.error ? target.fetched.error : `HTTP ${target.fetched.status}`})`);
+            return;
+          }
+          if (hasXRobotsNoindex(target.fetched.xRobotsTag) || target.analysis?.noindex) {
+            noindexTargets.push(targetPath);
+          }
+          const targetCurrentPath = target.fetched.finalPath ?? targetPath;
+          const hasReturn = (target.analysis?.hreflangs ?? []).some((back) => {
+            const backLocal = toLocalPath(back.href, targetCurrentPath);
+            if (!backLocal) return false;
+            const backKey = normalizePathKey(backLocal);
+            return backKey === currentKey || backKey === requestedKey;
+          });
+          if (!hasReturn) {
+            missingReturnTargets.push(targetPath);
+          }
+        });
+
+        if (errorTargets.length > 0) {
+          pageIssues.push({
+            path,
+            code: "hreflang_target_error",
+            level: "error",
+            message: `Cible(s) hreflang en erreur : ${errorTargets.slice(0, 5).join(", ")}.`,
+          });
+        }
+        if (noindexTargets.length > 0) {
+          pageIssues.push({
+            path,
+            code: "hreflang_target_noindex",
+            level: "error",
+            message: `Cible(s) hreflang en noindex : ${noindexTargets.slice(0, 5).join(", ")}.`,
+          });
+        }
+        if (missingReturnTargets.length > 0) {
+          pageIssues.push({
+            path,
+            code: "hreflang_no_return",
+            level: "error",
+            message: `Lien retour hreflang réciproque absent depuis : ${missingReturnTargets.slice(0, 5).join(", ")}.`,
+          });
+        }
+      }
     }
-    if (urlCount === 0) {
-      sitemapIssues.push({ path: "/sitemap.xml", code: "sitemap_empty", level: "warn", message: "sitemap.xml ne contient aucune URL." });
-    }
+
+    pageResults.push({
+      path,
+      url: fetched.url,
+      status: fetched.status,
+      xRobotsTag: fetched.xRobotsTag,
+      error: fetched.error,
+      analysis,
+      issues: pageIssues,
+    });
+    issues.push(...pageIssues);
   }
-  issues.push(...sitemapIssues);
+
+  issues.push(...robotsIssues);
+  issues.push(...sitemap.issues);
 
   return {
     baseUrl,
@@ -426,7 +940,7 @@ export async function runSmoke({ baseUrl, pages = ["/"], timeoutMs, fetchImpl } 
       sitemapRefs: robotsInfo.sitemapRefs,
       issues: robotsIssues,
     },
-    sitemap: { status: sitemapFetch.status, ok: sitemapOk, urlCount, issues: sitemapIssues },
+    sitemap: { status: sitemap.status, ok: sitemap.ok, urlCount: sitemap.urlCount, issues: sitemap.issues },
     issues,
     errors: issues.filter((i) => i.level === "error").length,
     warnings: issues.filter((i) => i.level === "warn").length,
@@ -462,6 +976,9 @@ export function compareSmoke(base, branch) {
     const before = basePages.get(page.path);
     if (!before) continue;
     if (before.status !== page.status) changes.push({ path: page.path, field: "status", before: before.status, after: page.status });
+    if ((before.xRobotsTag ?? null) !== (page.xRobotsTag ?? null)) {
+      changes.push({ path: page.path, field: "xRobotsTag", before: before.xRobotsTag ?? null, after: page.xRobotsTag ?? null });
+    }
     if (before.analysis && page.analysis) {
       for (const field of ["title", "description", "h1Count", "canonical", "noindex"]) {
         if (before.analysis[field] !== page.analysis[field]) {

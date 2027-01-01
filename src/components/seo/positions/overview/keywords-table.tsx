@@ -50,7 +50,7 @@ function SuspectMark({ row }: { row: OverviewRow }) {
   const title = positionNoteTitle(text);
   return (
     <span
-      className="ml-1 inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      className="ml-1 inline-flex items-center rounded border border-warning/40 bg-warning/10 px-1 text-[11px] font-medium text-warning"
       title={title}
     >
       {text}

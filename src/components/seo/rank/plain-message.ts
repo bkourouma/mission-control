@@ -66,6 +66,8 @@ const RULES: [RegExp, string][] = [
   [/DataForSEO est injoignable depuis le serveur \(réseau coupé\)\./g, `${SERVICE} est injoignable depuis le serveur (réseau coupé).`],
   [/DataForSEO n'a pas confirmé la création de cette tâche\./g, `${SERVICE} n'a pas confirmé la création de ce relevé.`],
   [/La recherche de ville a échoué : DataForSEO ne répond pas\./g, "La recherche de ville a échoué : le service de relevé de positions ne répond pas."],
+  [/Google n'a pas répondu à DataForSEO pour ce relevé \(erreur temporaire\)\./g, "Google n'a pas répondu au service de relevé de positions (erreur temporaire)."],
+  [/DataForSEO n'a pas réussi à exécuter ce relevé\./g, `${SERVICE} n'a pas réussi à exécuter ce relevé.`],
   // Suivi d'un relevé.
   [/Le relevé n'est pas encore prêt chez DataForSEO : /g, "Le relevé n'est pas encore prêt auprès du service de relevé : "],
   [/Le résultat du relevé n'a pas pu être lu chez DataForSEO \(/g, "Le résultat du relevé n'a pas pu être lu auprès du service de relevé ("],

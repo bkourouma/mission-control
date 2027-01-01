@@ -4,6 +4,7 @@ import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { DeviceBadge } from "@/components/seo/rank/cells";
 import { EstimationNote } from "@/components/seo/rank/estimation-note";
 import type { ChartMarker } from "@/components/seo/ui/chart-math";
+import { formatShortDate } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import type { KeywordAdminView } from "@/lib/seo/rank-keyword-admin";
@@ -17,21 +18,24 @@ import { ProposalsPanel } from "./proposals-panel";
 import { ReleveSection } from "./releve-section";
 import { RetiredPanel } from "./retired-panel";
 
-/** Chiffres de la dernière semaine (les mêmes indicateurs que les courbes proposées par défaut). */
-function KeyFigures({ view }: { view: OverviewView }) {
+/**
+ * Derniers chiffres connus (les mêmes indicateurs que les courbes proposées par défaut). Chaque valeur est datée : une semaine non mesurée
+ * sort de la courbe, le dernier point n'est donc pas forcément celui du dernier relevé.
+ */
+export function KeyFigures({ view }: { view: Pick<OverviewView, "series" | "previousSeries" | "shareOfVoice"> }) {
   return (
-    <section aria-label="Chiffres clés de la dernière semaine" className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3">
+    <section aria-label="Derniers chiffres clés" className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3">
       {DEFAULT_INDICATORS.map((id, i) => {
         const indicator = effectiveIndicator(id, view.shareOfVoice.available);
         const def = INDICATOR_DEFS[indicator];
-        const points = indicatorSeries(indicator, view.series, view.previousSeries)[0].points;
+        const last = indicatorSeries(indicator, view.series, view.previousSeries)[0].points.at(-1);
         return (
           <KpiCard
             key={indicator}
             label={def.label}
-            value={formatIndicator(indicator, points.at(-1)?.value ?? null)}
+            value={formatIndicator(indicator, last?.value ?? null)}
             help={def.hint}
-            hint="Dernière semaine"
+            hint={last ? `Semaine du ${formatShortDate(last.date)}` : undefined}
             className={i === 2 ? "min-[360px]:col-span-2 lg:col-span-1" : undefined}
           />
         );

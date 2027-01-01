@@ -24,6 +24,8 @@ describe("plainServerMessage : messages réels du serveur", () => {
     ["ressource introuvable", api(404), `${S} ne trouve pas la ressource demandée (tâche expirée ou inconnue).`],
     ["indisponible", api(503), `${S} est momentanément indisponible : réessayez dans quelques minutes.`],
     ["erreur inconnue", api(418), `${S} a répondu une erreur inattendue : réessayez plus tard.`],
+    ["moteur sans réponse", translateApiError(200, 40101).message, "Google n'a pas répondu au service de relevé de positions (erreur temporaire)."],
+    ["relevé en échec", translateApiError(200, 40103).message, `${S} n'a pas réussi à exécuter ce relevé.`],
     ["paramètre refusé", translateApiError(200, 40501, "Invalid Field: 'location_code'.").message, `${S} a refusé le paramètre « location_code » (lieu) de la requête.`],
     ["paramètre refusé (sans champ)", translateApiError(200, 40501, null).message, `${S} a refusé un paramètre de la requête (mot-clé, lieu, langue ou profondeur invalide).`],
     [

@@ -205,7 +205,10 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
   const latest = devicesWithData.includes(device) ? ((await listWeeks(siteId, device)).at(-1) ?? null) : null;
   // Mots-clés (lignes SeoKeyword) relevés cette semaine : une ligne relevée à deux lieux (historique) compte une fois ; une requête
   // suivie dans deux lieux, ce sont deux mots-clés, comptés deux fois (chaque lieu suivi compte comme un mot-clé, comme dans Positions).
-  const keywordCount = latest ? (await prisma.seoRankCheck.groupBy({ by: ["keywordId"], where: { siteId, device, weekStart: latest, ...READABLE_CHECK } })).length : 0;
+  // Seuls les mots-clés mesurés sont comptés ; les autres sont annoncés à part.
+  const read = latest ? await prisma.seoRankCheck.findMany({ where: { siteId, device, weekStart: latest, ...READABLE_CHECK }, select: { keywordId: true, position: true, status: true, depthRead: true } }) : [];
+  const keywordCount = new Set(read.filter((r) => measureCheck(r) !== "unknown").map((r) => r.keywordId)).size;
+  const excludedCount = new Set(read.map((r) => r.keywordId)).size - keywordCount;
 
   return {
     site: {
@@ -221,6 +224,7 @@ export async function loadCompetitorsContext(siteId: string, opts: { device?: Ra
     devicesWithData,
     latestWeek: latest,
     keywordCount,
+    ...(excludedCount ? { excludedCount } : {}),
     trackedKeywords,
     archived: site.archived,
   };
@@ -269,9 +273,13 @@ export async function loadComparison(siteId: string, opts: { device: RankDevice;
   // Une requête par semaine ; la semaine est agrégée puis jetée (seule la dernière garde ses éléments SERP).
   const toRead = [...new Set([...weeks, ...(previousWeek ? [previousWeek] : [])])].sort();
   for (const week of toRead) {
+    let excluded = 0;
     const checks = await loadWeek(site, opts.device, week, volumes, week === latestWeek, (n) => {
+      excluded = n;
       if (week === latestWeek) excludedCount = n;
     });
+    // Semaine sans aucun mot-clé mesuré : pas d'indicateurs (ni ligne, ni point de courbe), jamais des zéros.
+    if (checks.length === 0 && excluded > 0) continue;
     const weights = computeWeights(checks);
     const perDomain = new Map<string, DomainMetrics>();
     for (const t of targets) perDomain.set(t.domain, metricsForDomain(checks, weights, t, ctr));

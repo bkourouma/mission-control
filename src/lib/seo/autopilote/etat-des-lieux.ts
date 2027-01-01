@@ -579,7 +579,7 @@ export async function generateStatusReport(siteId: string, now: Date = new Date(
     const detail = visibility.device ? await loadKeywordPositions(siteId, visibility.device, visibility.lastCheckAt.slice(0, 10)) : { top100: 0, gains: [], losses: [] };
     positions = { tracked: visibility.tracked, top3: visibility.top3, top10: visibility.top10, top100: detail.top100, visibilityDelta: visibility.change };
     moves = { gains: detail.gains, losses: detail.losses };
-  } else if (visibility?.state === "NO_CHECK") {
+  } else if (visibility?.state === "NO_CHECK" || visibility?.state === "NOT_MEASURED") {
     positions = { ...positions, tracked: visibility.tracked };
   }
 

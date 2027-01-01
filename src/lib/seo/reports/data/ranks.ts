@@ -130,6 +130,8 @@ const NO_VALUES: RankValues = { avg_position: null, keywords_tracked: null, top3
 export function rankValues(sel: readonly Selected[], ctr: CtrFn = ctrAt): RankValues {
   if (sel.length === 0) return { ...NO_VALUES };
   const ind = computeIndicators(toIndicatorInputs(sel), ctr);
+  // Aucun mot-clé mesuré cette semaine : valeurs absentes, jamais des zéros (la note dit combien sont exclus).
+  if (ind.checked === 0) return { ...NO_VALUES };
   const hasPrevious = sel.some((s) => s.previous !== null);
   let improved = 0;
   let declined = 0;

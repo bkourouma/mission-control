@@ -63,6 +63,8 @@ export interface CompetitorsContext {
   trackedKeywords: number;
   /** Site archivé : plus aucune collecte. */
   archived: boolean;
+  /** Mots-clés de la dernière semaine sans mesure (non comptés dans `keywordCount`). Absent = aucun. */
+  excludedCount?: number;
 }
 
 // ─────────────────────────────────────────────────────────────

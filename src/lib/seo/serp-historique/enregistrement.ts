@@ -1,4 +1,4 @@
-import { READABLE_CHECK } from "@/lib/seo/rank-measure";
+import { READABLE_CHECK, measureCheck } from "@/lib/seo/rank-measure";
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { ParsedSerp } from "@/lib/dataforseo/serp-parse";
 import { loadPriorityTag } from "@/lib/seo/rank-daily/service";
@@ -15,6 +15,8 @@ import { MODE_TOP10_DEFAUT, SEUIL_CHUTE_PLACES, estModeTop10, type ModeTop10 } f
  */
 
 const ETIQUETTE_PRIORITAIRE_DEFAUT = "prioritaire";
+/** Nombre de relevés précédents examinés pour trouver le dernier qui soit mesuré. */
+const RELEVES_PRECEDENTS_MAX = 12;
 
 // ─────────────────────────────────────────────────────────────
 // Décision (pure)
@@ -131,12 +133,14 @@ export async function preparerTop10(db: DbTop10, ctx: ContexteTop10): Promise<Pl
   if (mode !== "prioritaires_et_chutes") return plan;
   plan.prioritaire = parseTags(ctx.tags).includes(etiquette);
   try {
-    const precedent = await db.seoRankCheck.findFirst({
+    const precedents = await db.seoRankCheck.findMany({
       where: { keywordId: ctx.keywordId, device: ctx.device, locationCode: ctx.locationCode, ...READABLE_CHECK },
       orderBy: [{ checkedAt: "desc" }, { id: "desc" }],
-      select: { position: true },
+      select: { position: true, status: true, depthRead: true },
+      take: RELEVES_PRECEDENTS_MAX,
     });
-    plan.positionAvant = precedent?.position ?? null;
+    // Un relevé non mesuré (page lue en partie…) ne masque pas la position d'avant : sinon la chute passerait inaperçue.
+    plan.positionAvant = precedents.find((r) => measureCheck(r) !== "unknown")?.position ?? null;
   } catch (err) {
     console.error(`[serp-top10] position précédente illisible (mot-clé ${ctx.keywordId}) :`, err instanceof Error ? err.message : "erreur inconnue");
   }

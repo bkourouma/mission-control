@@ -118,6 +118,13 @@ function VisibilityContent({ visibility, siteId }: { visibility: VisibilityBlock
           </p>
         </div>
       );
+    case "NOT_MEASURED":
+      return (
+        <div className="space-y-0.5">
+          <p className="text-sm font-medium">Dernier relevé non mesuré</p>
+          <p className="text-xs text-muted-foreground">{excludedLabel(visibility.excludedCount)}.</p>
+        </div>
+      );
     case "OK":
       return (
         <Metric spark={visibility.sparkline} sparkLabel="Part de visibilité par semaine">

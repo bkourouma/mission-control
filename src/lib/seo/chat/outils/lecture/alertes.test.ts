@@ -51,6 +51,17 @@ describe("outils alertes (base réelle)", () => {
     await base?.fermer();
   });
 
+  describe("dernière constatation d'une alerte résolue rafraîchie après coup", () => {
+    it("date de la résolution, comme à l'écran, y compris pour le filtre « jours »", async () => {
+      const site = (await base.prisma.site.create({ data: { name: "Gamma", domain: "gamma.test", scopeValue: "gamma.test" } })).id;
+      await base.prisma.seoAlert.create({ data: { siteId: site, kind: "page_error", dedupKey: "g1", subject: "/", title: "Ancienne panne", severity: "critical", status: "RESOLVED", lastSeenAt: ilYaJours(1), resolvedAt: ilYaJours(60) } });
+      const lire = (jours: number | null) => donneesDe(lireAlertesSeo, { siteId: site, statut: "TOUTES", gravite: null, jours, limite: null }, base.contexte());
+      expect(await lire(30)).toMatchObject({ total: 0 });
+      expect(JSON.stringify(await lire(null))).toContain(`"dernierConstat":"${ilYaJours(60).toISOString().slice(0, 10)}`);
+      await base.prisma.seoAlert.deleteMany({ where: { siteId: site } });
+    });
+  });
+
   describe("lire_alertes_seo", () => {
     const entrees = (surcharge: Record<string, unknown> = {}) => ({ siteId: null, statut: null, gravite: null, jours: null, limite: null, ...surcharge });
 

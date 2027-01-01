@@ -11,9 +11,12 @@
  * (à l'arrondi près). La variation d'un mot-clé = contribution maintenant − contribution avant ; la somme des variations est la variation
  * de visibilité. Un mot-clé relevé d'un seul côté (nouveau ou plus relevé) compte 0 de l'autre côté. NB : une variation non nulle sans
  * changement de position vient du changement de poids relatif des autres mots-clés (le dénominateur Σ poids change).
+ *
+ * Comme l'écran, un mot-clé non mesuré (`isExcludedRankPoint`) n'entre dans aucun chiffre de sa période : il n'est jamais compté comme
+ * absent. Le nombre écarté est donné par `excludedKeywords` et `previousExcludedKeywords`.
  */
 import type { CtrFn } from "@/lib/seo/rank-ctr";
-import { buildIndex, keywordWeights, resolveWindow, round1, selectLatest, toIndicatorInputs, type Selected } from "@/lib/seo/rank-metrics-core";
+import { buildIndex, isExcludedRankPoint, keywordWeights, resolveWindow, round1, selectLatest, toIndicatorInputs, type Selected } from "@/lib/seo/rank-metrics-core";
 import { ctrOfDataset } from "@/lib/seo/rank-metrics";
 import type { RankDataset } from "@/lib/seo/rank-metrics-types";
 import type { IsoDay } from "@/lib/seo/rank-types";
@@ -39,6 +42,10 @@ export interface VisibilityKeywordImpact {
   variationPoints: number;
   /** Relevé présent aux deux périodes (sinon le mot-clé est entré ou sorti de la sélection). */
   inBoth: boolean;
+  /** Mesuré à la période précédente, relevé mais non mesuré sur la période courante (ni absent, ni retiré du suivi). */
+  notMeasuredNow: boolean;
+  /** Mesuré sur la période courante, relevé mais non mesuré à la période précédente : sa contribution n'est pas un gain de positions. */
+  notMeasuredBefore: boolean;
   week: IsoDay | null;
   previousWeek: IsoDay | null;
 }
@@ -54,6 +61,9 @@ export interface VisibilityImpact {
   previousWeek: IsoDay | null;
   checkedKeywords: number;
   previousCheckedKeywords: number;
+  /** Mots-clés non mesurés, exclus du calcul, maintenant / avant. */
+  excludedKeywords: number;
+  previousExcludedKeywords: number;
   /** Mots-clés sans volume connu (poids estimé), maintenant. */
   keywordsWithoutVolume: number;
   rows: VisibilityKeywordImpact[];
@@ -87,13 +97,19 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
   const idx = buildIndex(ds);
   const win = resolveWindow(ds, idx);
   const ctr = ctrOfDataset(ds);
-  const sel = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
+  const all = selectLatest(idx, win.endWeek, win.weeks[0] ?? null);
+  const sel = all.filter((s) => !isExcludedRankPoint(s.point));
   const now = sideOf(sel, ctr);
+  const unmeasuredNow = new Set(all.filter((s) => isExcludedRankPoint(s.point)).map((s) => s.keyword.id));
+  let unmeasuredBefore = new Set<string>();
   let before: ReturnType<typeof sideOf> = { total: 0, value: null, map: new Map() };
   let previousWeek: IsoDay | null = null;
   if (win.previousWeeks.length > 0) {
     previousWeek = win.previousWeeks[win.previousWeeks.length - 1];
-    before = sideOf(selectLatest(idx, previousWeek, win.previousWeeks[0]), ctr);
+    const allBefore = selectLatest(idx, previousWeek, win.previousWeeks[0]);
+    const selBefore = allBefore.filter((s) => !isExcludedRankPoint(s.point));
+    unmeasuredBefore = new Set(allBefore.filter((s) => isExcludedRankPoint(s.point)).map((s) => s.keyword.id));
+    before = sideOf(selBefore, ctr);
   }
   const ids = new Set<string>([...now.map.keys(), ...before.map.keys()]);
   const rows: VisibilityKeywordImpact[] = [];
@@ -116,6 +132,8 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
       previousContributionPoints: arrondi2(b?.contribution ?? 0),
       variationPoints: arrondi2((a?.contribution ?? 0) - (b?.contribution ?? 0)),
       inBoth: a !== undefined && b !== undefined,
+      notMeasuredNow: unmeasuredNow.has(id),
+      notMeasuredBefore: unmeasuredBefore.has(id),
       week: a ? a.sel.point.weekStart : null,
       previousWeek: b ? b.sel.point.weekStart : null,
     });
@@ -128,6 +146,8 @@ export function buildVisibilityImpact(ds: RankDataset): VisibilityImpact {
     previousWeek,
     checkedKeywords: now.total,
     previousCheckedKeywords: before.total,
+    excludedKeywords: all.length - sel.length,
+    previousExcludedKeywords: unmeasuredBefore.size,
     keywordsWithoutVolume: sel.filter((s) => s.volume === null).length,
     rows,
   };

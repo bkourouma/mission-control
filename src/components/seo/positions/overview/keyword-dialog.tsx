@@ -15,7 +15,7 @@ import { Top10Panel } from "../top10/top10-panel";
 import { VARIATION_LABELS } from "@/lib/seo/rank-filters";
 import { normalizePage, normalizeTags } from "@/lib/seo/rank-keywords-import";
 import { deleteKeyword, getKeywordPlace, keywordsErrorMessage, patchKeyword } from "./keywords-api";
-import { comparedToLabel, competitorPosition, devicesText, intentLabel, keywordDescription, targetPageLabel } from "./logic";
+import { comparedToLabel, competitorNote, competitorPosition, devicesText, intentLabel, keywordDescription, targetPageLabel } from "./logic";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const CPC = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -182,7 +182,7 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
                       return (
                         <li key={c.domain} className="flex justify-between gap-3 text-sm">
                           <span className="break-all">{c.domain}</span>
-                          <span className="shrink-0 tabular-nums">{p ?? "—"}</span>
+                          <span className="shrink-0 tabular-nums">{p ?? competitorNote(row, c.domain) ?? "—"}</span>
                         </li>
                       );
                     })}

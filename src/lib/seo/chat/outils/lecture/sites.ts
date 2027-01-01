@@ -324,7 +324,8 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
   if (lignes.length === 0) return videAvecReleves;
   const lieuSite = locationCodeForCountry(pays) ?? UNKNOWN_LOCATION_CODE;
   const motsParId = new Map(mots.map((m) => [m.id, m.locationCode ?? lieuSite]));
-  const rows = lignes.filter((l) => motsParId.has(l.keywordId) && measureCheck(l) !== "unknown");
+  // Même choix d'appareil, de lieu et de semaine que l'écran ; les non mesurés sont retirés ensuite, et comptés.
+  const rows = lignes.filter((l) => motsParId.has(l.keywordId));
   if (rows.length === 0) return videAvecReleves;
 
   let recent = "";
@@ -348,7 +349,7 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
   const parSemaine = (semaine: string) => {
     const carte = new Map<string, number | null>();
     for (const p of points) {
-      if (p.weekStart !== semaine) continue;
+      if (p.weekStart !== semaine || measureCheck(p) === "unknown") continue;
       const avant = carte.get(p.keywordId);
       if (avant === undefined || (p.position !== null && (avant === null || p.position < avant))) carte.set(p.keywordId, p.position);
     }
@@ -366,6 +367,8 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     else if (pos > avant) baisse += 1;
     else stables += 1;
   }
+  const nonMesures = new Set(points.filter((p) => p.weekStart === semaines[0] && !courante.has(p.keywordId)).map((p) => p.keywordId)).size;
+  const mesure = courante.size > 0;
   const indicateurs = computeIndicators([...courante.values()].map((position) => ({ position, volume: null, demand: null })));
   // Position moyenne de la semaine précédente (même règle que l'actuelle) et places gagnées = précédente - actuelle (positif = le site monte).
   const positionPrecedente = semaines[1]
@@ -380,12 +383,13 @@ async function lirePositionsEcran(prisma: PrismaClient, siteId: string, pays: st
     lieu: { code: lieu, estLieuDuSite: lieu === lieuSite },
     semaineReleve: semaines[0],
     semainePrecedente: semaines[1] ?? null,
-    motsClesClasses: indicateurs.ranked,
+    motsClesClasses: mesure ? indicateurs.ranked : null,
+    ...(nonMesures > 0 ? { motsClesNonMesures: nonMesures } : {}),
     positionMoyenne: indicateurs.observedAveragePosition,
     positionMoyenneAvecNonClasses: indicateurs.averagePosition,
-    nonClasses: indicateurs.unrankedCount,
-    top3: indicateurs.top3,
-    top10: indicateurs.top10,
+    nonClasses: mesure ? indicateurs.unrankedCount : null,
+    top3: mesure ? indicateurs.top3 : null,
+    top10: mesure ? indicateurs.top10 : null,
     positionMoyennePrecedente: positionPrecedente,
     placesGagneesPositionMoyenne: gain,
     releves,

@@ -72,6 +72,47 @@ describe("outils de positions (base réelle)", () => {
     motsClesSansReleveListe: { elements: { motCle: string; statut: string }[] };
   }
 
+  describe("fiabilité du dernier relevé", () => {
+    it("transmet la profondeur lue et signale un relevé faible", async () => {
+      const site = (await base.prisma.site.create({ data: { name: "Faible", domain: "faible.test", scopeValue: "faible.test" } })).id;
+      const k = await motCle(site, "faible");
+      await releve(site, k, "mobile", "2026-11-30", 4);
+      await releve(site, k, "mobile", "2026-12-07", 25);
+      await base.prisma.seoRankCheck.updateMany({ where: { keywordId: k, weekStart: "2026-12-07" }, data: { status: "SUSPECT", confirmStatus: "FAILED", depthRead: 30, checkedAt: new Date("2026-12-07T06:00:00.000Z") } });
+      const sortie = JSON.stringify(await donneesDe(lirePositions, entrees({ siteId: site }), base.contexte()));
+      expect(sortie).toContain('"profondeurLue":30');
+      expect(sortie).toContain('"releveFaible":true');
+      const historique = JSON.stringify(await donneesDe(lireHistoriqueMotCle, { siteId: site, motCleId: k, texte: null, semaines: null, appareil: null }, base.contexte()));
+      expect(historique).toContain('"releveFaible":true');
+    });
+  });
+
+  describe("mêmes conclusions que les alertes", () => {
+    it("relevé tronqué et relevé faible : le chat et les alertes disent la même chose", async () => {
+      const site = (await base.prisma.site.create({ data: { name: "Accord", domain: "accord.test", scopeValue: "accord.test", country: "CI" } })).id;
+      const cas: Array<[string, number | null, Record<string, unknown>]> = [
+        ["tronque loin", null, { depthRead: 30 }],
+        ["tronque court", null, { depthRead: 5 }],
+        ["faible", 25, { status: "SUSPECT", confirmStatus: "FAILED" }],
+        ["en attente", 25, { status: "SUSPECT", confirmStatus: "PENDING", checkedAt: new Date("2026-12-12T06:00:00.000Z") }],
+      ];
+      for (const [query, position, data] of cas) {
+        const k = await motCle(site, query);
+        await releve(site, k, "mobile", "2026-11-30", 4);
+        await releve(site, k, "mobile", "2026-12-07", position);
+        await base.prisma.seoRankCheck.updateMany({ where: { keywordId: k, weekStart: "2026-12-07" }, data });
+      }
+      const { loadRankData } = await import("@/lib/seo/alerts/rank-data");
+      const { assessDecline, leftTop10, lostAtLeast } = await import("@/lib/seo/alerts/rank-rules");
+      const { pairs } = await loadRankData(site, { priorityTag: "", withCompetitors: false, now: base.contexte().maintenant() });
+      const alertes = pairs.filter((p) => [lostAtLeast(5), leftTop10].some((t) => assessDecline(p, t).status === "unconfirmed")).map((p) => p.query).sort();
+      const chat = await donneesDe<{ baissesAConfirmer: { elements: { motCle: string }[] } }>(lireRelevesAConfirmer, { siteId: site, limite: null }, base.contexte());
+      expect(alertes).toContain("tronque loin");
+      expect(alertes).toContain("faible");
+      expect(chat.baissesAConfirmer.elements.map((l) => l.motCle).sort()).toEqual(alertes);
+    });
+  });
+
   describe("rupture de méthode du 28/12/2026", () => {
     const avertissement = async (semaines: [string, string]) => {
       const site = (await base.prisma.site.create({ data: { name: `Rupture ${semaines[0]}`, domain: `r${semaines[0]}.test`, scopeValue: `r${semaines[0]}.test` } })).id;

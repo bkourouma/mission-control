@@ -9,6 +9,7 @@
  *  - `seomail:batch:<siteId>:<millisecondes>` : un enregistrement par e-mail réellement parti (limite horaire par site).
  */
 import { z } from "zod";
+import { groupByKeyword, keywordTitle } from "./keyword-lines";
 import {
   ALERT_KIND_SWITCH,
   ALERT_SEVERITY_LABELS,
@@ -192,16 +193,18 @@ export function selectAlerts(alerts: readonly MailAlert[], handled: HandledAlert
 }
 
 export interface MailPlan {
+  /** Alertes détaillées ; l'ordinateur et le mobile d'un même mot-clé se suivent et tiennent sur une ligne. */
   individual: MailAlert[];
   overflow: MailAlert[];
   /** Alertes résumées par la ligne de débordement (la clé n'en liste que 100 au plus). */
   overflowListed: MailAlert[];
 }
 
-/** Au plus MAX_INDIVIDUAL alertes détaillées, le reste dans une seule ligne. */
+/** Au plus MAX_INDIVIDUAL lignes détaillées (une par mot-clé pour les baisses), le reste dans une seule ligne. */
 export function planBatch(selected: readonly MailAlert[]): MailPlan {
-  const individual = selected.slice(0, MAX_INDIVIDUAL);
-  const overflow = selected.slice(MAX_INDIVIDUAL);
+  const groups = groupByKeyword(selected);
+  const individual = groups.slice(0, MAX_INDIVIDUAL).flat();
+  const overflow = groups.slice(MAX_INDIVIDUAL).flat();
   return { individual, overflow, overflowListed: overflow.slice(0, MAX_OVERFLOW_IDS) };
 }
 
@@ -247,13 +250,19 @@ export const EMAIL_FOOTER =
 /** Objet et corps (texte brut, vouvoiement, sans emoji) du message groupé d'un site. */
 export function buildAlertEmail(input: { siteId: string; siteName: string; plan: MailPlan; appUrl?: string | null }): { subject: string; text: string } {
   const { individual, overflowListed } = input.plan;
-  const total = individual.length + overflowListed.length;
+  const groups = groupByKeyword(individual);
+  const total = groups.length + overflowListed.length;
   const siteName = truncate(input.siteName, 80);
   const subject = `Alertes SEO — ${siteName} (${total})`;
 
   const lines: string[] = ["Bonjour,", "", total > 1 ? `Mission Control a relevé ${total} alertes SEO sur le site ${siteName}.` : `Mission Control a relevé une alerte SEO sur le site ${siteName}.`, ""];
-  individual.forEach((a, i) => {
+  groups.forEach((group, i) => {
+    const a = group[0]!;
     const label = ALERT_SEVERITY_LABELS[a.severity as AlertSeverity] ?? ALERT_SEVERITY_LABELS.warning;
+    if (group.length > 1) {
+      lines.push(`${i + 1}. ${label} — ${truncate(keywordTitle(parseAlertDetail(a.detail).keyword ?? a.title, group), 200)}`);
+      return;
+    }
     lines.push(`${i + 1}. ${label} — ${truncate(a.title, 140)}`);
     const detail = detailLine(parseAlertDetail(a.detail));
     if (detail) lines.push(`   ${detail}`);

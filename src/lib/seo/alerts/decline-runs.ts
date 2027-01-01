@@ -1,9 +1,10 @@
 /**
  * Suites de relevés bas d'un mot-clé sur un appareil : cœur PUR des alertes de baisse (chute de position, sortie du top 10).
  *
- * Une suite part d'un niveau du top 10 (`base`) et rassemble tous les relevés qui prouvent une perte par rapport à ce niveau, jusqu'au
- * premier relevé revenu au niveau de départ. Une même baisse donne donc UNE suite, quel que soit le nombre de semaines qu'elle dure :
- * c'est ce qui évite deux alertes pour la même chute et permet d'aggraver l'alerte existante.
+ * Une suite part d'un niveau du top 10 (`base`) et rassemble tous les relevés qui prouvent une perte par rapport à ce niveau, jusqu'à
+ * deux relevés sûrs de suite revenus au niveau de départ (un seul bon relevé ne clôt pas une baisse confirmée). Une même baisse donne
+ * donc UNE suite, quel que soit le nombre de semaines qu'elle dure : c'est ce qui évite deux alertes pour la même chute et permet
+ * d'aggraver l'alerte existante.
  *
  * Un relevé a trois lectures possibles par rapport à la base (`stateOf`) :
  *  - « low » : perte prouvée, y compris par la borne basse d'une page de résultats lue en partie (5e, puis absent des 18 premiers
@@ -11,9 +12,14 @@
  *  - « normal » : mesuré et pas en baisse ;
  *  - « unmeasured » : ni chute, ni confirmation, ni rétablissement ; le relevé est sauté.
  *
+ * Relevé sûr (`isSolidReading`) : rang lu sur un relevé OK, ou absence d'une page lue en entier. La borne basse d'une page lue en
+ * partie sert au texte et au calcul de la perte, jamais de preuve seule : une confirmation repose sur UN relevé sûr au moins, une
+ * alerte critique sur DEUX.
+ *
  * Baisse confirmée, si le niveau de départ est lui-même recoupé (`corroborationOf`) :
  *  - `two_readings` : deux relevés bas de suite, à 14 jours d'écart au plus (donc un seul relevé non mesuré entre les deux) ;
- *  - `both_devices` : l'autre appareil a baissé lui aussi la même semaine, et l'un des deux relevés au moins est sûr.
+ *  - `both_devices` : l'autre appareil a baissé lui aussi la même semaine.
+ * Disparition : deux absences sûres de suite suffisent, comparées au meilleur niveau tenu sur la période lue (`heldLevel`).
  */
 import { effectivePosition, measureCheck } from "@/lib/seo/rank-measure";
 import { NOT_RANKED_POSITION, type RankCheckStatus } from "@/lib/seo/rank-types";
@@ -89,23 +95,56 @@ export interface DeclineRun {
   proofs: Array<DeclineProof | null>;
   /** Le niveau de départ a-t-il été vu avant ? « unknown » : pas assez pour l'affirmer ; jamais critique alors. */
   baseSeen: "yes" | "unknown" | "no";
+  /** Niveau de départ tenu : le relevé sûr juste avant lui était comparable. Sans cela, jamais critique. */
+  baseHeld: boolean;
+  /** Première confirmation de la suite. */
   confirmation: DeclineConfirmation | null;
-  /** Un relevé sûr est revenu au niveau de départ : la suite est terminée. */
+  /** Première confirmation depuis le dernier bon relevé ; null si la baisse n'est pas encore reconfirmée. */
+  latest: DeclineConfirmation | null;
+  /** Deux relevés sûrs de suite sont revenus au niveau de départ (un seul si rien n'était confirmé) : la suite est terminée. */
   ended: boolean;
 }
 
 /**
  * Le niveau de départ est-il recoupé ? Il faut qu'un relevé sûr antérieur soit d'un niveau comparable, ou qu'il ait lui-même été dans
- * le top 10 et perdu au relevé évalué. Un pic d'une semaine ne compte que si la position tombe plus bas qu'avant ce pic.
+ * le top 10 et perdu au relevé évalué. Un pic d'une semaine ne compte que si toute la suite reste plus bas qu'avant ce pic.
  */
-function corroborationOf(base: RankReading, before: readonly RankReading[], firstLow: RankReading, low: RankReading, declined: DeclineTest): DeclineRun["baseSeen"] {
+function corroborationOf(base: RankReading, before: readonly RankReading[], lows: readonly RankReading[], declined: DeclineTest): DeclineRun["baseSeen"] {
+  const low = lows.at(-1)!;
   const earlier = before.slice(-CORROBORATION_READINGS).filter((r) => weekGapDays(r.weekStart, base.weekStart) <= CORROBORATION_DAYS);
   if (earlier.length === 0) return "unknown";
   const seen = earlier.some((r) => !declined(base.position, provenPosition(r)) || (inTop(r.position, 10) && declined(r.position, provenPosition(low))));
-  // Pic d'une semaine : revenir au niveau d'avant le pic n'est pas une baisse ; tomber plus bas que ce niveau en est une.
-  if (!seen) return earlier.some((r) => inTop(r.position, LEVEL_MAX_POSITION) && declined(r.position, provenPosition(low))) ? "unknown" : "no";
-  return weekGapDays(base.weekStart, firstLow.weekStart) <= MAX_WEEK_GAP_DAYS ? "yes" : "unknown";
+  if (!seen) {
+    // Pic d'une semaine : revenir au niveau d'avant le pic, même une seule fois, n'est pas une baisse.
+    const below = (r: RankReading): boolean => lows.every((l) => (l !== low && !isSolidReading(l)) || declined(r.position, provenPosition(l)));
+    return earlier.some((r) => inTop(r.position, LEVEL_MAX_POSITION) && below(r)) ? "unknown" : "no";
+  }
+  return weekGapDays(base.weekStart, lows[0]!.weekStart) <= MAX_WEEK_GAP_DAYS ? "yes" : "unknown";
 }
+
+/** Le relevé sûr juste avant le départ était-il d'un niveau comparable (ou du top 10, et perdu lui aussi) ? */
+function isHeld(base: RankReading, before: readonly RankReading[], low: RankReading, declined: DeclineTest): boolean {
+  const previous = before.at(-1);
+  if (!previous || weekGapDays(previous.weekStart, base.weekStart) > MAX_WEEK_GAP_DAYS) return false;
+  return !declined(base.position, previous.position) || (inTop(previous.position, 10) && declined(previous.position, provenPosition(low)));
+}
+
+/**
+ * Meilleur niveau tenu : la meilleure position (50 ou mieux) que deux relevés sûrs de suite ont atteinte ; on rend le plus récent des
+ * deux. Sert à juger une disparition (deux absences sûres de suite) même quand le dernier relevé classé n'était pas dans le top 10.
+ */
+function heldLevel(solid: readonly RankReading[]): RankReading | null {
+  let best: { reading: RankReading; level: number } | null = null;
+  for (let i = 1; i < solid.length; i++) {
+    const [a, b] = [solid[i - 1]!, solid[i]!];
+    if (weekGapDays(a.weekStart, b.weekStart) > MAX_WEEK_GAP_DAYS) continue;
+    const level = Math.max(at100(a.position), at100(b.position));
+    if (level <= LEVEL_MAX_POSITION && (!best || level <= best.level)) best = { reading: b, level };
+  }
+  return best?.reading ?? null;
+}
+
+const isSolidAbsence = (r: RankReading): boolean => r.position === null && isSolidReading(r);
 
 /** Relevé de l'autre appareil la semaine de `low`, s'il a lui-même baissé depuis une base comparable. */
 function twinDecline(base: RankReading, low: RankReading, other: readonly RankReading[], declined: DeclineTest): { reading: RankReading; before: number } | null {
@@ -123,39 +162,62 @@ export function declineRuns(history: readonly RankReading[], other: readonly Ran
   const chrono = [...history].sort((a, b) => (a.weekStart < b.weekStart ? -1 : a.weekStart > b.weekStart ? 1 : 0));
   const runs: DeclineRun[] = [];
   const solid: RankReading[] = [];
-  let open: { run: DeclineRun; before: RankReading[] } | null = null;
+  /**
+   * `before` : relevés sûrs d'avant le départ (null : la suite n'est suivie que pour une disparition). `level` : meilleur niveau tenu.
+   * `normals` : relevés sûrs revenus au niveau de départ depuis le dernier relevé bas.
+   */
+  let open: { run: DeclineRun; before: RankReading[] | null; level: RankReading | null; normals: number } | null = null;
 
-  const add = (run: DeclineRun, before: readonly RankReading[], low: RankReading): void => {
-    const previous = run.lows.at(-1);
-    const twin = twinDecline(run.base, low, other, declined);
-    const seen = corroborationOf(run.base, before, run.lows[0] ?? low, low, declined);
-    const consecutive = previous !== undefined && weekGapDays(previous.weekStart, low.weekStart) <= MAX_WEEK_GAP_DAYS;
-    let proof: DeclineProof | null = null;
-    // Niveau de départ vu une seule fois, ou trop ancien : il faut deux relevés sûrs de la baisse.
-    if (consecutive && (seen === "yes" || (seen === "unknown" && !isWeakReading(previous) && !isWeakReading(low)))) proof = "two_readings";
-    // Deux relevés faibles du même passage ne se recoupent pas.
-    else if (seen === "yes" && twin && !(isWeakReading(low) && isWeakReading(twin.reading))) proof = "both_devices";
+  const add = (o: NonNullable<typeof open>, low: RankReading): void => {
+    const { run } = o;
+    // Un bon relevé entre les deux coupe la preuve : il faut reconfirmer.
+    const previous = o.normals === 0 ? run.lows.at(-1) : undefined;
+    if (o.normals > 0) run.latest = null;
+    o.normals = 0;
     run.lows.push(low);
+    const consecutive = previous !== undefined && weekGapDays(previous.weekStart, low.weekStart) <= MAX_WEEK_GAP_DAYS;
+    // Disparition : deux absences sûres de suite suffisent, comparées au meilleur niveau tenu.
+    const vanished = consecutive && isSolidAbsence(previous) && isSolidAbsence(low);
+    let seen = o.before ? corroborationOf(run.base, o.before, run.lows, declined) : "no";
+    if (vanished && seen !== "yes" && run.baseSeen !== "yes" && o.level && declined(o.level.position, null)) {
+      run.base = o.level;
+      seen = inTop(o.level.position, 10) ? "yes" : "unknown";
+      run.baseHeld = true;
+    }
+    const twin = twinDecline(run.base, low, other, declined);
+    let proof: DeclineProof | null = null;
+    // Il faut toujours un relevé sûr au moins : une page lue en partie ou une chute non contrôlée ne prouvent rien à elles seules.
+    // Niveau de départ vu une seule fois, ou trop ancien : aucun des deux relevés de la baisse ne doit alors être faible.
+    if (consecutive && (isSolidReading(previous) || isSolidReading(low)) && (seen === "yes" || (seen === "unknown" && !isWeakReading(previous) && !isWeakReading(low)))) proof = "two_readings";
+    else if (seen === "yes" && twin && (isSolidReading(low) || isSolidReading(twin.reading))) proof = "both_devices";
     run.twins.push(twin);
     run.proofs.push(proof);
     if (run.baseSeen !== "yes") run.baseSeen = seen;
-    if (proof && !run.confirmation) run.confirmation = { week: low.weekStart, proof };
+    if (o.before) run.baseHeld ||= isHeld(run.base, o.before, low, declined);
+    if (proof) {
+      const confirmation = { week: low.weekStart, proof };
+      run.confirmation ??= confirmation;
+      run.latest ??= confirmation;
+    }
   };
 
   for (const r of chrono) {
     if (open) {
       const state = stateOf(open.run.base.position, r, declined);
-      if (state === "low") add(open.run, open.before, r);
-      if (state === "normal") {
+      if (state === "low") add(open, r);
+      if (state === "normal" && (++open.normals >= HYSTERESIS_RECOVERY_READINGS || !open.run.confirmation)) {
         open.run.ended = true;
         open = null;
       }
     } else {
-      const base = solid.at(-1);
-      if (base && inTop(base.position, 10) && weekGapDays(base.weekStart, r.weekStart) <= MAX_BASE_GAP_DAYS && stateOf(base.position, r, declined) === "low") {
-        const run: DeclineRun = { base, lows: [], twins: [], proofs: [], baseSeen: "no", confirmation: null, ended: false };
-        open = { run, before: solid.slice(0, -1) };
-        add(run, open.before, r);
+      const last = solid.at(-1);
+      const level = heldLevel(solid);
+      const fromTop10 = last && inTop(last.position, 10) && weekGapDays(last.weekStart, r.weekStart) <= MAX_BASE_GAP_DAYS && stateOf(last.position, r, declined) === "low";
+      const vanishing = last && last.position !== null && level && isSolidAbsence(r) && declined(level.position, null);
+      if (fromTop10 || vanishing) {
+        const run: DeclineRun = { base: fromTop10 ? last : level!, lows: [], twins: [], proofs: [], baseSeen: "no", baseHeld: false, confirmation: null, latest: null, ended: false };
+        open = { run, before: fromTop10 ? solid.slice(0, -1) : null, level, normals: 0 };
+        add(open, r);
         runs.push(run);
       }
     }
@@ -168,15 +230,15 @@ export function declineRuns(history: readonly RankReading[], other: readonly Ran
 export const lossOf = (run: DeclineRun, low: RankReading): number => provenPosition(low) - at100(run.base.position);
 
 /**
- * Niveau bas vu deux fois : pour chaque couple de relevés bas de suite dont l'un au moins est sûr, `test` reçoit les deux. Vrai dès
- * qu'un couple le satisfait depuis la confirmation : la gravité d'une suite ne redescend donc pas.
+ * Niveau bas vu deux fois : pour chaque couple de relevés bas de suite, sûrs tous les deux, `test` reçoit les deux. Vrai dès qu'un
+ * couple le satisfait depuis la confirmation : la gravité d'une suite ne redescend donc pas. Le niveau de départ doit avoir été tenu.
  */
 export function heldTwice(run: DeclineRun, test: (a: RankReading, b: RankReading) => boolean): boolean {
-  if (run.baseSeen !== "yes") return false;
+  if (run.baseSeen !== "yes" || !run.baseHeld) return false;
   return run.lows.some((low, i) => {
     const previous = run.lows[i - 1];
     if (!previous || run.proofs[i] !== "two_readings") return false;
-    return !(isWeakReading(previous) && isWeakReading(low)) && test(previous, low);
+    return isSolidReading(previous) && isSolidReading(low) && test(previous, low);
   });
 }
 

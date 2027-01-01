@@ -127,7 +127,7 @@ describe("AlertCard", () => {
       }),
     );
     expect(withDiff).toContain("Position actuelle :");
-    expect(withDiff).toContain("24 places");
+    expect(withDiff).toContain("24e place");
 
     const sameAsAfter = card(
       alert({
@@ -147,7 +147,7 @@ describe("AlertCard", () => {
       }),
     );
     expect(detailHtml).toContain("Actuelle");
-    expect(detailHtml).toContain("6 places");
+    expect(detailHtml).toContain("6e place");
   });
 
   it("affiche une alerte position_drop_batch avec aperçu et tableau des mots-clés impactés", () => {

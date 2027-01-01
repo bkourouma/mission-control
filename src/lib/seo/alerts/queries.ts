@@ -2,6 +2,7 @@ import type { Prisma, SeoAlert } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import type { AlertListRouteQuery } from "./list-query";
+import { appearedAtOf } from "./store";
 import {
   alertStatusUpdateSchema,
   disabledAlertKinds,
@@ -37,7 +38,7 @@ export function toAlertDto(row: SeoAlert): SeoAlertDto {
     detail: parseAlertDetail(row.detail),
     severity: row.severity as AlertSeverity,
     status: row.status as AlertStatus,
-    firstSeenAt: row.firstSeenAt.toISOString(),
+    firstSeenAt: appearedAtOf(row).toISOString(),
     lastSeenAt: lastSeenOf(row).toISOString(),
     resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
     notifiedAt: row.notifiedAt ? row.notifiedAt.toISOString() : null,

@@ -7,19 +7,24 @@
  *  1. Co-classement intra-SERP (`intra_serp_co_ranking`) : `ownUrls` contient >= 2 URLs propres distinctes du domaine dans
  *     la même SERP et la 1re URL n'est pas la page cible (ex. page générique devant la page cible), sur >= 2 relevés `OK` consécutifs ;
  *  2. Changement de page classée (`page_changed`) : `RankedPageChange` ou `previousUrl != url` vers une URL non cible, avec
- *     dégradation stricte `> places` (ou passage à `null` après le changement — un `null` ultérieur n'annule plus l'alerte !) ;
+ *     dégradation stricte `> places` sur les deux relevés qui suivent et au dernier relevé ;
  *  3. Mauvaise page cible persistante (`wrong_target_persistent`) : le mot-clé est classé avec une URL `!= targetPage` sur
  *     au moins 2 relevés `OK` consécutifs, même s'il n'a jamais été classé sur la cible auparavant.
  *
+ * Dans les trois cas, le DERNIER relevé doit classer une page autre que la cible (un site qui n'est plus classé relève de l'alerte de
+ * chute, pas de la cannibalisation) et la position de départ doit être 30 ou mieux (`DEPART_MAX`) : plus loin, Google hésite entre des
+ * pages qui ne comptent pas encore.
+ *
  * Une seule alerte par mot-clé, appareils réunis, toujours « à surveiller » : c'est une hypothèse à vérifier, jamais une urgence.
  *
- * Résolution avec hystérésis (`cannibalisationStillHolds`) : une alerte ouverte ne se résout automatiquement qu'après
- * 2 relevés `OK` consécutifs revenus proprement sur la page cible (sans co-classement intra-SERP défavorable).
+ * Résolution (`cannibalisationHoldOf`) : 2 relevés `OK` consécutifs revenus proprement sur la page cible (sans co-classement
+ * intra-SERP défavorable), ou site qui n'est plus classé, ou départ trop lointain.
  */
 import { normaliserUrlPourComparaison } from "@/lib/seo/ranked-page-change";
 import type { OwnUrlEntry, RankCheckStatus } from "@/lib/seo/rank-types";
-import { at100, cannibalisationKeywordOf, HYSTERESIS_RECOVERY_READINGS, pendingKey } from "./rank-rules";
+import { at100, cannibalisationKeywordOf, HYSTERESIS_RECOVERY_READINGS, inTop, pendingKey, type Hold } from "./rank-rules";
 import type { AlertCandidate, OpenAlertRef } from "./eval-types";
+import { weekLabel } from "./week-label";
 import { CANNIBALISATION_REASONS, cannibalisationKey, type AlertDetail, type AlertRuleDevice } from "./types";
 
 export interface ReleveCannibalisation {
@@ -62,6 +67,8 @@ export interface ContexteCannibalisation {
 /** Appareils nommés dans le texte : celui de la série, ou les deux quand ils montrent la même situation. */
 type Appareils = AlertRuleDevice | "tous";
 
+/** Position de départ la plus basse pour parler de cannibalisation. */
+const DEPART_MAX = 30;
 const TITRE_MAX = 140;
 const NOTE_MAX = 500;
 const HYPOTHESE = "Hypothèse à vérifier : une autre page du site semble prendre la place de la page cible ; ce n'est pas une preuve de cause.";
@@ -144,11 +151,14 @@ function dedupReadings(releves: readonly ReleveCannibalisation[]): ReleveCanniba
   return [...byWeek.values()].sort(parSemaine);
 }
 
-function buildTitle(make: (query: string) => string, query: string): string {
-  const full = make(query);
-  if (full.length <= TITRE_MAX) return full;
-  const excess = full.length - TITRE_MAX;
-  return couper(make(couper(query, Math.max(10, query.length - excess))), TITRE_MAX);
+/** Longueurs essayées pour les chemins d'un titre : ils sont raccourcis avant le mot-clé, qui dit de quoi on parle. */
+const CHEMINS_TITRE = [45, 34, 26, 18];
+
+function buildTitle(make: (query: string, chemin: (c: string) => string) => string, query: string): string {
+  const avec = (max: number) => (q: string) => make(q, (c) => couper(c, max));
+  for (const max of CHEMINS_TITRE) if (avec(max)(query).length <= TITRE_MAX) return avec(max)(query);
+  const court = avec(CHEMINS_TITRE.at(-1)!);
+  return couper(court(couper(query, Math.max(10, query.length - (court(query).length - TITRE_MAX)))), TITRE_MAX);
 }
 
 function buildNote(prefix: string): string {
@@ -190,6 +200,7 @@ function detectIntraSerp(
     if (!isIntraSerpCannibalized(r, cible)) break;
     run.unshift(r);
   }
+  while (run.length && uniqueOwnUrlsOf(run[0]!)[0]![0] > DEPART_MAX) run.shift();
   if (run.length < 2) return null;
 
   const first = run[0]!;
@@ -206,10 +217,10 @@ function detectIntraSerp(
   const chemin2 = cheminDe(secondUrl);
 
   const title = buildTitle(
-    (q) => `Cannibalisation intra-SERP sur « ${q} »${appareil} : ${couper(chemin1, 45)} (#${firstRank}) devant ${couper(chemin2, 45)} (#${secondRank})`,
+    (q, chemin) => `Cannibalisation intra-SERP sur « ${q} »${appareil} : ${chemin(chemin1)} (#${firstRank}) devant ${chemin(chemin2)} (#${secondRank})`,
     serie.query,
   );
-  const debut = `Co-classement intra-SERP sur ${run.length} relevés consécutifs (depuis la semaine du ${first.weekStart}) : ${couper(chemin1, 70)} (rang ${firstRank}) devance ${couper(chemin2, 70)} (rang ${secondRank}). Page cible : ${couper(cheminCible, 70)}. `;
+  const debut = `Co-classement intra-SERP sur ${run.length} relevés consécutifs (depuis la semaine du ${weekLabel(first.weekStart)}) : ${couper(chemin1, 70)} (rang ${firstRank}) devance ${couper(chemin2, 70)} (rang ${secondRank}). Page cible : ${couper(cheminCible, 70)}. `;
   const detail: AlertDetail = {
     beforeWeek: first.weekStart,
     weekStart: latest.weekStart,
@@ -234,10 +245,7 @@ function detectIntraSerp(
   };
 }
 
-/**
- * Situation 2 : changement de page classée (`RankedPageChange` ou `previousUrl != url`) vers une URL non cible, sans annuler
- * l'alerte si un relevé ultérieur passe `null` (perte après changement d'URL).
- */
+/** Situation 2 : changement de page classée (`RankedPageChange` ou `previousUrl != url`) vers une URL non cible, toujours classée. */
 function detectPageChanged(
   serie: SerieCannibalisation,
   cible: string,
@@ -256,7 +264,7 @@ function detectPageChanged(
   if (!c) return null;
 
   const base = c.positionAvant;
-  if (base === null) return null;
+  if (base === null || base > DEPART_MAX) return null;
 
   // Relevés OK à partir de c.date (P0 = relevé OK de c.date s'il existe, sinon fait du changement).
   const readingAtChange = allReadings.find((r) => r.weekStart === c.date);
@@ -273,43 +281,30 @@ function detectPageChanged(
     if (r.url && estLaCible(r.url, cible)) return null;
   }
 
-  // Un relevé ultérieur à `position === null` (perte du top 100) n'annule PAS l'alerte ; une URL vide alors que la position
-  // est classée reste écartée.
+  // Une URL vide alors que la position est classée ne dit rien de la page : on ne conclut pas.
   for (const r of suivants) {
     if (r.position !== null && (!r.url || !r.url.trim())) return null;
   }
 
   const degrade = (r: ReleveCannibalisation): boolean => at100(r.position) - base > ctx.places;
   const courant = suivants[suivants.length - 1]!;
-  const classicDegraded = degrade(suivants[0]!) && degrade(suivants[1]!) && degrade(courant);
-  const lostAfterSwitch = courant.position === null && degrade(courant);
-  if (!classicDegraded && !lostAfterSwitch) return null;
-
-  // Dernière URL classée connue depuis le changement (peut être antérieure à courant si courant est null).
-  let lastRankedUrl = c.pageApres;
-  for (let i = suivants.length - 1; i >= 0; i--) {
-    const u = suivants[i]!.url?.trim();
-    if (u) {
-      lastRankedUrl = u;
-      break;
-    }
-  }
+  if (courant.position === null || !courant.url || !degrade(suivants[0]!) || !degrade(suivants[1]!) || !degrade(courant)) return null;
+  const urlClassee = courant.url.trim();
 
   const priorReading = [...okReadings].reverse().find((r) => r.weekStart < c.date);
   const cheminCible = cheminDe(cible);
-  const cheminClasse = cheminDe(lastRankedUrl);
+  const cheminClasse = cheminDe(urlClassee);
   const appareil = titreAppareil(appareils);
 
   const title = buildTitle(
-    (q) =>
-      `Cannibalisation possible sur « ${q} »${appareil} : la page classée n'est plus ${couper(cheminCible, 60)}, position ${placeText(base)} vers ${placeText(courant.position)}`,
+    (q, chemin) => `Cannibalisation possible sur « ${q} »${appareil} : la page classée n'est plus ${chemin(cheminCible)}, position ${placeText(base)} vers ${placeText(courant.position)}`,
     serie.query,
   );
   const positions = suivants
     .slice(-6)
-    .map((r) => `${placeText(r.position)} (semaine du ${r.weekStart})`)
+    .map((r) => placeText(r.position))
     .join(", ");
-  const debut = `Page cible : ${couper(cheminCible, 80)}. Page classée : ${couper(cheminClasse, 80)}, depuis la semaine du ${c.date}. Position avant le changement : ${placeText(base)} ; relevés suivants : ${positions}. `;
+  const debut = `Page cible : ${couper(cheminCible, 80)}. Page classée : ${couper(cheminClasse, 80)}, depuis la semaine du ${weekLabel(c.date)}. Position avant le changement : ${placeText(base)} ; relevés suivants : ${positions}. `;
 
   const detail: AlertDetail = {
     before: base,
@@ -319,9 +314,9 @@ function detectPageChanged(
     unit: "place",
     ...(appareils === "tous" ? {} : { device: appareils }),
     keyword: serie.query.slice(0, 300),
-    page: lastRankedUrl.slice(0, 2000),
+    page: urlClassee.slice(0, 2000),
     targetPage: cible.slice(0, 2000),
-    url: lastRankedUrl.slice(0, 2000),
+    url: urlClassee.slice(0, 2000),
     previousUrl: c.pageAvant.slice(0, 2000),
     reason: "page_changed",
     note: buildNote(debut),
@@ -338,7 +333,7 @@ function detectPageChanged(
 
 /**
  * Situation 1 : mauvaise page cible persistante — mot-clé classé avec une URL `!= targetPage` sur >= 2 relevés `OK`
- * consécutifs, même s'il n'a jamais été classé sur `targetPage` auparavant.
+ * consécutifs, même s'il n'a jamais été classé sur `targetPage` auparavant. Elle commence au premier relevé à la 30e place ou mieux.
  */
 function detectWrongTargetPersistent(
   serie: SerieCannibalisation,
@@ -353,6 +348,7 @@ function detectWrongTargetPersistent(
     if (r.position === null || !r.url || !r.url.trim() || estLaCible(r.url, cible)) break;
     run.unshift(r);
   }
+  while (run.length && !inTop(run[0]!.position, DEPART_MAX)) run.shift();
   if (run.length < 2) return null;
 
   const first = run[0]!;
@@ -363,10 +359,10 @@ function detectWrongTargetPersistent(
   const appareil = titreAppareil(appareils);
 
   const title = buildTitle(
-    (q) => `Mauvaise page classée sur « ${q} »${appareil} : ${couper(cheminClasse, 45)} au lieu de ${couper(cheminCible, 45)}`,
+    (q, chemin) => `Mauvaise page classée sur « ${q} »${appareil} : ${chemin(cheminClasse)} au lieu de ${chemin(cheminCible)}`,
     serie.query,
   );
-  const debut = `Page cible : ${couper(cheminCible, 80)}. Page classée : ${couper(cheminClasse, 80)} sur ${run.length} relevés consécutifs (depuis la semaine du ${first.weekStart}, position ${placeText(latest.position)}). `;
+  const debut = `Page cible : ${couper(cheminCible, 80)}. Page classée : ${couper(cheminClasse, 80)} sur ${run.length} relevés consécutifs (depuis la semaine du ${weekLabel(first.weekStart)}, position ${placeText(latest.position)}). `;
   const detail: AlertDetail = {
     before: first.position,
     after: latest.position,
@@ -400,7 +396,7 @@ export function evaluerSerieCannibalisation(serie: SerieCannibalisation, ctx: Co
   const allReadings = dedupReadings(serie.releves);
   const okReadings = allReadings.filter(isOk);
 
-  // Ordre de priorité : 1) co-classement intra-SERP (ownUrls), 2) changement de page dégradant / perte null, 3) mauvaise cible persistante.
+  // Ordre de priorité : 1) co-classement intra-SERP (ownUrls), 2) changement de page dégradant, 3) mauvaise cible persistante.
   return (
     detectIntraSerp(serie, cible, okReadings, ctx, appareils) ??
     detectPageChanged(serie, cible, allReadings, okReadings, ctx, appareils) ??
@@ -421,26 +417,35 @@ function estRevenueSurLaCible(s: SerieCannibalisation, since: string | null): bo
  * - mot-clé plus suivi ou page cible retirée : résolue ;
  * - retour sur la page cible : exige `HYSTERESIS_RECOVERY_READINGS` (2) relevés `OK` consécutifs proprement classés sur la
  *   cible (sans co-classement intra-SERP défavorable) depuis la date de l'alerte, avant d'auto-résoudre. Chaque appareil où une
- *   autre page est passée devant la cible depuis cette date doit y être revenu ; l'autre appareil ne bloque rien.
+ *   autre page est passée devant la cible depuis cette date doit y être revenu ; l'autre appareil ne bloque rien ;
+ * - un appareil où le site n'est plus classé au dernier relevé, ou qui n'a jamais été à la 30e place ou mieux, ne la garde pas ouverte.
+ *   Elle se rouvre sans message si une autre page que la cible est de nouveau classée.
  */
-export function cannibalisationStillHolds(
-  open: OpenAlertRef,
-  series: readonly SerieCannibalisation[],
-  pending?: ReadonlySet<string>,
-): boolean {
-  if (open.kind !== "cannibalisation") return false;
-  const keywordId = cannibalisationKeywordOf(open.dedupKey);
-  if (!keywordId) return false;
+export function cannibalisationHoldOf(open: OpenAlertRef, series: readonly SerieCannibalisation[], pending?: ReadonlySet<string>): Hold {
+  const keywordId = open.kind === "cannibalisation" ? cannibalisationKeywordOf(open.dedupKey) : null;
+  if (!keywordId) return { holds: false };
   const appareil = open.dedupKey.split(":")[4];
   const visee = (d: AlertRuleDevice): boolean => appareil === "tous" || appareil === d;
-  if ((["desktop", "mobile"] as const).some((d) => visee(d) && pending?.has(pendingKey(keywordId, d)))) return true;
+  if ((["desktop", "mobile"] as const).some((d) => visee(d) && pending?.has(pendingKey(keywordId, d)))) return { holds: true };
   const siennes = series.filter((x) => x.keywordId === keywordId && visee(x.device) && x.targetPage?.trim());
+  if (siennes.length === 0) return { holds: false, cause: "untracked" };
   const changeDate = open.dedupKey.split(":").at(-1);
   const since = changeDate && /^\d{4}-\d{2}-\d{2}$/.test(changeDate) ? changeDate : null;
   // Un appareil jamais classé ailleurs que sur la cible depuis l'alerte n'a rien à rétablir.
   const touchees = siennes.filter((s) => s.releves.some((r) => (!since || r.weekStart >= since) && estAilleurs(r, s.targetPage!.trim())));
-  if (touchees.length === 0) return siennes.length > 0 && !siennes.some((s) => estRevenueSurLaCible(s, since));
-  return touchees.some((s) => !estRevenueSurLaCible(s, since));
+  if (touchees.length === 0) return siennes.some((s) => estRevenueSurLaCible(s, since)) ? { holds: false, cause: "recovered" } : { holds: true };
+  const restantes = touchees.filter((s) => !estRevenueSurLaCible(s, since));
+  if (restantes.length === 0) return { holds: false, cause: "recovered" };
+  const classees = restantes.filter((s) => dedupReadings(s.releves).filter(isOk).at(-1)?.position !== null);
+  if (classees.length === 0) return { holds: false, cause: "not_ranked" };
+  return classees.some((s) => estPartieDAssezHaut(s, since)) ? { holds: true } : { holds: false, cause: "too_low" };
+}
+
+/** Une autre page que la cible a-t-elle été classée à la 30e place ou mieux, ou l'a-t-elle remplacée depuis ce rang, depuis `since` ? */
+function estPartieDAssezHaut(s: SerieCannibalisation, since: string | null): boolean {
+  const cible = s.targetPage!.trim();
+  const lus = dedupReadings(s.releves).filter(isOk);
+  return lus.some((r, i) => (!since || r.weekStart >= since) && estAilleurs(r, cible) && (inTop(r.position, DEPART_MAX) || inTop(lus[i - 1]?.position ?? null, DEPART_MAX)));
 }
 
 /** Relevé classé sur une autre page que la cible, ou avec une autre page devant elle. */

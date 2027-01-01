@@ -78,7 +78,7 @@ describe("evaluateRankAlerts", () => {
     expect([...ev.RANK_EVAL_KINDS]).toEqual(["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation", "custom", "digest"]);
   });
 
-  it("chute de position, sortie du top 10, concurrent devant et récapitulatif, de bout en bout", async () => {
+  it("chute de position, concurrent devant et récapitulatif, de bout en bout ; la sortie du top 10 ne double pas la chute", async () => {
     const site = await seedSite(t);
     await t.db.prisma.siteCompetitor.create({ data: { siteId: site.id, domain: "rival.com" } });
     const a = await keyword(site.id, "chute", { tags: JSON.stringify(["prioritaire"]) });
@@ -94,10 +94,9 @@ describe("evaluateRankAlerts", () => {
 
     await confirmDrop(site.id, a.id, 4, 14);
     const r = await ev.evaluateRankAlerts(input(site));
-    expect(kinds(r)).toEqual(["competitor_ahead", "digest", "leave_top10", "position_drop"]);
+    expect(kinds(r)).toEqual(["competitor_ahead", "digest", "position_drop"]);
     const keys = r.candidates.map((c) => c.dedupKey);
     expect(keys).toContain(positionDropKey({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W1 }));
-    expect(keys).toContain(leaveTop10Key({ siteId: site.id, keywordId: a.id, device: "mobile", weekStart: W1 }));
     expect(keys).toContain(competitorAheadKey({ siteId: site.id, keywordId: a.id, device: "mobile", domain: "rival.com", weekStart: W1 }));
     expect(keys).toContain(digestKey({ siteId: site.id, weekStart: W1 }));
     expect(r.keepKeys).toEqual([]);
@@ -175,13 +174,13 @@ describe("evaluateRankAlerts", () => {
     const r1 = await ev.evaluateRankAlerts(input(site, { openAlerts }));
     expect(r1.keepKeys.sort()).toEqual(
       [
-        open(still, "leave_top10").dedupKey,
         open(still, "position_drop").dedupKey,
-        open(recovered, "leave_top10").dedupKey,
         open(recovered, "position_drop").dedupKey,
         open(gone, "position_drop", { before: 4, after: 14 }).dedupKey,
       ].sort(),
     );
+    // Une sortie du top 10 ouverte à côté d'une chute ouverte est un doublon : close sans message.
+    expect(r1.resolveCauses).toMatchObject({ [open(still, "leave_top10").dedupKey]: "duplicate", [open(recovered, "leave_top10").dedupKey]: "duplicate" });
     expect(r1.keepCurrent?.[open(still, "position_drop").dedupKey]).toBe(15);
     expect(r1.keepCurrent?.[open(recovered, "position_drop").dedupKey]).toBe(5);
     const candidateKeys = new Set(r1.candidates.map((c) => c.dedupKey));
@@ -192,7 +191,7 @@ describe("evaluateRankAlerts", () => {
     await check(site.id, recovered.id, "2026-10-26", 4);
     const r2 = await ev.evaluateRankAlerts(input(site, { openAlerts, now: NOW_NEXT_MONDAY }));
     expect(r2.keepKeys.sort()).toEqual(
-      [open(still, "leave_top10").dedupKey, open(still, "position_drop").dedupKey, open(gone, "position_drop", { before: 4, after: 14 }).dedupKey].sort(),
+      [open(still, "position_drop").dedupKey, open(gone, "position_drop", { before: 4, after: 14 }).dedupKey].sort(),
     );
     expect(r2.keepCurrent?.[open(still, "position_drop").dedupKey]).toBe(16);
   });
@@ -214,7 +213,9 @@ describe("evaluateRankAlerts", () => {
     const rules = [rule(site.id, { id: "r1", keywordId: a.id, condition: "drop", threshold: 4 })];
     await t.db.prisma.siteCompetitor.create({ data: { siteId: site.id, domain: "rival.com" } });
     const waiting = await ev.evaluateRankAlerts(input(site, { openAlerts, rules }));
-    expect(waiting.keepKeys.sort()).toEqual(openAlerts.map((o) => o.dedupKey).sort());
+    // La sortie du top 10 double la chute ouverte : elle seule est close.
+    const gardees = openAlerts.filter((o) => o.kind !== "leave_top10").map((o) => o.dedupKey).sort();
+    expect(waiting.keepKeys.sort()).toEqual(gardees);
     // Interrupteur éteint : plus rien n'est gardé pour ce type (l'enregistrement résoudra).
     const noDrop = await ev.evaluateRankAlerts(input(site, { openAlerts, rules, settings: settings({ positionDrop: false }) }));
     expect(noDrop.keepKeys).not.toContain(openAlerts[0].dedupKey);
@@ -224,7 +225,7 @@ describe("evaluateRankAlerts", () => {
     // 1er relevé OK rétabli (W1 = 3) : hystérésis maintient ouvert avec detail.current = 3.
     await check(site.id, a.id, W1, 3);
     const firstOk = await ev.evaluateRankAlerts(input(site, { openAlerts: openAlerts.slice(0, 2), rules }));
-    expect(firstOk.keepKeys.sort()).toEqual(openAlerts.slice(0, 2).map((o) => o.dedupKey).sort());
+    expect(firstOk.keepKeys).toEqual([openAlerts[0].dedupKey]);
     expect(firstOk.keepCurrent?.[openAlerts[0].dedupKey]).toBe(3);
     // 2e relevé OK consécutif rétabli (2026-10-26 = 3) : résolues automatiquement.
     await check(site.id, a.id, "2026-10-26", 3);
@@ -265,7 +266,7 @@ describe("evaluateRankAlerts", () => {
     await check(site.id, a.id, "2026-10-26", 44, { device: "desktop" });
     await check(site.id, a.id, "2026-10-26", 2);
     const second = await ev.evaluateRankAlerts(input(site, { settings: only, now: new Date("2026-10-26T08:00:00Z") }));
-    expect(kinds(second)).toEqual(["leave_top10", "position_drop"]);
+    expect(kinds(second)).toEqual(["position_drop"]);
     const drop = second.candidates.find((c) => c.kind === "position_drop")!;
     expect(drop.dedupKey).toBe(positionDropKey({ siteId: site.id, keywordId: a.id, device: "desktop", weekStart: "2026-10-26" }));
     expect(drop.title).toBe("« logiciel promoteur » perd 43 places sur ordinateur (position 1 vers position 44)");
@@ -289,9 +290,9 @@ describe("evaluateRankAlerts", () => {
     // Les mêmes relevés, page de résultats lue cette fois : le site est absent sur les deux appareils (1 seul relevé -> plafonné warning).
     await t.db.prisma.seoRankCheck.updateMany({ where: { keywordId: a.id, weekStart: W1 }, data: { results: READ } });
     const read = await ev.evaluateRankAlerts(input(site, { settings: only }));
-    expect(kinds(read)).toEqual(["leave_top10", "leave_top10", "position_drop", "position_drop"]);
+    expect(kinds(read)).toEqual(["position_drop", "position_drop"]);
     expect(read.candidates.every((c) => c.severity === "warning")).toBe(true);
-    expect(read.candidates.every((c) => (c.detail.note ?? "").includes("Chute brutale sur un seul relevé"))).toBe(true);
+    expect(read.candidates.every((c) => (c.detail.note ?? "").includes("sur un seul relevé"))).toBe(true);
   });
 
   it("règles personnalisées : actives seulement, orphelines ignorées, deux appareils", async () => {

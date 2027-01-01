@@ -2,7 +2,7 @@
  * Règles PURES des alertes fondées sur les relevés de positions : aucune lecture de données, aucun accès à la base.
  * L'entrée est une liste de `RankPair` (un mot-clé suivi sur un appareil, semaine courante contre semaine précédente), construite
  * par `rank-data.ts`. La sortie est une liste de candidats (`AlertCandidate`) et, pour les alertes déjà ouvertes, le verdict
- * `stillHolds` qui sert à remplir `keepKeys`.
+ * `holdOf` qui sert à remplir `keepKeys`.
  *
  * Conventions : une position `null` = non classé = `NOT_RANKED_POSITION` (100) dans les comparaisons de places ;
  * « dans le top N » = classé ET position <= N (un mot-clé non classé n'est jamais dans un top).
@@ -52,6 +52,7 @@ import {
   type SeoAlertRuleDto,
 } from "./types";
 import type { AlertCandidate, OpenAlertRef } from "./eval-types";
+import { weekLabel } from "./week-label";
 
 export { at100, HYSTERESIS_RECOVERY_READINGS, inTop, MAX_WEEK_GAP_DAYS, type DeclineTest, type RankReading };
 
@@ -179,7 +180,7 @@ export type DeclineVerdict =
       /** Position de référence (avant la baisse) et semaine de son relevé. */
       before: number | null;
       beforeWeek: string;
-      /** Semaine où la baisse a été confirmée pour la première fois. */
+      /** Semaine où la baisse a été confirmée pour la première fois depuis le dernier bon relevé. */
       confirmedWeek: string;
       run: DeclineRun;
     };
@@ -209,11 +210,12 @@ export const BATCH_DROP_MIN_KEYWORDS = 5;
 export const BATCH_DROP_MIN_RATIO = 0.3;
 export const BATCH_DROP_RATIO_FLOOR = 3;
 
-const IMPLAUSIBLE_SINGLE_READING_NOTE = "Chute brutale sur un seul relevé — en attente de confirmation au prochain relevé.";
+/** Chute brutale vue une seule semaine : même phrase dans la carte et dans le message WhatsApp, jamais « confirmée ». */
+export const SINGLE_READING_TEXT = "Baisse vue sur les deux appareils, mais sur un seul relevé : le prochain relevé dira si elle dure.";
 
 /**
  * Une baisse depuis le top 10 est-elle établie au relevé courant ? Voir `decline-runs.ts` pour les deux preuves acceptées. Le verdict
- * reste « confirmed » tant que la baisse dure : `confirmedWeek` dit quand elle l'a été pour la première fois.
+ * reste « confirmed » tant que la baisse dure : `confirmedWeek` dit depuis quand.
  */
 export function assessDecline(p: RankPair, declined: DeclineTest): DeclineVerdict {
   const run = runsOf(p, declined).at(-1);
@@ -222,10 +224,10 @@ export function assessDecline(p: RankPair, declined: DeclineTest): DeclineVerdic
   if (!run.confirmation) return { status: run.lows.length === 1 ? "unconfirmed" : "none" };
   return {
     status: "confirmed",
-    proof: run.proofs.at(-1) ?? run.confirmation.proof,
+    proof: run.proofs.at(-1) ?? (run.latest ?? run.confirmation).proof,
     before: run.base.position,
     beforeWeek: run.base.weekStart,
-    confirmedWeek: run.confirmation.week,
+    confirmedWeek: (run.latest ?? run.confirmation).week,
     run,
   };
 }
@@ -237,22 +239,21 @@ const otherDeviceText = (d: AlertRuleDevice): string => deviceText(d === "mobile
 /** Chute brutale (plus de 50 places, ou disparition) qui n'a été vue qu'une semaine. */
 function isImplausibleSingleReading(v: ConfirmedDecline): boolean {
   const low = v.run.lows.at(-1)!;
-  return v.proof !== "two_readings" && (lossOf(v.run, low) > IMPLAUSIBLE_DROP_PLACES || low.position === null);
+  return (v.proof !== "two_readings" || v.run.latest === null) && (lossOf(v.run, low) > IMPLAUSIBLE_DROP_PLACES || low.position === null);
 }
 
-/** Phrase de preuve portée par le détail de l'alerte. */
+/** Phrase de preuve portée par le détail de l'alerte. Les semaines comparées sont dans le détail (`beforeWeek`, `weekStart`), pas ici. */
 function proofNote(p: RankPair, v: ConfirmedDecline, implausible: boolean): string {
   const low = v.run.lows.at(-1)!;
   const earlier = v.run.lows.at(-2);
   const parts: string[] = [];
-  if (v.proof === "both_devices") parts.push(`Baisse confirmée : le relevé ${otherDeviceText(p.device)} de la même semaine la montre aussi.`);
+  if (v.run.latest === null) parts.push("Nouveau recul après un bon relevé : le prochain relevé dira s'il dure.");
+  else if (implausible) parts.push(SINGLE_READING_TEXT);
+  else if (v.proof === "both_devices") parts.push(`Baisse confirmée : le relevé ${otherDeviceText(p.device)} de la même semaine la montre aussi.`);
   else {
-    parts.push(`Baisse confirmée par deux relevés de suite sur ${deviceText(p.device)} (position de départ relevée la semaine du ${v.beforeWeek}).`);
-    if (earlier && weekGapDays(earlier.weekStart, low.weekStart) > 7) {
-      parts.push(`Le relevé entre les semaines du ${earlier.weekStart} et du ${low.weekStart} n'a pas pu être mesuré : il n'est pas compté.`);
-    }
+    parts.push(`Baisse confirmée par deux relevés de suite sur ${deviceText(p.device)}.`);
+    if (earlier && weekGapDays(earlier.weekStart, low.weekStart) > 7) parts.push("Le relevé entre les deux n'a pas pu être mesuré : il n'est pas compté.");
   }
-  if (implausible) parts.push(IMPLAUSIBLE_SINGLE_READING_NOTE);
   if (isWeakReading(low)) parts.push("Le relevé de cette semaine n'a pas pu être contrôlé par un second passage.");
   const beyond = unmeasuredBeyond(low);
   if (beyond !== null) parts.push(`Google n'a rendu que ${beyond} résultats cette semaine : la position exacte est inconnue au-delà.`);
@@ -285,8 +286,9 @@ function declineFields(p: RankPair, v: ConfirmedDecline): Pick<AlertCandidate, "
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Critique : le niveau bas est vu sur DEUX relevés de suite du même appareil, dont un sûr, et la plus petite des deux pertes atteint
- * 3 fois le seuil. Une seule semaine, même recoupée par l'autre appareil, reste « à surveiller » : l'alerte s'aggrave au relevé suivant.
+ * Critique : le niveau de départ était tenu, le niveau bas est vu sur DEUX relevés sûrs de suite du même appareil, et la plus petite des
+ * deux pertes atteint 3 fois le seuil. Une seule semaine, même recoupée par l'autre appareil, reste « à surveiller » : l'alerte
+ * s'aggrave au relevé suivant.
  */
 const isCriticalDrop = (run: DeclineRun, places: number): boolean => heldTwice(run, (a, b) => Math.min(lossOf(run, a), lossOf(run, b)) >= 3 * places);
 
@@ -344,7 +346,7 @@ export function evaluatePositionDrop(pairs: readonly RankPair[], ctx: PositionDr
       dedupKey: positionDropBatchKey({ siteId: ctx.siteId, device, weekStart: confirmedWeek }),
       kind: "position_drop_batch",
       subject: `${n} mots-clés (${deviceText(device)})`,
-      title: `Chute groupée de ${n} mots-clés sur ${deviceText(device)} (semaine du ${weekStart})`,
+      title: `Chute groupée de ${n} mots-clés sur ${deviceText(device)} (semaine du ${weekLabel(weekStart)})`,
       detail: {
         ...(beforeWeeks.size === 1 ? { beforeWeek: [...beforeWeeks][0] } : {}),
         weekStart,
@@ -410,7 +412,7 @@ export function evaluateLeaveTop10(pairs: readonly RankPair[], ctx: RankRuleCont
       subject: p.query,
       title: `« ${p.query} » sort du top 10 sur ${deviceText(p.device)} (${placeText(verdict.before)} vers ${readingText(low)})`,
       ...fields,
-      // Critique : hors du top 100 sur deux relevés de suite, dont un sûr.
+      // Critique : hors du top 100 sur deux relevés sûrs de suite.
       severity: heldTwice(verdict.run, (a, b) => provenPosition(a) === at100(null) && provenPosition(b) === at100(null)) ? "critical" : "warning",
     });
   }
@@ -595,8 +597,8 @@ export function evaluateDigest(pairs: readonly RankPair[], ctx: { siteId: string
   return {
     dedupKey: digestKey({ siteId: ctx.siteId, weekStart: ctx.weekStart }),
     kind: "digest",
-    subject: `Semaine du ${ctx.weekStart}`,
-    title: `Récapitulatif de la semaine du ${ctx.weekStart} : ${stats.top3 + stats.top10} mot${stats.top3 + stats.top10 > 1 ? "s-clés" : "-clé"} dans le top 10, ${stats.gains} gain${stats.gains > 1 ? "s" : ""}, ${stats.losses} perte${stats.losses > 1 ? "s" : ""}`,
+    subject: `Semaine du ${weekLabel(ctx.weekStart)}`,
+    title: `Récapitulatif de la semaine du ${weekLabel(ctx.weekStart)} : ${stats.top3 + stats.top10} mot${stats.top3 + stats.top10 > 1 ? "s-clés" : "-clé"} dans le top 10, ${stats.gains} gain${stats.gains > 1 ? "s" : ""}, ${stats.losses} perte${stats.losses > 1 ? "s" : ""}`,
     detail: {
       device,
       weekStart: ctx.weekStart,
@@ -727,17 +729,12 @@ export function currentObservationFor(open: OpenAlertRef, current: readonly Rank
 }
 
 /**
- * Une alerte ouverte dont la clé n'est pas recréée ce passage reste-t-elle vraie ? `current` = paires actuelles.
- * Faux si le mot-clé a disparu (plus suivi ou plus de relevé). Les récapitulatifs ne sont jamais gardés.
+ * Une alerte ouverte dont la clé n'est pas recréée ce passage reste-t-elle vraie, et sinon pourquoi est-elle close ? `current` = paires
+ * actuelles. Close si le mot-clé a disparu (plus suivi ou plus de relevé). Les récapitulatifs ne sont jamais gardés.
  *
  * Contrat d'hystérésis (`position_drop`, `leave_top10`, `position_drop_batch`) : une alerte ne s'auto-résout pas après
  * 1 seul relevé rétabli ; elle exige 2 relevés sûrs rétablis depuis la semaine de l'alerte (voir `declineHold`).
  */
-export function stillHolds(open: OpenAlertRef, current: readonly RankPair[], ctx: StillHoldsContext): boolean {
-  return holdOf(open, current, ctx).holds;
-}
-
-/** Comme `stillHolds`, avec le motif de clôture des alertes de baisse. */
 export function holdOf(open: OpenAlertRef, current: readonly RankPair[], ctx: StillHoldsContext): Hold {
   const only = (holds: boolean): Hold => (holds ? HOLDS : { holds: false });
   if (open.kind === "digest" || open.kind === "page_error" || open.kind === "new_keywords" || open.kind === "traffic_drop" || open.kind === "new_blocking_issue") return only(false);

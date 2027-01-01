@@ -7,7 +7,7 @@
  */
 import { weekStartOf } from "@/lib/seo/rank-types";
 import { aloneDrops, isDeclineKind, planCannibalisation, planDeclines, type EpisodePlan } from "./alert-episodes";
-import { cannibalisationStillHolds, evaluateCannibalisation } from "./cannibalisation-rules";
+import { cannibalisationHoldOf, evaluateCannibalisation } from "./cannibalisation-rules";
 import { loadCannibalisationSeries } from "./cannibalisation-data";
 import { loadRankData } from "./rank-data";
 import {
@@ -73,13 +73,13 @@ export async function evaluateRankAlerts(input: EvalInput): Promise<EvaluationRe
     declines.push(...(alone?.size ? evaluatePositionDrop(data.pairs, { ...ctx, alone }) : found));
   }
   if (active.has("leave_top10")) declines.push(...evaluateLeaveTop10(data.pairs, ctx));
-  const plans: EpisodePlan[] = [planDeclines(declines, ofActive(isDeclineKind), (open) => holdOf(open, data.pairs, holdContext))];
+  const plans: EpisodePlan[] = [planDeclines(declines, ofActive(isDeclineKind), (open) => holdOf(open, data.pairs, holdContext), settings.positionDropPlaces)];
 
   if (active.has("cannibalisation")) {
     // Lecture à part, seulement quand l'interrupteur est actif : relevés et changements de page des mots-clés qui ont une page cible.
     const series = await loadCannibalisationSeries(site.id, input.now);
     const found = evaluateCannibalisation(series, { siteId: site.id, places: settings.cannibalisationPlaces });
-    plans.push(planCannibalisation(found, ofActive((k) => k === "cannibalisation"), series, (open) => cannibalisationStillHolds(open, series, data.pending)));
+    plans.push(planCannibalisation(found, ofActive((k) => k === "cannibalisation"), series, (open) => cannibalisationHoldOf(open, series, data.pending)));
   }
 
   const candidates: AlertCandidate[] = plans.flatMap((p) => p.candidates);

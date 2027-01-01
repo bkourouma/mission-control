@@ -275,7 +275,7 @@ describe("dispatchSeoAlertEmails", () => {
   it("les journaux « seomail: » n'interfèrent pas avec la collecte WhatsApp", async () => {
     const { collectSeoAlerts } = await import("./collect");
     const { getAlertSettings } = await import("@/lib/alerts/settings");
-    const a = await mkAlert();
+    const a = await mkAlert({ severity: "critical" });
     await run(okSend());
     const pending = await collectSeoAlerts(await getAlertSettings(), { now: NOW, appUrl: APP });
     expect(pending.map((p) => p.key)).toContain(a.dedupKey);

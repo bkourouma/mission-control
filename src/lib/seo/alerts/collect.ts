@@ -31,11 +31,20 @@ import { collectReportNotifications } from "@/lib/seo/reports/notifications";
 import { collectReleaseCheckupReminders } from "@/lib/seo/releases/reminders";
 import type { PendingAlert } from "@/lib/alerts/rules";
 import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
+import { groupByKeyword, keywordTitle } from "./keyword-lines";
+import { SINGLE_READING_TEXT } from "./rank-rules";
 import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
 import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertSwitchKey, type SeoAlertKind } from "./types";
 
 /** Durée de vie d'une situation à notifier si le moteur ne donne pas de borne (même valeur que le moteur). */
 const DEFAULT_MAX_AGE_MS = 12 * 3_600_000;
+/**
+ * Une alerte de position « à surveiller » n'ouvre pas de message à elle seule : elle part avec le prochain message de son site (le
+ * récapitulatif du lundi au plus tard). De même une alerte qui s'aggrave alors qu'un message l'avait déjà annoncée (`announcedAt`). Close
+ * entre-temps, elle n'aura dérangé personne. Au-delà de ce délai, elle part seule. Une critique jamais annoncée part tout de suite.
+ */
+const PATIENCE_MS = 7 * 86_400_000;
+const PATIENT_KINDS: readonly SeoAlertKind[] = ["position_drop", "leave_top10", "cannibalisation"];
 /** Alertes individuelles par cycle ; le reste passe dans la ligne de débordement. */
 const MAX_INDIVIDUAL = 5;
 /** Alertes lues par cycle. */
@@ -116,9 +125,23 @@ export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title
   } else {
     const detail = detailLine(parsed);
     if (detail) lines.push(detail);
+    if (isWaiting(row)) lines.push(SINGLE_READING_TEXT);
   }
   lines.push(alertsLink(appUrl, row.siteId));
   return lines.join("\n");
+}
+
+/** Chute brutale vue une seule semaine : le message le dit, avec la même phrase que la carte. */
+const isWaiting = (row: { kind?: string; detail: string }): boolean => (row.kind === "position_drop" || row.kind === "leave_top10") && parseAlertDetail(row.detail).awaitingConfirmation === true;
+
+/** Message d'un mot-clé qui recule sur ses deux appareils : une seule ligne pour les deux fiches, la plus grave donne l'icône. */
+function keywordText(rows: readonly CollectedRow[], appUrl: string): string {
+  const first = rows[0]!;
+  return [
+    `${SEVERITY_ICON[first.severity as AlertSeverity] ?? SEVERITY_ICON.warning} ${truncate(first.siteName, 60)} — ${truncate(keywordTitle(truncate(first.subject, 70), rows), MAX_TITLE)}`,
+    ...(rows.every(isWaiting) ? [SINGLE_READING_TEXT] : []),
+    alertsLink(appUrl, first.siteId),
+  ].join("\n");
 }
 
 /** Message unique des cannibalisations d'un site : le nombre, les premiers mots-clés et le lien. */
@@ -132,17 +155,52 @@ function cannibalisationsText(rows: readonly CollectedRow[], appUrl: string): st
   ].join("\n");
 }
 
+/**
+ * Baisse pas encore envoyée, mais dont le dernier relevé (`current`) est revenu près du niveau de départ : on n'annonce pas une chute qui
+ * n'existe plus. Elle reste à l'écran ; si la position rechute, l'alerte est mise à jour et le message part.
+ */
+function isBack(r: Pick<CollectedRow, "kind" | "detail">, places: number): boolean {
+  const { before, current } = parseAlertDetail(r.detail);
+  if (typeof current !== "number") return false;
+  if (r.kind === "leave_top10") return current <= 10;
+  return r.kind === "position_drop" && typeof before === "number" && current - before < places;
+}
+
+/** Message unique des récapitulatifs de la semaine : les chiffres de chaque site, sur une ligne. */
+function digestsText(rows: readonly CollectedRow[], appUrl: string): string {
+  const figures = rows.map((r) => `${truncate(r.siteName, 40)} (${r.title.split(" : ").slice(1).join(" : ") || "voir le détail"})`).join(" ; ");
+  return [`${SEVERITY_ICON.info} Récapitulatif de la semaine pour ${rows.length} sites : ${figures}`, `${trimSlash(appUrl)}/seo`].join("\n");
+}
+
+function groupText(rows: readonly CollectedRow[], appUrl: string): string {
+  if (rows[0]!.kind === "cannibalisation") return cannibalisationsText(rows, appUrl);
+  return rows[0]!.kind === "digest" ? digestsText(rows, appUrl) : keywordText(rows, appUrl);
+}
+
+/**
+ * Début de la fenêtre des alertes qui attendent le prochain message. Un moteur activé depuis moins de 12 h (borne plus récente) ne
+ * remonte pas avant son activation.
+ */
+const patientSinceOf = (now: Date, since: Date): Date => (now.getTime() - since.getTime() < DEFAULT_MAX_AGE_MS ? since : new Date(now.getTime() - PATIENCE_MS - DEFAULT_MAX_AGE_MS));
+
+/** Alertes encore à notifier : la fenêtre du moteur, élargie pour les alertes qui savent attendre. */
+const windowWhere = (now: Date, since: Date) => ({ OR: [{ firstSeenAt: { gte: since } }, { firstSeenAt: { gte: patientSinceOf(now, since) }, kind: { in: [...PATIENT_KINDS] } }] });
+
+/** Alerte de position qui peut attendre le prochain message. */
+const isPatient = (r: Pick<CollectedRow, "kind" | "severity" | "detail">): boolean =>
+  PATIENT_KINDS.includes(r.kind as SeoAlertKind) && (r.severity !== "critical" || parseAlertDetail(r.detail).announcedAt !== undefined);
+
 /** Pose `notifiedAt` sur les alertes dont l'envoi est confirmé par le journal du moteur. */
-async function syncNotified(since: Date): Promise<void> {
+async function syncNotified(now: Date, since: Date): Promise<void> {
   const pending = await prisma.seoAlert.findMany({
-    where: { notifiedAt: null, firstSeenAt: { gte: since } },
+    where: { notifiedAt: null, ...windowWhere(now, since) },
     select: { id: true, dedupKey: true },
     take: MAX_SYNC,
   });
   const logs = await prisma.alertLog.findMany({
     where: {
       status: "SENT",
-      OR: [{ dedupKey: { in: pending.map((p) => p.dedupKey) } }, { dedupKey: { startsWith: MORE_PREFIX }, updatedAt: { gte: since } }],
+      OR: [{ dedupKey: { in: pending.map((p) => p.dedupKey) } }, { dedupKey: { startsWith: MORE_PREFIX }, updatedAt: { gte: patientSinceOf(now, since) } }],
     },
     select: { dedupKey: true, updatedAt: true },
   });
@@ -176,14 +234,14 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
   if (!settings.alertSeo) return [];
   const since = ctx.since ?? new Date(ctx.now.getTime() - DEFAULT_MAX_AGE_MS);
 
-  await syncNotified(since);
+  await syncNotified(ctx.now, since);
 
   // Alertes que le moteur supprimera : journal FAILED depuis moins de 5 minutes, ou FAILED après 3 essais.
   const failedLogs = await prisma.alertLog.findMany({
     where: {
       status: "FAILED",
       dedupKey: { startsWith: "seo:" },
-      updatedAt: { gte: since },
+      updatedAt: { gte: patientSinceOf(ctx.now, since) },
       OR: [{ attempts: { gte: MAX_ATTEMPTS } }, { updatedAt: { gt: new Date(ctx.now.getTime() - RETRY_DELAY_MS) } }],
     },
     select: { dedupKey: true },
@@ -196,7 +254,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     where: {
       status: "OPEN",
       notifiedAt: null,
-      firstSeenAt: { gte: since },
+      AND: [windowWhere(ctx.now, since)],
       kind: { in: [...ALERT_KINDS] },
       NOT: SILENT_ALERT_WHERE, // hausses du trafic : visibles à l'écran, jamais poussées
       site: { archivedAt: null },
@@ -222,35 +280,55 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
   const siteIds = [...new Set(rows.map((r) => r.siteId))];
   const switchRows = siteIds.length ? await prisma.seoSiteAlertSettings.findMany({ where: { siteId: { in: siteIds } } }) : [];
   const switchesBySite = new Map<string, SiteSwitches>(switchRows.map((s) => [s.siteId, s]));
+  const placesBySite = new Map(switchRows.map((s) => [s.siteId, s.positionDropPlaces]));
   const defaults: SiteSwitches = DEFAULT_SITE_ALERT_SETTINGS;
 
-  const kept: CollectedRow[] = rows
+  const all: CollectedRow[] = rows
+    .filter((r) => r.firstSeenAt >= since || isPatient(r))
+    .filter((r) => !isBack(r, placesBySite.get(r.siteId) ?? DEFAULT_SITE_ALERT_SETTINGS.positionDropPlaces))
     .filter((r) => kindAllowed(r.kind, r.rule ? r.rule.enabled : null, switchesBySite.get(r.siteId) ?? defaults))
     .map((r) => ({ id: r.id, siteId: r.siteId, siteName: r.site.name, kind: r.kind, dedupKey: r.dedupKey, subject: r.subject, title: r.title, severity: r.severity, detail: r.detail, firstSeenAt: r.firstSeenAt }));
 
-  kept.sort(
+  // À gravité égale, une chute groupée passe d'abord et une cannibalisation (une hypothèse) en dernier : une chute ne doit pas finir
+  // dans la ligne « …et N autres » à cause d'elle.
+  const order = (r: CollectedRow): number => (r.kind === "position_drop_batch" ? 0 : r.kind === "cannibalisation" ? 2 : 1);
+  all.sort(
     (a, b) =>
-      (SEVERITY_RANK[a.severity] ?? 1) - (SEVERITY_RANK[b.severity] ?? 1) || a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || a.dedupKey.localeCompare(b.dedupKey),
+      (SEVERITY_RANK[a.severity] ?? 1) - (SEVERITY_RANK[b.severity] ?? 1) || order(a) - order(b) || a.firstSeenAt.getTime() - b.firstSeenAt.getTime() || a.dedupKey.localeCompare(b.dedupKey),
   );
 
+  // Rien d'autre à dire : ces alertes attendent le récapitulatif de leur site (s'il est actif).
+  const canWait = (r: CollectedRow): boolean =>
+    isPatient(r) &&
+    (switchesBySite.get(r.siteId) ?? defaults).weeklyDigest &&
+    ctx.now.getTime() - r.firstSeenAt.getTime() < PATIENCE_MS;
+  const talking = new Set(all.filter((r) => !canWait(r)).map((r) => r.siteId));
+  const kept = all.filter((r) => talking.has(r.siteId));
+
+  // Une ligne par mot-clé qui baisse, une pour les cannibalisations d'un site, une pour les récapitulatifs de tous les sites.
   const messages: CollectedRow[][] = [];
-  const cannibalisations = new Map<string, CollectedRow[]>();
-  for (const r of kept) {
-    const same = r.kind === "cannibalisation" ? cannibalisations.get(r.siteId) : undefined;
+  const shared = new Map<string, CollectedRow[]>();
+  for (const message of groupByKeyword(kept)) {
+    const r = message[0]!;
+    const group = r.kind === "cannibalisation" ? r.siteId : r.kind === "digest" ? "digest" : null;
+    const same = group ? shared.get(group) : undefined;
     if (same) {
       same.push(r);
       continue;
     }
-    const message = [r];
     messages.push(message);
-    if (r.kind === "cannibalisation") cannibalisations.set(r.siteId, message);
+    if (group) shared.set(group, message);
   }
   const out: PendingAlert[] = messages
     .slice(0, MAX_INDIVIDUAL)
     .map((m) =>
       m.length === 1
         ? { key: m[0]!.dedupKey, kind: "seo", text: alertText(m[0]!, ctx.appUrl) }
-        : { key: overflowKey(m.map((r) => r.id)), kind: "seo", text: cannibalisationsText(m.slice(0, MAX_OVERFLOW_IDS), ctx.appUrl) },
+        : {
+            key: overflowKey(m.map((r) => r.id)),
+            kind: "seo",
+            text: groupText(m.slice(0, MAX_OVERFLOW_IDS), ctx.appUrl),
+          },
     );
 
   const overflow = messages.slice(MAX_INDIVIDUAL).flat();

@@ -329,14 +329,17 @@ export const CANNIBALISATION_REASONS = ["wrong_target_persistent", "page_changed
 export type CannibalisationReason = (typeof CANNIBALISATION_REASONS)[number];
 
 /** Pourquoi une alerte a été résolue automatiquement (affiché dans la carte ; jamais envoyé). */
-export const RESOLVED_CAUSES = ["recovered", "relapse", "unconfirmed", "duplicate", "untracked"] as const;
+export const RESOLVED_CAUSES = ["recovered", "relapse", "unconfirmed", "duplicate", "handled", "untracked", "not_ranked", "too_low"] as const;
 export type ResolvedCause = (typeof RESOLVED_CAUSES)[number];
 export const RESOLVED_CAUSE_TEXTS: Record<ResolvedCause, string> = {
   recovered: "Position rétablie sur deux relevés.",
   relapse: "La position était revenue, puis une nouvelle baisse a été confirmée : elle a sa propre alerte.",
   unconfirmed: "Retirée : aucun second relevé ne confirme cette baisse.",
-  duplicate: "Retirée : une autre alerte couvre déjà la même situation.",
-  untracked: "Mot-clé plus suivi, ou plus relevé sur cet appareil.",
+  duplicate: "Retirée : une autre alerte ouverte couvre déjà la même situation.",
+  handled: "Retirée : vous aviez déjà résolu une alerte pour cette même baisse.",
+  untracked: "Mot-clé plus suivi, sans page cible ou plus relevé sur cet appareil.",
+  not_ranked: "Retirée : le site n'est plus classé sur ce mot-clé, c'est l'alerte de chute qui le suit.",
+  too_low: "Retirée : le mot-clé partait de trop loin (au-delà de la 30e place) pour conclure.",
 };
 
 /**
@@ -350,7 +353,11 @@ export const RESOLVED_CAUSE_TEXTS: Record<ResolvedCause, string> = {
  *  - `items` : lignes détaillées d'une alerte groupée (chute groupée, nouveaux mots-clés, pages d'un problème, récapitulatif) ;
  *  - `note` : phrase d'explication courte, sans secret ni donnée personnelle ;
  *  - `awaitingConfirmation` : chute brutale vue une seule semaine, le relevé suivant doit la confirmer avant d'agir ;
- *  - `resolvedCause` : motif de la résolution automatique.
+ *  - `resolvedCause` : motif de la résolution automatique ;
+ *  - `appearedAt` : date d'apparition d'origine d'une alerte aggravée ou rouverte avec un nouveau message (`firstSeenAt` repart alors à
+ *    la date de l'envoi, que lisent les fenêtres d'envoi et l'autopilote) ;
+ *  - `announcedAt` : date du message qui avait déjà annoncé une alerte aggravée depuis (l'aggravation part avec le message suivant) ;
+ *  - `criticalNotified` : alerte déjà envoyée comme critique, puis ramenée à « à surveiller » ; si elle redevient critique, rien ne repart.
  */
 export const alertDetailSchema = z.strictObject({
   before: detailValue.optional(),
@@ -381,6 +388,9 @@ export const alertDetailSchema = z.strictObject({
   note: z.string().max(500).optional(),
   awaitingConfirmation: z.boolean().optional(),
   resolvedCause: z.enum(RESOLVED_CAUSES).optional(),
+  appearedAt: z.iso.datetime().optional(),
+  announcedAt: z.iso.datetime().optional(),
+  criticalNotified: z.boolean().optional(),
   /**
    * Alerte « Page importante non indexée » seulement. `returnedToIndex` : posé sur une alerte RÉSOLUE automatiquement quand
    * une inspection a vu la page de nouveau indexée (c'est ce qui autorise un nouveau message si l'exclusion revient).

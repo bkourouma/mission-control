@@ -18,6 +18,7 @@ import {
   type SeoAlertKind,
   type SiteAlertSettings,
 } from "@/lib/seo/alerts/types";
+import { weekLabel } from "@/lib/seo/alerts/week-label";
 import { indexationDetailHref } from "@/lib/seo/indexation/labels";
 import { RANK_DEVICE_PARAM_VALUES, RANK_PARAMS } from "@/lib/seo/rank-metrics-types";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
@@ -240,10 +241,7 @@ export function absoluteDateLabel(iso: string): string {
 }
 
 /** Date lisible d'une semaine ISO (AAAA-MM-JJ), ex. « 12 octobre 2026 ». */
-export function weekDateLabel(isoDay: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) return isoDay;
-  return absoluteDateLabel(`${isoDay}T00:00:00.000Z`);
-}
+export const weekDateLabel = weekLabel;
 
 // ─────────────────────────────────────────────────────────────
 // Avant / après
@@ -251,14 +249,18 @@ export function weekDateLabel(isoDay: string): string {
 
 const NUMBER = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 });
 
-/** Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. */
+/**
+ * Valeur lisible : nombre à la française, texte tel quel, oui/non, « — » si absente ; unité collée par une espace insécable. Une position
+ * (unité « place ») est un rang, pas une quantité : « 1re place », « 8e place ».
+ */
 export function formatDetailValue(value: AlertDetailValue | undefined, unit?: string): string {
   if (value === undefined || value === null) return "—";
   if (typeof value === "boolean") return value ? "oui" : "non";
   const text = typeof value === "number" ? NUMBER.format(value) : value;
   if (!unit) return text;
   if (unit === "%") return `${text} %`;
-  // Accord de l'unité : « 1 place », « 5 places » (inchangée si elle finit déjà par s ou x).
+  if (unit === "place" && typeof value === "number") return `${text}${value === 1 ? "re" : "e"} place`;
+  // Accord de l'unité : « 1 clic », « 5 clics » (inchangée si elle finit déjà par s ou x).
   const many = typeof value === "number" && Math.abs(value) >= 2 && !/[sx]$/.test(unit);
   return `${text} ${many ? `${unit}s` : unit}`;
 }

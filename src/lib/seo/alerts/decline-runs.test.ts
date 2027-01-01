@@ -55,11 +55,17 @@ describe("relevés faibles (chute non confirmée par la collecte)", () => {
     expect(last(serie(3, 3, { faible: 40 }), serie(3, 3, 40))!.confirmation?.proof).toBe("both_devices");
   });
 
-  it("deux relevés de suite : les faibles comptent, mais deux faibles ne rendent jamais une alerte critique", () => {
-    const weak = last(serie(3, 3, { faible: 40 }, { faible: 41 }))!;
-    expect(weak.confirmation?.proof).toBe("two_readings");
-    expect(heldTwice(weak, () => true)).toBe(false);
-    expect(heldTwice(last(serie(3, 3, { faible: 40 }, 41))!, () => true)).toBe(true);
+  it("deux relevés de suite : il faut un relevé sûr pour confirmer, deux pour une alerte critique", () => {
+    const confirmation = (...list: R[]) => last(serie(3, 3, ...list))!.confirmation?.proof ?? null;
+    const critique = (...list: R[]) => heldTwice(last(serie(3, 3, ...list))!, () => true);
+    expect(confirmation({ faible: 40 }, { faible: 41 })).toBeNull();
+    expect(confirmation({ lu: 30 }, { lu: 30 })).toBeNull();
+    for (const mixte of [[{ faible: 40 }, 41], [{ lu: 30 }, 41], [40, { lu: 30 }]] as R[][]) {
+      expect(confirmation(...mixte)).toBe("two_readings");
+      expect(critique(...mixte)).toBe(false);
+    }
+    expect(critique(40, 41)).toBe(true);
+    expect(critique({ lu: 30 }, 40, null)).toBe(true);
   });
 });
 
@@ -88,7 +94,24 @@ describe("niveau de départ", () => {
   });
 });
 
+describe("disparition", () => {
+  it("deux absences sûres de suite, comparées au meilleur niveau tenu, même hors du top 10 au moment de disparaître", () => {
+    const run = last(serie(1, 1, 56, 54, null, null))!;
+    expect(run).toMatchObject({ base: { position: 1 }, baseSeen: "yes", latest: { proof: "two_readings" } });
+    expect(last(serie(25, 25, null, null))).toMatchObject({ base: { position: 25 }, baseSeen: "unknown", confirmation: { week: WEEKS[3] } });
+  });
+
+  it("une seule absence, des pages lues en partie ou un niveau jamais tenu ne suffisent pas", () => {
+    for (const list of [[25, 25, null], [25, 25, { lu: 30 }, { lu: 30 }], [25, 70, null, null], [60, 60, null, null]] as R[][]) expect(last(serie(...list))?.confirmation ?? null).toBeNull();
+  });
+});
+
 describe("fin de suite et rechute", () => {
+  it("baisse confirmée : un seul bon relevé ne la termine pas, deux de suite oui", () => {
+    expect(runs(serie(3, 3, 25, 25, 4, 25)).map((r) => r.ended)).toEqual([false]);
+    expect(runs(serie(3, 3, 25, 25, 4, 4)).map((r) => r.ended)).toEqual([true]);
+  });
+
   it("3, 3, 20, 3, 25, 26 : la première baisse est terminée, la rechute est une autre suite, confirmée une fois", () => {
     const [first, second] = runs(serie(3, 3, 20, 3, 25, 26));
     expect(first).toMatchObject({ ended: true, confirmation: null });

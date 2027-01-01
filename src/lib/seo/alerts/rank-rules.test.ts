@@ -6,6 +6,7 @@ import {
   HYSTERESIS_RECOVERY_READINGS,
   IMPLAUSIBLE_DROP_PLACES,
   MAX_WEEK_GAP_DAYS,
+  SINGLE_READING_TEXT,
   assessDecline,
   conditionHolds,
   currentObservationFor,
@@ -21,7 +22,7 @@ import {
   parseOpenKey,
   priorityPairs,
   pendingKey,
-  stillHolds,
+  holdOf,
   type RankPair,
   type RankRuleContext,
 } from "./rank-rules";
@@ -131,22 +132,23 @@ describe("position_drop", () => {
     expect(singleNull).toHaveLength(1);
     expect(singleNull[0].severity).toBe("warning");
     expect(singleNull[0].detail.after).toBeNull();
-    expect(singleNull[0].detail.note).toContain("Chute brutale sur un seul relevé");
+    expect(singleNull[0].detail.note).toBe(SINGLE_READING_TEXT);
+    expect(singleNull[0].detail.note).not.toContain("confirmée");
 
     // Borne exacte : 50 places (5 -> 55) n'est pas « brutale », 51 places (5 -> 56) l'est. Une seule semaine n'est jamais critique.
     const drop50 = evaluatePositionDrop([both({ keywordId: "b", previousPosition: 5, position: 55 })], CTX);
     const drop51 = evaluatePositionDrop([both({ keywordId: "c", previousPosition: 5, position: 56 })], CTX);
     expect(drop50[0].severity).toBe("warning");
-    expect(drop50[0].detail.note).not.toContain("Chute brutale");
+    expect(drop50[0].detail.note).not.toContain(SINGLE_READING_TEXT);
     expect(drop51[0].severity).toBe("warning");
-    expect(drop51[0].detail.note).toContain("Chute brutale sur un seul relevé");
+    expect(drop51[0].detail.note).toBe(SINGLE_READING_TEXT);
 
     // 2 relevés consécutifs sur le même appareil (two_readings) : null et > 50 places passent bien en critical.
     const twoNull = evaluatePositionDrop([series("d", [null, null, 6, 6], [6, 6, 6, 6])], CTX);
     expect(twoNull).toHaveLength(1);
     expect(twoNull[0].severity).toBe("critical");
     expect(twoNull[0].detail).toMatchObject({ before: 6, after: null, beforeWeek: OLDER, weekStart: WEEK });
-    expect(twoNull[0].detail.note).not.toContain("Chute brutale");
+    expect(twoNull[0].detail.note).not.toContain(SINGLE_READING_TEXT);
 
     const twoOver50 = evaluatePositionDrop([series("e", [60, 62, 5, 5], [5, 5, 5, 5])], CTX);
     expect(twoOver50).toHaveLength(1);
@@ -214,9 +216,10 @@ describe("position_drop", () => {
     expect(confirmedOut[0].severity).toBe("critical");
     expect(confirmedOut[0].unconfirmed).toBeUndefined();
 
-    // Si les deux relevés bas sont faibles (SUSPECT), la salve reste warning.
-    const suspectTwo = twoOk.map((p) => ({ ...p, status: "SUSPECT" as const, history: p.history?.map((h, i) => (i < 2 ? { ...h, status: "SUSPECT" as const } : h)) }));
-    const suspectOut = evaluatePositionDrop(suspectTwo, CTX);
+    // Un seul des deux relevés bas est sûr : la salve reste warning. Aucun n'est sûr (SUSPECT) : rien ne part.
+    const suspect = (n: number) => twoOk.map((p) => ({ ...p, status: "SUSPECT" as const, history: p.history?.map((h, i) => (i < n ? { ...h, status: "SUSPECT" as const } : h)) }));
+    expect(evaluatePositionDrop(suspect(2), CTX)).toEqual([]);
+    const suspectOut = evaluatePositionDrop(suspect(1), CTX);
     expect(suspectOut).toHaveLength(1);
     expect(suspectOut[0].severity).toBe("warning");
     expect(suspectOut[0].unconfirmed).toBe(true);
@@ -326,7 +329,8 @@ describe("baisse confirmée par un second relevé", () => {
     expect(out).toHaveLength(1);
     expect(out[0].title).toBe("« a » perd 43 places sur ordinateur (position 1 vers position 44)");
     expect(out[0].detail).toMatchObject({ before: 1, after: 44, beforeWeek: OLDER, weekStart: WEEK });
-    expect(out[0].detail.note).toContain(OLDER);
+    // Les semaines comparées sont dans le détail : la note ne les répète pas.
+    expect(out[0].detail.note).toBe("Baisse confirmée par deux relevés de suite sur ordinateur.");
     expect(out[0].severity).toBe("critical");
   });
 
@@ -421,7 +425,7 @@ describe("leave_top10", () => {
     const single = evaluateLeaveTop10([tagged({ keywordId: "a", previousPosition: 4, position: null })], CTX);
     expect(single).toHaveLength(1);
     expect(single[0].severity).toBe("warning");
-    expect(single[0].detail.note).toContain("Chute brutale sur un seul relevé");
+    expect(single[0].detail.note).toBe(SINGLE_READING_TEXT);
 
     const two = evaluateLeaveTop10([series("a", [null, null, 4, 4], [4, 4, 4, 4], { tags: ["prioritaire"] })], CTX);
     expect(two).toHaveLength(1);
@@ -618,7 +622,7 @@ describe("récapitulatif", () => {
   });
 });
 
-describe("stillHolds", () => {
+describe("holdOf", () => {
   const open = (kind: OpenAlertRef["kind"], dedupKey: string, detail: OpenAlertRef["detail"] = {}, ruleId: string | null = null): OpenAlertRef => ({ dedupKey, kind, subject: "a", detail, ruleId });
   const OLD = "2026-10-12";
   const ctx = { positionDropPlaces: 5 };
@@ -636,8 +640,8 @@ describe("stillHolds", () => {
     const key = positionDropKey({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: OLD });
     const o = open("position_drop", key, { before: 4, after: 9, weekStart: OLD });
     // Toujours en baisse -> reste ouverte.
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 9 })], ctx)).toBe(true);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: null })], ctx)).toBe(true);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 9 })], ctx).holds).toBe(true);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: null })], ctx).holds).toBe(true);
     // 1 seul relevé OK rétabli (10-19 = 8, alors que 10-12 = 9) -> hystérésis : reste ouverte.
     const oneRecovered = pair({
       keywordId: "k1",
@@ -648,7 +652,7 @@ describe("stillHolds", () => {
         { weekStart: "2026-10-12", position: 9, status: "OK" },
       ],
     });
-    expect(stillHolds(o, [oneRecovered], ctx)).toBe(true);
+    expect(holdOf(o, [oneRecovered], ctx).holds).toBe(true);
     // 2 relevés consécutifs rétablis mais l'un est SUSPECT -> ne résout pas.
     const oneSuspect = pair({
       keywordId: "k1",
@@ -660,7 +664,7 @@ describe("stillHolds", () => {
         { weekStart: "2026-10-12", position: 9, status: "OK" },
       ],
     });
-    expect(stillHolds(o, [oneSuspect], ctx)).toBe(true);
+    expect(holdOf(o, [oneSuspect], ctx).holds).toBe(true);
     // 2 relevés OK consécutifs rétablis depuis la semaine de l'alerte -> auto-résolue !
     const twoOkRecovered = pair({
       keywordId: "k1",
@@ -672,16 +676,16 @@ describe("stillHolds", () => {
         { weekStart: "2026-10-12", position: 9, status: "OK" },
       ],
     });
-    expect(stillHolds(o, [twoOkRecovered], ctx)).toBe(false);
+    expect(holdOf(o, [twoOkRecovered], ctx).holds).toBe(false);
     // Autre appareil, mot-clé absent ou détail sans before -> résolue.
-    expect(stillHolds(o, [pair({ keywordId: "k1", device: "desktop", position: 20 })], ctx)).toBe(false);
-    expect(stillHolds(o, [], ctx)).toBe(false);
-    expect(stillHolds(open("position_drop", key, {}), [pair({ keywordId: "k1", position: 50 })], ctx)).toBe(false);
+    expect(holdOf(o, [pair({ keywordId: "k1", device: "desktop", position: 20 })], ctx).holds).toBe(false);
+    expect(holdOf(o, [], ctx).holds).toBe(false);
+    expect(holdOf(open("position_drop", key, {}), [pair({ keywordId: "k1", position: 50 })], ctx).holds).toBe(false);
     // Pas de relevé cette semaine pour un mot-clé encore suivi : donnée manquante, l'alerte est gardée.
-    expect(stillHolds(o, [], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) })).toBe(true);
-    expect(stillHolds(o, [], { ...ctx, pending: new Set([pendingKey("k1", "desktop"), pendingKey("k2", "mobile")]) })).toBe(false);
+    expect(holdOf(o, [], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) }).holds).toBe(true);
+    expect(holdOf(o, [], { ...ctx, pending: new Set([pendingKey("k1", "desktop"), pendingKey("k2", "mobile")]) }).holds).toBe(false);
     // Relevés présents (2 OK rétablis) : résolue, même si le couple figure par erreur dans « pending ».
-    expect(stillHolds(o, [twoOkRecovered], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) })).toBe(false);
+    expect(holdOf(o, [twoOkRecovered], { ...ctx, pending: new Set([pendingKey("k1", "mobile")]) }).holds).toBe(false);
   });
 
   it("hystérésis scénario 21/12 → 23/12 → 28/12 : réécriture en place de la semaine d'alerte ne résout pas prématurément", () => {
@@ -697,7 +701,7 @@ describe("stillHolds", () => {
         { weekStart: "2026-12-14", position: 3, status: "OK" },
       ],
     });
-    expect(stillHolds(o, [dec23], ctx)).toBe(true);
+    expect(holdOf(o, [dec23], ctx).holds).toBe(true);
     expect(currentObservationFor(o, [dec23])).toBe(4);
     // 28/12 rechute à 60 -> reste ouverte sans aucune oscillation.
     const dec28Drop = pair({
@@ -709,7 +713,7 @@ describe("stillHolds", () => {
         { weekStart: "2026-12-21", position: 4, status: "OK" },
       ],
     });
-    expect(stillHolds(o, [dec28Drop], ctx)).toBe(true);
+    expect(holdOf(o, [dec28Drop], ctx).holds).toBe(true);
     // 28/12 confirmé rétabli à 5 (2e relevé OK >= 2026-12-21) -> auto-résolue proprement.
     const dec28Ok = pair({
       keywordId: "k1",
@@ -720,28 +724,28 @@ describe("stillHolds", () => {
         { weekStart: "2026-12-21", position: 4, status: "OK" },
       ],
     });
-    expect(stillHolds(o, [dec28Ok], ctx)).toBe(false);
+    expect(holdOf(o, [dec28Ok], ctx).holds).toBe(false);
   });
 
   it("leave_top10 (hystérésis 2 relevés OK) : maintenue hors top 10 ou après 1 seul retour, résolue après 2 relevés OK consécutifs dans le top 10", () => {
     const o = open("leave_top10", leaveTop10Key({ siteId: "s1", keywordId: "k1", device: "mobile", weekStart: OLD }), { weekStart: OLD });
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 11 })], ctx)).toBe(true);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: null })], ctx)).toBe(true);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 11 })], ctx).holds).toBe(true);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: null })], ctx).holds).toBe(true);
     // 1 seul relevé dans le top 10 -> maintenue.
     expect(
-      stillHolds(
+      holdOf(
         o,
         [pair({ keywordId: "k1", weekStart: "2026-10-19", position: 10, history: [{ weekStart: "2026-10-19", position: 10, status: "OK" }, { weekStart: "2026-10-12", position: 15, status: "OK" }] })],
         ctx,
-      ),
+      ).holds,
     ).toBe(true);
     // 2 relevés OK consécutifs dans le top 10 -> résolue.
     expect(
-      stillHolds(
+      holdOf(
         o,
         [pair({ keywordId: "k1", weekStart: "2026-10-26", position: 8, history: [{ weekStart: "2026-10-26", position: 8, status: "OK" }, { weekStart: "2026-10-19", position: 10, status: "OK" }] })],
         ctx,
-      ),
+      ).holds,
     ).toBe(false);
   });
 
@@ -760,69 +764,69 @@ describe("stillHolds", () => {
     const oneRec = ["k1", "k2", "k3"].map((id) =>
       pair({ keywordId: id, weekStart: "2026-10-19", position: 4, history: [{ weekStart: "2026-10-19", position: 4, status: "OK" }, { weekStart: "2026-10-12", position: null, status: "OK" }] }),
     );
-    expect(stillHolds(o, oneRec, ctx)).toBe(true);
+    expect(holdOf(o, oneRec, ctx).holds).toBe(true);
     // 2 relevés OK consécutifs rétablis -> salve résorbée -> résolue.
     const twoRec = ["k1", "k2", "k3"].map((id) =>
       pair({ keywordId: id, weekStart: "2026-10-26", position: 4, history: [{ weekStart: "2026-10-26", position: 4, status: "OK" }, { weekStart: "2026-10-19", position: 4, status: "OK" }] }),
     );
-    expect(stillHolds(o, twoRec, ctx)).toBe(false);
+    expect(holdOf(o, twoRec, ctx).holds).toBe(false);
   });
 
   it("competitor_ahead : vraie tant que le concurrent reste devant", () => {
     const o = open("competitor_ahead", competitorAheadKey({ siteId: "s1", keywordId: "k1", device: "mobile", domain: "rival.com", weekStart: OLD }));
     const p = (comp: number | null, position: number | null) => pair({ keywordId: "k1", position, competitors: { current: { "rival.com": comp }, previous: null } });
-    expect(stillHolds(o, [p(3, 5)], ctx)).toBe(true);
-    expect(stillHolds(o, [p(5, 5)], ctx)).toBe(false);
-    expect(stillHolds(o, [p(null, 5)], ctx)).toBe(false);
-    expect(stillHolds(o, [p(50, null)], ctx)).toBe(true);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 5 })], ctx)).toBe(false);
+    expect(holdOf(o, [p(3, 5)], ctx).holds).toBe(true);
+    expect(holdOf(o, [p(5, 5)], ctx).holds).toBe(false);
+    expect(holdOf(o, [p(null, 5)], ctx).holds).toBe(false);
+    expect(holdOf(o, [p(50, null)], ctx).holds).toBe(true);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 5 })], ctx).holds).toBe(false);
     // Résultats du relevé courant absents : gardée tant que le mot-clé reste prioritaire.
     const prio = { priorityTag: "prioritaire", hasTaggedKeywords: true };
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 5, tags: ["prioritaire"] })], { ...ctx, priority: prio })).toBe(true);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 5, tags: ["autre"] })], { ...ctx, priority: prio })).toBe(false);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 5, tags: ["prioritaire"] })], ctx)).toBe(false);
-    expect(stillHolds(o, [pair({ keywordId: "k1", position: 5, competitors: { current: { "autre.com": 1 }, previous: null } })], ctx)).toBe(false);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 5, tags: ["prioritaire"] })], { ...ctx, priority: prio }).holds).toBe(true);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 5, tags: ["autre"] })], { ...ctx, priority: prio }).holds).toBe(false);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 5, tags: ["prioritaire"] })], ctx).holds).toBe(false);
+    expect(holdOf(o, [pair({ keywordId: "k1", position: 5, competitors: { current: { "autre.com": 1 }, previous: null } })], ctx).holds).toBe(false);
   });
 
   it("custom : sans relevé cette semaine, gardée seulement si la règle existe et est active", () => {
     const key = customAlertKey({ siteId: "s1", ruleId: "r1", keywordId: "k1", device: "mobile", weekStart: OLD });
     const o = open("custom", key, { before: 2 }, "r1");
     const pending = new Set([pendingKey("k1", "mobile")]);
-    expect(stillHolds(o, [], { ...ctx, pending, rules: [rule({ id: "r1" })] })).toBe(true);
-    expect(stillHolds(o, [], { ...ctx, pending, rules: [rule({ id: "r1", enabled: false })] })).toBe(false);
-    expect(stillHolds(o, [], { ...ctx, pending, rules: [] })).toBe(false);
-    expect(stillHolds(o, [], { ...ctx, rules: [rule({ id: "r1" })] })).toBe(false);
+    expect(holdOf(o, [], { ...ctx, pending, rules: [rule({ id: "r1" })] }).holds).toBe(true);
+    expect(holdOf(o, [], { ...ctx, pending, rules: [rule({ id: "r1", enabled: false })] }).holds).toBe(false);
+    expect(holdOf(o, [], { ...ctx, pending, rules: [] }).holds).toBe(false);
+    expect(holdOf(o, [], { ...ctx, rules: [rule({ id: "r1" })] }).holds).toBe(false);
   });
 
   it("custom : drop, gain, enter_top, leave_top", () => {
     const key = customAlertKey({ siteId: "s1", ruleId: "r1", keywordId: "k1", device: "mobile", weekStart: OLD });
     const at = (position: number | null) => [pair({ keywordId: "k1", position })];
     const drop = open("custom", key, { before: 2 }, "r1");
-    expect(stillHolds(drop, at(5), { ...ctx, rules: [rule({ id: "r1", condition: "drop", threshold: 3 })] })).toBe(true);
-    expect(stillHolds(drop, at(4), { ...ctx, rules: [rule({ id: "r1", condition: "drop", threshold: 3 })] })).toBe(false);
+    expect(holdOf(drop, at(5), { ...ctx, rules: [rule({ id: "r1", condition: "drop", threshold: 3 })] }).holds).toBe(true);
+    expect(holdOf(drop, at(4), { ...ctx, rules: [rule({ id: "r1", condition: "drop", threshold: 3 })] }).holds).toBe(false);
     const gain = open("custom", key, { before: 20 }, "r1");
-    expect(stillHolds(gain, at(10), { ...ctx, rules: [rule({ id: "r1", condition: "gain", threshold: 10 })] })).toBe(true);
-    expect(stillHolds(gain, at(11), { ...ctx, rules: [rule({ id: "r1", condition: "gain", threshold: 10 })] })).toBe(false);
+    expect(holdOf(gain, at(10), { ...ctx, rules: [rule({ id: "r1", condition: "gain", threshold: 10 })] }).holds).toBe(true);
+    expect(holdOf(gain, at(11), { ...ctx, rules: [rule({ id: "r1", condition: "gain", threshold: 10 })] }).holds).toBe(false);
     const enter = open("custom", key, { before: 14, after: 9 }, "r1");
-    expect(stillHolds(enter, at(10), { ...ctx, rules: [rule({ id: "r1", condition: "enter_top", threshold: 10 })] })).toBe(true);
-    expect(stillHolds(enter, at(11), { ...ctx, rules: [rule({ id: "r1", condition: "enter_top", threshold: 10 })] })).toBe(false);
+    expect(holdOf(enter, at(10), { ...ctx, rules: [rule({ id: "r1", condition: "enter_top", threshold: 10 })] }).holds).toBe(true);
+    expect(holdOf(enter, at(11), { ...ctx, rules: [rule({ id: "r1", condition: "enter_top", threshold: 10 })] }).holds).toBe(false);
     const leave = open("custom", key, { before: 9, after: 14 }, "r1");
-    expect(stillHolds(leave, at(null), { ...ctx, rules: [rule({ id: "r1", condition: "leave_top", threshold: 10 })] })).toBe(true);
-    expect(stillHolds(leave, at(10), { ...ctx, rules: [rule({ id: "r1", condition: "leave_top", threshold: 10 })] })).toBe(false);
+    expect(holdOf(leave, at(null), { ...ctx, rules: [rule({ id: "r1", condition: "leave_top", threshold: 10 })] }).holds).toBe(true);
+    expect(holdOf(leave, at(10), { ...ctx, rules: [rule({ id: "r1", condition: "leave_top", threshold: 10 })] }).holds).toBe(false);
   });
 
   it("custom : règle disparue, inactive ou ne visant plus ce mot-clé : non gardée", () => {
     const key = customAlertKey({ siteId: "s1", ruleId: "r1", keywordId: "k1", device: "mobile", weekStart: OLD });
     const o = open("custom", key, { before: 2 }, "r1");
     const p = [pair({ keywordId: "k1", position: 50 })];
-    expect(stillHolds(o, p, ctx)).toBe(false);
-    expect(stillHolds(o, p, { ...ctx, rules: [rule({ id: "r1", enabled: false })] })).toBe(false);
-    expect(stillHolds(o, p, { ...ctx, rules: [rule({ id: "r1", keywordId: "autre" })] })).toBe(false);
-    expect(stillHolds(o, p, { ...ctx, rules: [rule({ id: "r1" })] })).toBe(true);
+    expect(holdOf(o, p, ctx).holds).toBe(false);
+    expect(holdOf(o, p, { ...ctx, rules: [rule({ id: "r1", enabled: false })] }).holds).toBe(false);
+    expect(holdOf(o, p, { ...ctx, rules: [rule({ id: "r1", keywordId: "autre" })] }).holds).toBe(false);
+    expect(holdOf(o, p, { ...ctx, rules: [rule({ id: "r1" })] }).holds).toBe(true);
   });
 
   it("les récapitulatifs ne sont jamais gardés", () => {
-    expect(stillHolds(open("digest", digestKey({ siteId: "s1", weekStart: OLD })), [pair({ keywordId: "k1" })], ctx)).toBe(false);
+    expect(holdOf(open("digest", digestKey({ siteId: "s1", weekStart: OLD })), [pair({ keywordId: "k1" })], ctx).holds).toBe(false);
   });
 });
 

@@ -159,14 +159,14 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     expect(withHighThreshold[0]!.detail.reason).toBe("wrong_target_persistent");
   });
 
-  it("PR-3 SQLite : mauvaise page cible constante (scénario Immotopia), départ puis null, et co-classement intra-SERP ownUrls", async () => {
+  it("PR-3 SQLite : mauvaise page cible constante (scénario Immotopia), départ puis null (aucune alerte), et co-classement intra-SERP ownUrls", async () => {
     const site = await seedSite(t);
     // 1. Scénario Immotopia : jamais classé sur la page cible, 0 RankedPageChange, 2 relevés OK sur la mauvaise page.
     const immo = await keyword(site.id, "gestion locative cote d'ivoire", { page: "/gestion-locative-cote-divoire" });
     await check(site.id, immo.id, W.b, 6, "https://immotopia.com/logiciel-immobilier-cote-divoire");
     await check(site.id, immo.id, W.c, 7, "https://immotopia.com/logiciel-immobilier-cote-divoire");
 
-    // 2. Départ de la cible puis null : ne s'annule plus à tort -> alerte page_changed (jamais critique).
+    // 2. Départ de la cible puis null : le site n'est plus classé, c'est l'affaire de l'alerte de chute.
     const lost = await keyword(site.id, "logiciel agence", { page: CIBLE });
     await check(site.id, lost.id, W.a, 4, CIBLE);
     await check(site.id, lost.id, W.b, 18, AUTRE);
@@ -183,7 +183,7 @@ describe("evaluateRankAlerts : cannibalisation", () => {
     await check(site.id, multi.id, W.c, 3, "https://exemple.com/generique", { ownUrls: own });
 
     const out = cannibal(await ev.evaluateRankAlerts(input(site)));
-    expect(out).toHaveLength(3);
+    expect(out.map((c) => c.subject).sort()).toEqual(["gestion locative cote d'ivoire", "logiciel syndic"]);
     const cImmo = out.find((c) => c.subject === "gestion locative cote d'ivoire")!;
     expect(cImmo.detail).toMatchObject({
       reason: "wrong_target_persistent",
@@ -193,9 +193,6 @@ describe("evaluateRankAlerts : cannibalisation", () => {
       device: "mobile",
       weekStart: W.c,
     });
-    const cLost = out.find((c) => c.subject === "logiciel agence")!;
-    expect(cLost.severity).toBe("warning");
-    expect(cLost.detail).toMatchObject({ reason: "page_changed", before: 4, after: null, url: AUTRE });
     const cMulti = out.find((c) => c.subject === "logiciel syndic")!;
     expect(cMulti.detail.reason).toBe("intra_serp_co_ranking");
     expect(cMulti.detail.items).toEqual([

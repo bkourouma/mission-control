@@ -172,6 +172,15 @@ describe("regroupement et limite horaire", () => {
 });
 
 describe("texte de l'e-mail", () => {
+  it("ordinateur et mobile d'un même mot-clé : une seule ligne, comptée une fois", () => {
+    const drop = (device: string, before: number, after: number | null) =>
+      alert({ dedupKey: `seo:position_drop:s1:kw1:${device}:2026-11-30`, detail: JSON.stringify({ before, after, unit: "place", device, keyword: "logiciel syndic" }) });
+    const { text, subject } = buildAlertEmail({ siteId: "s1", siteName: "S", plan: planBatch([drop("mobile", 4, null), alert({ title: "Autre" }), drop("desktop", 3, 15)]), appUrl: null });
+    expect(subject).toContain("(2)");
+    expect(text).toContain("« logiciel syndic » recule : ordinateur 3 → 15, mobile 4 → hors du top 100");
+    expect(text).toContain("Autre");
+  });
+
   const plan = planBatch([
     alert({ title: "« velo route » perd 8 places", severity: "critical", detail: JSON.stringify({ before: 4, after: 12 }) }),
     alert({ title: "Clics en baisse", detail: JSON.stringify({ before: 320, after: 180, unit: "clic" }) }),

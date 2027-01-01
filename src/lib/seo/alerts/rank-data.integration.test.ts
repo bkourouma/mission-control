@@ -69,19 +69,19 @@ describe("loadRankData", () => {
     const { pairs } = await data.loadRankData(site.id, OPTS);
     const mobile = pairs.find((p) => p.device === "mobile")!;
     expect(mobile.history).toEqual([
-      { weekStart: "2026-10-19", position: 14 },
-      { weekStart: "2026-10-12", position: 13 },
-      { weekStart: "2026-10-05", position: 12 },
-      { weekStart: "2026-09-28", position: 11 },
+      { weekStart: "2026-10-19", position: 14, status: "OK" },
+      { weekStart: "2026-10-12", position: 13, status: "OK" },
+      { weekStart: "2026-10-05", position: 12, status: "OK" },
+      { weekStart: "2026-09-28", position: 11, status: "OK" },
     ]);
     expect(mobile.otherDevice).toEqual([
-      { weekStart: "2026-10-19", position: 4 },
-      { weekStart: "2026-10-12", position: 3 },
+      { weekStart: "2026-10-19", position: 4, status: "OK" },
+      { weekStart: "2026-10-12", position: 3, status: "OK" },
     ]);
     const desktop = pairs.find((p) => p.device === "desktop")!;
     expect(desktop.history).toEqual([
-      { weekStart: "2026-10-19", position: 4 },
-      { weekStart: "2026-10-12", position: 3 },
+      { weekStart: "2026-10-19", position: 4, status: "OK" },
+      { weekStart: "2026-10-12", position: 3, status: "OK" },
     ]);
     expect(desktop.otherDevice?.map((r) => r.position)).toEqual([14, 13, 12, 11]);
   });
@@ -177,19 +177,41 @@ describe("loadRankData", () => {
     expect(pairs.find((p) => p.device === "desktop")).toMatchObject({ weekStart: "2026-10-12", previousPosition: 2, position: 3 });
   });
 
-  it("lieu : préfère celui du mot-clé, sinon celui du site, sinon le plus récent", async () => {
+  it("lieu : compare strictement le même locationCode (aucun fallback silencieux multi-lieux ni mélange Serper 0 / CI 2384)", async () => {
     const site = await seedSite(t);
     const own = await keyword(site.id, "lieu-propre", { locationCode: 2250 });
-    const fallback = await keyword(site.id, "lieu-inconnu");
+    const serperToCi = await keyword(site.id, "serper-vers-ci"); // attendu = LOC (2384)
+    const wrongPlaceOnly = await keyword(site.id, "autre-lieu-seul"); // attendu = LOC (2384)
     await check(site.id, own.id, "2026-10-12", 3, { locationCode: 2250 });
     await check(site.id, own.id, "2026-10-12", 50, { locationCode: LOC });
     await check(site.id, own.id, "2026-10-19", 4, { locationCode: 2250 });
     await check(site.id, own.id, "2026-10-19", 60, { locationCode: LOC });
-    await check(site.id, fallback.id, "2026-10-12", 6, { locationCode: 999 });
-    await check(site.id, fallback.id, "2026-10-19", 7, { locationCode: 999 });
+    // Relevé Serper (0) la semaine d'avant, relevé CI (2384) cette semaine : ne doivent jamais être comparés.
+    await check(site.id, serperToCi.id, "2026-10-12", 2, { locationCode: 0 });
+    await check(site.id, serperToCi.id, "2026-10-19", 45, { locationCode: LOC });
+    // Aucun relevé au lieu attendu (seulement 999) : aucun fallback silencieux vers 999.
+    await check(site.id, wrongPlaceOnly.id, "2026-10-12", 6, { locationCode: 999 });
+    await check(site.id, wrongPlaceOnly.id, "2026-10-19", 7, { locationCode: 999 });
+
     const { pairs } = await data.loadRankData(site.id, OPTS);
-    expect(pairs.find((p) => p.query === "lieu-propre")).toMatchObject({ position: 4, previousPosition: 3 });
-    expect(pairs.find((p) => p.query === "lieu-inconnu")).toMatchObject({ position: 7, previousPosition: 6 });
+    expect(pairs.find((p) => p.query === "lieu-propre")).toMatchObject({ position: 4, previousPosition: 3, hasPrevious: true });
+    expect(pairs.find((p) => p.query === "serper-vers-ci")).toMatchObject({ position: 45, previousPosition: null, previousWeek: null, hasPrevious: false });
+    expect(pairs.find((p) => p.query === "autre-lieu-seul")).toBeUndefined();
+  });
+
+  it("MAX_WEEK_GAP_DAYS = 14 : accepte un écart de 14 jours, bloque toute comparaison > 14 jours (ex. 21 jours)", async () => {
+    expect(data.MAX_WEEK_GAP_DAYS).toBe(14);
+    const site = await seedSite(t);
+    const ok14 = await keyword(site.id, "ecart-14j");
+    const stale21 = await keyword(site.id, "ecart-21j");
+    await check(site.id, ok14.id, "2026-10-05", 4);
+    await check(site.id, ok14.id, "2026-10-19", 20);
+    await check(site.id, stale21.id, "2026-09-28", 3);
+    await check(site.id, stale21.id, "2026-10-19", 50);
+
+    const { pairs } = await data.loadRankData(site.id, OPTS);
+    expect(pairs.find((p) => p.query === "ecart-14j")).toMatchObject({ hasPrevious: true, previousWeek: "2026-10-05", previousPosition: 4, position: 20 });
+    expect(pairs.find((p) => p.query === "ecart-21j")).toMatchObject({ hasPrevious: false, previousWeek: null, previousPosition: null, position: 50 });
   });
 
   it("étiquettes, page cible et indicateur d'étiquette prioritaire", async () => {

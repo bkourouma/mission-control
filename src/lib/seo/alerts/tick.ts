@@ -130,7 +130,17 @@ async function processSite(site: { id: string; name: string; domain: string }, n
     try {
       const openAlerts = await loadOpenAlerts(site.id, ev.kinds);
       const result = await ev.run({ site, settings, rules, openAlerts, now });
-      count += changed(await reconcileAlerts({ siteId: site.id, kinds: ev.kinds, candidates: result.candidates, keepKeys: result.keepKeys, now }));
+      count += changed(
+        await reconcileAlerts({
+          siteId: site.id,
+          kinds: ev.kinds,
+          candidates: result.candidates,
+          keepKeys: result.keepKeys,
+          ...(result.keepCurrent ? { keepCurrent: result.keepCurrent } : {}),
+          ...(result.returnedKeys ? { returnedKeys: result.returnedKeys } : {}),
+          now,
+        }),
+      );
     } catch (err) {
       ok = false;
       logFailure(site.id, err);

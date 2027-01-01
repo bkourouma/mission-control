@@ -2,7 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { AlertCandidate, OpenAlertRef } from "./eval-types";
 import { mailKey } from "./email-logic";
-import { isAlertKind, parseAlertDetail, serializeAlertDetail, type SeoAlertKind } from "./types";
+import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetailValue, type SeoAlertKind } from "./types";
 
 /**
  * Enregistrement des alertes SEO. Les évaluateurs ne font jamais d'écriture : ils renvoient des candidats et des clés à
@@ -80,6 +80,8 @@ export async function reconcileAlerts(o: {
   kinds: readonly SeoAlertKind[];
   candidates: readonly AlertCandidate[];
   keepKeys: readonly string[];
+  /** Dernière valeur observée (`detail.current`) pour certaines clés de `keepKeys` (préserve `firstSeenAt`/`before`/`beforeWeek`/`title`). */
+  keepCurrent?: Readonly<Record<string, AlertDetailValue>>;
   /** Clés vues « revenues à la normale » pendant ce passage (voir `EvaluationResult.returnedKeys`). */
   returnedKeys?: readonly string[];
   now: Date;
@@ -132,6 +134,10 @@ export async function reconcileAlerts(o: {
           // Résolue à la main : la ligne reste strictement intacte (ne jamais écraser lastSeenAt ni le contenu).
           continue;
         }
+        if (row.status === "RESOLVED" && row.autoResolved && c.unconfirmed) {
+          // Anti-oscillation : une alerte auto-résolue ne se rouvre jamais sur un relevé SUSPECT / non confirmé.
+          continue;
+        }
         if (row.status === "RESOLVED" && row.autoResolved && c.reentry && parseAlertDetail(row.detail).returnedToIndex === true) {
           // Retour à la normale constaté, puis la condition revient : nouvel épisode, un nouveau message part (une fois).
           await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
@@ -151,9 +157,29 @@ export async function reconcileAlerts(o: {
         }
       }
 
-      // 4. Clés à garder : seulement lastSeenAt, et seulement si l'alerte est encore ouverte.
-      for (const part of chunks(keep)) {
+      // 4. Clés à garder : lastSeenAt (+ detail.current si fourni), seulement si l'alerte est encore ouverte.
+      //    `firstSeenAt`, `title`, `detail.before`, `detail.after` et `detail.beforeWeek` restent strictement intacts.
+      const keepCurrent = o.keepCurrent;
+      const keepWithCurrent = keepCurrent ? keep.filter((k) => Object.prototype.hasOwnProperty.call(keepCurrent, k)) : [];
+      const keepPlain = keepCurrent ? keep.filter((k) => !Object.prototype.hasOwnProperty.call(keepCurrent, k)) : keep;
+      for (const part of chunks(keepPlain)) {
         await tx.seoAlert.updateMany({ where: { siteId, dedupKey: { in: part }, status: { in: ["OPEN", "SEEN"] } }, data: { lastSeenAt: now } });
+      }
+      if (keepCurrent && keepWithCurrent.length > 0) {
+        for (const part of chunks(keepWithCurrent)) {
+          const rows = await tx.seoAlert.findMany({
+            where: { siteId, dedupKey: { in: part }, status: { in: ["OPEN", "SEEN"] } },
+            select: { id: true, dedupKey: true, detail: true },
+          });
+          for (const r of rows) {
+            const detail = parseAlertDetail(r.detail);
+            const nextDetail = serializeAlertDetail({ ...detail, current: keepCurrent[r.dedupKey] });
+            await tx.seoAlert.update({
+              where: { id: r.id },
+              data: { lastSeenAt: now, ...(nextDetail !== r.detail ? { detail: nextDetail } : {}) },
+            });
+          }
+        }
       }
 
       // 5. Résolution automatique : ouvertes du site et des types gérés, ni candidates ni à garder.

@@ -8,13 +8,14 @@ import { relativeChange } from "@/components/seo/ui/delta";
 import { formatShortDate, pointsUnit } from "@/components/seo/ui/format";
 import { placesUnit } from "@/components/seo/positions/landscape/logic";
 import { SEO_CHART_VARS, seoChartColor } from "@/components/seo/ui/palette";
+import { RankMethodBreakNotice } from "@/components/seo/positions/method-break-notice";
 import type { ComparisonReport, CompetitorsContext } from "@/lib/seo/competitors-types";
 import { RANKED_AVERAGE_DEFINITION, rankedBasisLabel } from "@/lib/seo/rank-metrics-average";
 import { SERP_FEATURE_LABELS, RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { ComparisonTable } from "./comparison-table";
 import { InsufficientHistory, InlineNote, NoCompetitors } from "./empty-states";
-import { competitorsSentence, diff, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
+import { comparisonStraddlesRankBreak, competitorsSentence, diff, formatVisibility, positionGain, topCompetitorDomains, toTrendSeries } from "./format";
 
 const HELP = {
   visibility: "Part des clics possibles que le site capte sur vos mots-clés suivis (la position 1 seule vaut environ 30 %), pondérée par le volume de recherche.",
@@ -64,6 +65,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
       )}
       {noPrevious && <InsufficientHistory />}
       {context.competitors.length === 0 && <NoCompetitors siteId={siteId} />}
+      <RankMethodBreakNotice show={comparisonStraddlesRankBreak(report)} />
 
       <section aria-labelledby="cmp-kpis" className="space-y-3">
         <h2 id="cmp-kpis" className="text-sm font-semibold">

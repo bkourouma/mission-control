@@ -687,6 +687,8 @@ export interface PagesView {
   /** Pages classées, du plus fort trafic estimé au plus faible. */
   pages: PageRow[];
   targets: TargetRow[];
+  /** Mots-clés retirés de `targets` et `states` faute de mesure (erreur, page tronquée, doute non confirmé). */
+  excludedTargets: number;
   /** Compteurs par état (mots-clés suivis relevés). */
   states: Record<TargetState, number>;
 }

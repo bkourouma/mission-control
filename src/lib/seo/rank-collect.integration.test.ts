@@ -914,7 +914,7 @@ describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automat
     expect(await rc.countOnDemandPending(undefined, t25)).toBe(1);
   });
 
-  it("(2) non-écrasement : une page illisible n'écrase jamais une ligne OK de la semaine ; une chute relevée à la demande la remplace et attend sa confirmation", async () => {
+  it("(2) non-écrasement : une ingestion ERREUR ou SUSPECT n'écrase JAMAIS une ligne déjà OK de la même semaine, même demandée exprès", async () => {
     await addSite("siteProt");
     await addKeyword("k1", "siteProt", "audit seo");
     await seedPrevOk("siteProt", "k1", "desktop", 3);
@@ -947,14 +947,14 @@ describe("PR-2 : statuts explicites, non-écrasement et confirmation :cf automat
     expect(afterErr).toMatchObject({ status: "OK", position: 2, url: "https://www.exemple.com/ok" });
     expect(await markers()).toHaveLength(0);
 
-    // Cas B : une ingestion SUSPECT (chute Top 2 -> null) arrive pour la même semaine -> le relevé demandé exprès compte, en attente de confirmation
+    // Cas B : une ingestion SUSPECT (chute Top 2 -> null) arrive pour la même semaine -> ligne OK toujours intacte !
     const fakeSuspect = fakeServer({ rankFor: () => null });
     await postOnDemand(fakeSuspect, "k1", "audit seo", "desktop", 2384, OD_NOW);
     await rc.ingestPending({ client: newClient(fakeSuspect, OD_NOW), now: OD_NOW });
     const afterSuspect = await db.prisma.seoRankCheck.findUniqueOrThrow({
       where: { keywordId_device_locationCode_weekStart: { keywordId: "k1", device: "desktop", locationCode: 2384, weekStart: WEEK } },
     });
-    expect(afterSuspect).toMatchObject({ status: "SUSPECT", statusReason: "sudden_drop", confirmStatus: "PENDING", position: null });
+    expect(afterSuspect).toMatchObject({ status: "OK", position: 2, url: "https://www.exemple.com/ok" });
     expect(await markers()).toHaveLength(0);
   });
 

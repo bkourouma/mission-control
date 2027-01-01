@@ -14,6 +14,7 @@ let db: typeof import("@/lib/db");
 let rc: typeof import("@/lib/seo/rank-collect");
 let od: typeof import("@/lib/seo/rank-on-demand");
 let sel: typeof import("@/lib/seo/rank-releve-selection");
+let state: typeof import("@/lib/seo/rank-releve-state");
 let ev: typeof import("@/lib/seo/rank-events");
 
 const W = "2026-10-19";
@@ -31,6 +32,7 @@ beforeAll(async () => {
   rc = await import("@/lib/seo/rank-collect");
   od = await import("@/lib/seo/rank-on-demand");
   sel = await import("@/lib/seo/rank-releve-selection");
+  state = await import("@/lib/seo/rank-releve-state");
   ev = await import("@/lib/seo/rank-events");
 }, 90_000);
 afterAll(async () => {
@@ -173,6 +175,71 @@ describe("dépense bornée", () => {
     expect(await get("k1")).toMatchObject({ status: "ERREUR", statusReason: "task_failed", confirmStatus: "NONE" });
   }, 60_000);
 
+  it("DataForSEO injoignable pendant 72 h : rien n'est abandonné ni compté, tout est relevé au retour", async () => {
+    await addSite();
+    for (let i = 1; i <= 22; i++) await addKw(i);
+    const f = server();
+    let down = true;
+    const transport: Transport = (req) => (down ? Promise.reject(new Error("injoignable")) : f.transport(req));
+    for (let m = 0; m < 72 * 60; m += 60) await pass({ transport }, at(m));
+    expect(await db.prisma.seoRankCheck.count()).toBe(0);
+    expect(await db.prisma.dataForSeoSpend.count({ where: { service: "serp_relaunch" } })).toBe(0);
+    down = false;
+    for (let m = 72 * 60; m < 75 * 60; m += 30) await pass({ transport }, at(m));
+    expect(f.tasks).toHaveLength(44);
+    expect(await db.prisma.seoRankCheck.count({ where: { weekStart: W, status: "OK" } })).toBe(44);
+  }, 60_000);
+
+  it("liste illisible pendant 30 h alors que les relevés sont prêts : lus au retour, rien n'est repayé", async () => {
+    await addSite();
+    await addKw(1);
+    await row("k1", PW, 4);
+    const f = server({ serpFor: (t) => (t.device === "desktop" && !t.tag!.endsWith(":cf") ? page(100) : page(100, 4)) });
+    for (const m of [0, 5, 40]) await pass(f, at(m)); // relevé bureau douteux, `:cf` envoyé
+    expect(confirmations(f)).toHaveLength(1);
+    const blind: Transport = (req) => (/tasks_ready/.test(req.path) ? Promise.reject(new Error("injoignable")) : f.transport(req));
+    for (let m = 60; m < 32 * 60; m += 60) await pass({ transport: blind }, at(m));
+    expect((await get("k1")).confirmStatus).toBe("PENDING");
+    await pass(f, at(32 * 60));
+    expect(await get("k1")).toMatchObject({ status: "OK", position: 4, confirmStatus: "CONFIRMED" });
+    expect(f.tasks).toHaveLength(3);
+  }, 30_000);
+
+  it("une ligne impossible à écrire ne bloque pas la collecte des autres mots-clés", async () => {
+    await addSite();
+    await addKw(1);
+    await addKw(2);
+    const tag = (k: string) => `acc:${k}:d:2384:${W}`;
+    for (const k of ["k1", "k2"]) await row(k, W, 3, "mobile");
+    await db.prisma.dataForSeoSpend.createMany({
+      data: [
+        ...["k1", "k2"].map((k) => ({ month: "2026-10", createdAt: at(0), service: "serp_pending", costUsd: 0, taskId: tag(k) })),
+        ...[1, 2].map((n) => ({ month: "2026-10", createdAt: at(0), service: "serp_relaunch", costUsd: 0, taskId: `${tag("k1")}|expire-${n}` })),
+      ],
+    });
+    await db.prisma.$executeRawUnsafe(`CREATE TRIGGER zz_refus BEFORE INSERT ON "SeoRankCheck" WHEN NEW."keywordId" = 'k1' BEGIN SELECT RAISE(ABORT, 'refus'); END`);
+    try {
+      const f = server();
+      const report = await pass(f, at(25 * 60));
+      expect(report.posted).toBe(1);
+      expect(f.tasks.map((t) => t.tag)).toEqual([tag("k2")]);
+      const failures = await ev.loadOpenWeeklyFailures(db.prisma, { siteId: "s", now: clock });
+      expect(failures.find((e) => e.tag === tag("k1"))?.message).toContain("n'a pas pu être enregistré");
+      expect(await db.prisma.dataForSeoSpend.count({ where: { service: "serp_pending", taskId: tag("k1") } })).toBe(1);
+    } finally {
+      await db.prisma.$executeRawUnsafe("DROP TRIGGER zz_refus");
+    }
+  });
+
+  it("une tâche en échec qui reste dans la liste des relevés prêts ne masque pas sa relance", async () => {
+    await addSite();
+    await addKw(1);
+    const f = server({ failedStayReady: true, serpFor: (t) => (Number(t.id.split("-").pop()) <= 2 ? { statusCode: 40103 } : page(100, 3)) });
+    for (const m of [0, 10, 20, 30]) await pass(f, at(m));
+    expect(f.tasks).toHaveLength(4);
+    expect(await get("k1")).toMatchObject({ status: "OK", position: 3 });
+  });
+
   it("base occupée au moment d'écrire : le relevé déjà payé est réécrit, pas repayé", async () => {
     await addSite();
     await addKw(1);
@@ -312,7 +379,7 @@ describe("pages de résultats tronquées", () => {
 });
 
 describe("relevé à la demande", () => {
-  it("une chute relevée exprès remplace la ligne OK et demande une confirmation ; le délai d'une heure tient", async () => {
+  it("une chute relevée exprès ne remplace pas la position de la semaine, mais elle est dite ; le délai d'une heure tient", async () => {
     await addSite();
     await addKw(1);
     await row("k1", W, 3);
@@ -324,9 +391,11 @@ describe("relevé à la demande", () => {
       await ingest(f, at(601 + i * 3));
     }
     expect(sent).toBe(1);
-    expect(await get("k1")).toMatchObject({ status: "SUSPECT", position: null, confirmStatus: "PENDING" });
+    expect(await get("k1")).toMatchObject({ status: "OK", position: 3, url: "https://exemple.com/p", confirmStatus: "NONE" });
+    const { runs } = await state.loadRelevesState({ siteId: "s", prisma: db.prisma, now: clock, env: ENV });
+    expect(runs[0]).toMatchObject({ status: "success", items: [{ state: "done", message: "Chute à confirmer, la position de la semaine est conservée." }] });
     await pass(f, at(630));
-    expect(confirmations(f)).toHaveLength(1);
+    expect(confirmations(f)).toHaveLength(0);
   });
 
   it("page illisible : position conservée, échec journalisé, mot-clé ni relancé dans l'heure ni rechoisi en premier", async () => {
@@ -346,6 +415,23 @@ describe("relevé à la demande", () => {
     expect(f.tasks).toHaveLength(1);
     const choice = await sel.loadKeywordSelection({ siteId: "s", device: "desktop", now: at(640) });
     expect(choice?.keywordIds).toEqual(["k2", "k1"]);
+  });
+
+  it.each([40101, 40103, 40403])("relevé en échec chez DataForSEO (%i) : message juste et nouvelle demande permise aussitôt", async (statusCode) => {
+    await addSite();
+    await addKw(1);
+    await row("k1", W, 3);
+    await row("k1", W, 3, "mobile");
+    const f = server({ failedStayReady: true, serpFor: (t) => (t.id.endsWith("-1") ? { statusCode } : page(100, 7)) });
+    await release(f, at(600));
+    await ingest(f, at(601));
+    const { runs } = await state.loadRelevesState({ siteId: "s", prisma: db.prisma, now: clock, env: ENV });
+    expect(runs[0]).toMatchObject({ status: "failed", items: [{ state: "failed" }] });
+    expect(runs[0]!.message).toContain("Il peut être redemandé");
+    expect((await release(f, at(603))).launched).toBe(true);
+    await ingest(f, at(604));
+    expect(await get("k1")).toMatchObject({ status: "OK", position: 7 });
+    expect(f.tasks).toHaveLength(2);
   });
 
   it("jamais revenu en 24 h : il peut être redemandé aussitôt", async () => {

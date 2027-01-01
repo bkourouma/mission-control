@@ -104,6 +104,7 @@ describe("runStatusLabel / runStatusShort", () => {
   it("décrit chaque état", () => {
     expect(runStatusLabel(run())).toBe("en cours…");
     expect(runStatusLabel(run({ status: "success", finishedAt: "2026-11-18T13:32:00Z" }))).toBe("terminé le 18 nov. à 14:32");
+    expect(runStatusLabel(run({ status: "success", finishedAt: "2026-11-18T13:32:00Z", items: [item("done", "Chute à confirmer."), item("done")] }))).toBe("terminé le 18 nov. à 14:32 · Chute à confirmer.");
     expect(runStatusLabel(run({ status: "failed", message: "Erreur générale", items: [item("failed", "Délai dépassé")] }))).toBe("échec : Délai dépassé");
     expect(runStatusLabel(run({ status: "failed", message: "Erreur générale" }))).toBe("échec : Erreur générale");
     expect(runStatusLabel(run({ status: "partial", items: [item("done"), item("done"), item("failed", "Refusé")] }))).toBe("partiel : 2 sur 3, échec : Refusé");

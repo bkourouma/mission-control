@@ -64,8 +64,9 @@ export const PENDING_SERVICE = "serp_pending";
 /** Service des traces de tentatives `:cf` envoyées dans DataForSeoSpend (coût 0, empêche toute 2e confirmation même après redémarrage). */
 export const CONFIRM_SENT_SERVICE = "serp_confirm_sent";
 /**
- * Service des traces de relances d'un relevé hebdomadaire perdu (coût 0, `taskId` = « étiquette|cause »). Sans elles, un relevé que
- * DataForSEO ne rend jamais serait repayé chaque jour de la semaine.
+ * Service des traces de relevés perdus (coût 0, `taskId` = « étiquette|cause », cause = tâche en échec ou marqueur périmé). Elles
+ * bornent les relances (un relevé que DataForSEO ne rend jamais serait repayé chaque jour) et font ignorer une tâche en échec qui
+ * reste dans la liste des relevés prêts.
  */
 export const RELAUNCH_SERVICE = "serp_relaunch";
 /** Relances d'une même combinaison et semaine après un échec annoncé par DataForSEO (40101, 40103). */
@@ -141,7 +142,10 @@ const EXPIRED_GIVEN_UP_MESSAGE = "Le relevé n'est pas revenu de DataForSEO malg
 const RELAUNCHED_SUFFIX = " Il est redemandé une seule fois.";
 const GIVEN_UP_SUFFIX = " Il ne sera pas redemandé cette semaine.";
 const WRITE_FAILED_MESSAGE = "Le résultat du relevé n'a pas pu être enregistré (base occupée).";
+const LOST_WRITE_FAILED_MESSAGE = "Le relevé n'est pas revenu de DataForSEO et son échec n'a pas pu être enregistré : nouvel essai au prochain passage.";
 const UNREADABLE_MESSAGE = "La page de résultats reçue est illisible : la position n'est pas mise à jour.";
+const DROP_KEPT_MESSAGE = "Chute à confirmer, la position de la semaine est conservée.";
+const ON_DEMAND_RETRY_SUFFIX = " Il peut être redemandé.";
 const KEPT_MESSAGE = "La page de résultats reçue est incomplète : la position déjà relevée cette semaine est conservée.";
 /** Une confirmation de faible priorité attend la fin du relevé hebdomadaire du site, au plus ce délai. */
 const LOW_TIER_WAIT_MS = 6 * 3_600_000;
@@ -212,7 +216,7 @@ interface LostTask {
 async function relaunchOrGiveUp(db: PrismaClient, now: Date, lost: LostTask): Promise<"relaunched" | "given_up" | "known"> {
   const { key } = lost;
   const tag = buildRankTag({ keywordId: key.keywordId, device: key.device, locationCode: key.locationCode, weekStart: key.weekStart });
-  const trace = `${tag}|${lost.cause}`;
+  const trace = failureTrace(tag, lost.cause);
   return retryWhenBusy(() =>
     db.$transaction(async (tx) => {
       const traces = await tx.dataForSeoSpend.findMany({ where: { service: RELAUNCH_SERVICE, taskId: { startsWith: `${tag}|` } }, select: { taskId: true } });
@@ -255,6 +259,20 @@ async function relaunchOrGiveUp(db: PrismaClient, now: Date, lost: LostTask): Pr
   );
 }
 
+/** Trace laissée par une tâche DataForSEO en échec : la même tâche n'est plus relue, même si elle reste dans la liste des relevés prêts. */
+const failureTrace = (tag: string, cause: string) => `${tag}|${cause}`;
+
+/** Relevé à la demande ou `:cf` en échec chez DataForSEO : marqueur libéré, attente close, tâche tracée. */
+async function releaseFailedTask(db: PrismaClient, now: Date, task: { id: string; tag: string }, key: RankKey): Promise<void> {
+  await retryWhenBusy(() =>
+    db.$transaction(async (tx) => {
+      await tx.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, taskId: task.tag } });
+      await tx.dataForSeoSpend.create({ data: { month: monthKey(now), createdAt: now, service: RELAUNCH_SERVICE, costUsd: 0, taskId: failureTrace(task.tag, task.id) } });
+      if (key.confirm) await expireConfirmation(tx, key);
+    }),
+  );
+}
+
 /** Confirmation `:cf` sans résultat exploitable : la ligne garde tout ce qu'elle dit, seule l'attente prend fin. */
 function expireConfirmation(db: Pick<PrismaClient, "seoRankCheck">, key: RankKey) {
   return db.seoRankCheck.updateMany({
@@ -267,7 +285,11 @@ function expireConfirmation(db: Pick<PrismaClient, "seoRankCheck">, key: RankKey
 // 2. Ingestion (transaction atomique & écriture non destructive)
 // ─────────────────────────────────────────────────────────────
 
-async function ingest(db: PrismaClient, client: DataForSeoClient, report: CollectReport, now: Date): Promise<void> {
+/**
+ * Écrit les relevés prêts. Renvoie les étiquettes prêtes chez DataForSEO à ce passage (lues ou non : elles ne sont pas perdues), ou
+ * `null` si la liste n'a pas pu être lue : on ignore alors tout du sort des relevés en cours.
+ */
+async function ingest(db: PrismaClient, client: DataForSeoClient, report: CollectReport, now: Date): Promise<ReadonlySet<string> | null> {
   let ready;
   try {
     ready = await client.serp.listReady();
@@ -275,14 +297,24 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     report.ingestErrors++;
     report.error = err instanceof DataForSeoApiError ? err.message : LIST_READ_MESSAGE;
     await logFailure(db, now, { siteId: null, tag: null, source: "list", message: report.error, onDemand: false }, DEDUPE_WEEKLY_MS);
-    return;
+    return null;
   }
 
   const ours = new Map<string, { id: string; tag: string }>();
   for (const r of ready) {
     if (r.tag && parseRankTag(r.tag)) ours.set(r.id, { id: r.id, tag: r.tag });
   }
-  if (ours.size === 0) return;
+  if (ours.size === 0) return new Set();
+
+  // Une tâche en échec déjà traitée peut rester dans la liste : elle masquerait sa relance, qui porte la même étiquette.
+  for (const part of chunk([...ours.values()], IN_CHUNK)) {
+    const traces = await db.dataForSeoSpend.findMany({
+      where: { service: RELAUNCH_SERVICE, taskId: { in: part.map((t) => failureTrace(t.tag, t.id)) } },
+      select: { taskId: true },
+    });
+    const handled = new Set(traces.map((t) => t.taskId));
+    for (const t of part) if (handled.has(failureTrace(t.tag, t.id))) ours.delete(t.id);
+  }
 
   const known = new Set<string>();
   for (const part of chunk([...ours.keys()], IN_CHUNK)) {
@@ -305,7 +337,10 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     todo.push(t);
     if (todo.length >= INGEST_MAX) break;
   }
-  if (todo.length === 0) return;
+  // Un relevé à la demande lu sans succès depuis plus de 24 h est dit en échec : son demandeur attend une réponse.
+  const attempted = new Set(todo.map((t) => t.id));
+  const stillReady = new Set([...ours.values()].filter((t) => !known.has(t.id) && !(t.tag.endsWith(ON_DEMAND_TAG_SUFFIX) && attempted.has(t.id))).map((t) => t.tag));
+  if (todo.length === 0) return stillReady;
 
   const keywordIds = [...new Set(todo.map((t) => parseRankTag(t.tag)!.keywordId))];
   const keywords = new Map<
@@ -376,11 +411,11 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
       const rankSite = site ?? { domain: keyword.siteDomain, scope: "DOMAIN" as const, scopeValue: keyword.siteDomain };
       const place = site ? resolveKeywordPlace(keyword, site) : null;
       const fallbackLanguage = place?.languageCode ?? (keyword.languageCode?.trim().toLowerCase() || (site ? languageCodeFor(site.language) : "fr"));
-      const logTaskFailure = (message: string) =>
+      const logTaskFailure = (message: string, source: FailureSource = "ingest") =>
         logFailure(
           db,
           now,
-          { siteId: site?.id ?? null, tag: task.tag, source: "ingest", message, onDemand: key.onDemand === true },
+          { siteId: site?.id ?? null, tag: task.tag, source, message, onDemand: key.onDemand === true },
           key.onDemand ? DEDUPE_ON_DEMAND_MS : DEDUPE_WEEKLY_MS,
         );
       let parsed;
@@ -395,8 +430,11 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         if (announced && (code === "engine_error" || code === "task_failed" || code === "not_found")) {
           try {
             if (key.confirm || key.onDemand) {
-              if (key.confirm) await expireConfirmation(db, key);
-              await deleteMarkers(db, [task.tag]);
+              await releaseFailedTask(db, now, task, key);
+              if (key.onDemand) {
+                await logTaskFailure(message + ON_DEMAND_RETRY_SUFFIX, "task");
+                continue;
+              }
             } else {
               const outcome = await relaunchOrGiveUp(db, now, {
                 key,
@@ -539,8 +577,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
             isConfirmation: confirming,
           });
 
-          // Non-écrasement : ce qui est déjà mesuré cette semaine n'est jamais remplacé par une page illisible, ni par une page
-          // tronquée qui ne dit rien de plus ; une chute non confirmée ne remplace une ligne OK que si le relevé a été demandé exprès.
+          // Non-écrasement : ce qui est déjà mesuré cette semaine n'est jamais remplacé par une page illisible, par une page tronquée
+          // qui ne dit rien de plus, ni par une chute non confirmée, même quand le relevé a été demandé exprès.
           const keepExisting =
             existing !== null &&
             existing.status !== "ERREUR" &&
@@ -549,7 +587,8 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
               (key.confirm === true && existing.status === "OK") ||
               (classification.statusReason === "truncated_serp" &&
                 (confirming || (classification.status === "OK" && (existing.position !== null || (existing.depthRead ?? 100) >= (rest.depthRead ?? 0))))) ||
-              (classification.status === "SUSPECT" && existing.status === "OK" && !key.onDemand));
+              (classification.status === "SUSPECT" && existing.status === "OK"));
+          const dropKept = keepExisting && classification.status === "SUSPECT" && existing.status === "OK";
           let didWrite = false;
           if (keepExisting) {
             if (key.confirm) await expireConfirmation(tx, key);
@@ -590,7 +629,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
               });
             }
           }
-          return { written: didWrite, cls: classification };
+          return { written: didWrite, cls: classification, dropKept };
         });
       let outcome: Awaited<ReturnType<typeof write>>;
       try {
@@ -602,7 +641,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         await logTaskFailure(WRITE_FAILED_MESSAGE);
         continue;
       }
-      const { written, cls } = outcome;
+      const { written, cls, dropKept } = outcome;
 
       // Changement de page classée (URL différente du relevé précédent) : daté ici pour les relevés OK seulement, jamais bloquant.
       if (site && written && cls.status === "OK" && cls.statusReason !== "truncated_serp") {
@@ -634,12 +673,12 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
         }
       }
       report.ingested++;
-      if (key.onDemand && (!written || cls.status === "ERREUR")) {
+      if (key.onDemand && !dropKept && (!written || cls.status === "ERREUR")) {
         // Payé mais sans effet sur la position : dit comme un échec, jamais comme un relevé réussi.
         await logFailure(db, now, { siteId: site?.id ?? null, tag: task.tag, source: "ingest", message: cls.status === "ERREUR" ? UNREADABLE_MESSAGE : KEPT_MESSAGE, onDemand: true });
       } else if (key.onDemand) {
         try {
-          await recordRankEvent(db, { type: "done", siteId: site?.id ?? null, at: now.toISOString(), tag: task.tag, checkedAt: parsed.checkedAt.toISOString() });
+          await recordRankEvent(db, { type: "done", siteId: site?.id ?? null, at: now.toISOString(), tag: task.tag, checkedAt: parsed.checkedAt.toISOString(), ...(dropKept ? { message: DROP_KEPT_MESSAGE } : {}) });
         } catch {
           // journal indisponible : le relevé est déjà écrit
         }
@@ -647,6 +686,7 @@ async function ingest(db: PrismaClient, client: DataForSeoClient, report: Collec
     }
   }
   await Promise.all(Array.from({ length: Math.min(INGEST_CONCURRENCY, todo.length) }, () => worker()));
+  return stillReady;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -670,7 +710,8 @@ async function expireStaleConfirmations(db: PrismaClient, now: Date, inFlight: R
   }
 }
 
-async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
+/** `stillReady` : réponse de `ingest` au même passage. Un relevé encore prêt, ou dont on ignore le sort (liste illisible), n'est pas perdu. */
+async function cleanupMarkers(db: PrismaClient, now: Date, stillReady: ReadonlySet<string> | null): Promise<void> {
   // (iii) Journal et traces de confirmation : purge au-delà de la durée de conservation.
   try {
     await pruneRankEvents(db, now);
@@ -684,15 +725,18 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
     // sans conséquence
   }
   const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
-  const all = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { taskId: true, createdAt: true } });
-  await expireStaleConfirmations(db, now, new Set(all.flatMap((m) => (m.taskId?.endsWith(CONFIRM_TAG_SUFFIX) && m.createdAt >= cutoff ? [m.taskId] : []))));
+  const all = await db.dataForSeoSpend.findMany({ where: { service: PENDING_SERVICE }, select: { id: true, taskId: true, createdAt: true } });
+  const isLost = (m: { taskId: string | null; createdAt: Date }) => m.createdAt < cutoff && stillReady !== null && !(m.taskId !== null && stillReady.has(m.taskId));
+  await expireStaleConfirmations(db, now, new Set(all.flatMap((m) => (m.taskId?.endsWith(CONFIRM_TAG_SUFFIX) && !isLost(m) ? [m.taskId] : []))));
   if (all.length === 0) return;
 
   // (i) Marqueurs périmés : échec journalisé ; pour `:cf`, la ligne SeoRankCheck passe de PENDING à EXPIRED (jamais CONFIRMED).
   const expiredKeys = all.flatMap((m) => {
-    const key = m.taskId && m.createdAt < cutoff ? parseRankTag(m.taskId) : null;
-    return key ? [{ tag: m.taskId!, key, postedAt: m.createdAt }] : [];
+    const key = m.taskId && isLost(m) ? parseRankTag(m.taskId) : null;
+    return key ? [{ id: m.id, tag: m.taskId!, key, postedAt: m.createdAt }] : [];
   });
+  /** Marqueurs dont l'échec n'a pas pu être enregistré : gardés, donc ni redemandés ni repayés, et repris au passage suivant. */
+  const kept = new Set<number>();
   if (expiredKeys.length > 0) {
     const siteOf = new Map<string, string | null>();
     const languageOf = new Map<string, string | null>();
@@ -704,20 +748,26 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
       }
     }
     for (const e of expiredKeys) {
-      if (e.key.confirm) {
-        await expireConfirmation(db, e.key);
-      }
       const onDemand = e.key.onDemand === true;
       let givenUp = false;
-      if (!e.key.confirm && !onDemand && siteOf.has(e.key.keywordId)) {
-        const outcome = await relaunchOrGiveUp(db, now, {
-          key: e.key,
-          siteId: siteOf.get(e.key.keywordId) ?? null,
-          languageCode: languageOf.get(e.key.keywordId)?.trim().toLowerCase() || "fr",
-          cause: `expire-${e.postedAt.getTime()}`,
-          maxRelaunches: MAX_RELAUNCHES_AFTER_EXPIRY,
-        });
-        givenUp = outcome === "given_up";
+      try {
+        if (e.key.confirm) await expireConfirmation(db, e.key);
+        else if (!onDemand && siteOf.has(e.key.keywordId)) {
+          const outcome = await relaunchOrGiveUp(db, now, {
+            key: e.key,
+            siteId: siteOf.get(e.key.keywordId) ?? null,
+            languageCode: languageOf.get(e.key.keywordId)?.trim().toLowerCase() || "fr",
+            cause: `expire-${e.postedAt.getTime()}`,
+            maxRelaunches: MAX_RELAUNCHES_AFTER_EXPIRY,
+          });
+          givenUp = outcome === "given_up";
+        }
+      } catch (err) {
+        // Une ligne impossible à écrire ne bloque ni les autres mots-clés ni les autres sites.
+        console.error(`[rank-collect] relevé perdu non enregistré (mot-clé ${e.key.keywordId}) :`, err instanceof Error ? err.message : err);
+        kept.add(e.id);
+        await logFailure(db, now, { siteId: siteOf.get(e.key.keywordId) ?? null, tag: e.tag, source: "expired", message: LOST_WRITE_FAILED_MESSAGE, onDemand }, DEDUPE_WEEKLY_MS);
+        continue;
       }
       await logFailure(db, now, {
         siteId: siteOf.get(e.key.keywordId) ?? null,
@@ -728,9 +778,11 @@ async function cleanupMarkers(db: PrismaClient, now: Date): Promise<void> {
       });
     }
   }
-  await db.dataForSeoSpend.deleteMany({ where: { service: PENDING_SERVICE, createdAt: { lt: cutoff } } });
+  for (const part of chunk(all.filter((m) => isLost(m) && !kept.has(m.id)).map((m) => m.id), IN_CHUNK)) {
+    await db.dataForSeoSpend.deleteMany({ where: { id: { in: part } } });
+  }
 
-  const markers = all.filter((m) => m.createdAt >= cutoff);
+  const markers = all.filter((m) => !isLost(m));
   const malformed: string[] = [];
   const valid: Array<{ tag: string; key: NonNullable<ReturnType<typeof parseRankTag>> }> = [];
   for (const m of markers) {
@@ -814,10 +866,10 @@ export async function scheduleConfirmations(opts: ScheduleConfirmationsOptions):
   });
   if (pendingRows.length === 0) return result;
 
-  const cutoff = new Date(now.getTime() - PENDING_MAX_AGE_MS);
   const [activeMarkers, sentConfirmRows] = await Promise.all([
     db.dataForSeoSpend.findMany({
-      where: { service: PENDING_SERVICE, createdAt: { gte: cutoff } },
+      // Le nettoyage vient de retirer les marqueurs perdus : ceux qui restent sont encore attendus, même après 24 h.
+      where: { service: PENDING_SERVICE },
       select: { taskId: true },
     }),
     db.dataForSeoSpend.findMany({
@@ -1236,10 +1288,10 @@ export async function collectRanks(opts: CollectOptions): Promise<CollectReport>
   const maxTasks = opts.maxTasks ?? DEFAULT_MAX_TASKS;
 
   // 2. Ingestion (gratuite, toujours faite)
-  await ingest(db, client, report, now);
+  const stillReady = await ingest(db, client, report, now);
 
   // 3. Nettoyage (dont expiration 24 h des `:cf` -> EXPIRED)
-  await cleanupMarkers(db, now);
+  await cleanupMarkers(db, now, stillReady);
 
   // 4. Plafond mensuel
   const ledger = createPrismaSpendLedger(db as unknown as PrismaLike);
@@ -1344,8 +1396,8 @@ export async function ingestPending(opts: { client: DataForSeoClient | null; pri
     skippedNoLocation: 0,
     capReached: false,
   };
-  await ingest(db, opts.client, report, now);
-  await cleanupMarkers(db, now);
+  const stillReady = await ingest(db, opts.client, report, now);
+  await cleanupMarkers(db, now, stillReady);
   return { ingested: report.ingested, ingestErrors: report.ingestErrors, ...(report.error ? { error: report.error } : {}) };
 }
 

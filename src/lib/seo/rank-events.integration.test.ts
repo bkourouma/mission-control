@@ -101,7 +101,7 @@ describe("journal des relevés", () => {
     await ev.recordRankEvent(prisma(), failure({ tag: tag("k2"), onDemand: true, source: "post", at: iso(-MIN) }));
     await ev.recordRankEvent(prisma(), failure({ tag: "acc:k3:d:2384:2026-10-19", at: iso(-MIN) }));
     const outcomes = await ev.loadOnDemandOutcomes(prisma(), { siteId: "siteA", since: new Date(iso(-HOUR)) });
-    expect([...outcomes]).toEqual([[tag("k1"), { at: new Date(iso(-MIN)), ok: false, expired: false }]]);
+    expect([...outcomes]).toEqual([[tag("k1"), { at: new Date(iso(-MIN)), ok: false, noResult: false }]]);
   });
 
   it("filtre par site, par type, depuis, limite ; lignes illisibles ignorées", async () => {

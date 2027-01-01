@@ -126,17 +126,17 @@ export async function loadRankEvents(db: PrismaClient, opts: LoadOptions = {}): 
 
 /**
  * Relevés à la demande (et quotidiens) revenus depuis `since`, quel qu'en soit le résultat : étiquette `:od` -> le dernier
- * (`expired` : jamais revenu en 24 h). Un relevé payé dont la page était illisible ne change pas la ligne de la semaine : ce journal
+ * (`noResult` : aucun résultat reçu, tâche en échec ou jamais revenue en 24 h). Un relevé payé dont la page était illisible ne change pas la ligne de la semaine : ce journal
  * est la seule trace de sa date.
  */
 export async function loadOnDemandOutcomes(
   db: PrismaClient,
   opts: { siteId: string; since: Date },
-): Promise<Map<string, { at: Date; ok: boolean; expired: boolean }>> {
-  const out = new Map<string, { at: Date; ok: boolean; expired: boolean }>();
+): Promise<Map<string, { at: Date; ok: boolean; noResult: boolean }>> {
+  const out = new Map<string, { at: Date; ok: boolean; noResult: boolean }>();
   for (const e of await loadRankEvents(db, { siteId: opts.siteId, types: ["done", "failure"], since: opts.since })) {
     if (e.type === "request" || !e.tag || (e.type === "failure" && (!e.onDemand || e.source === "post"))) continue;
-    if (!out.has(e.tag)) out.set(e.tag, { at: new Date(e.at), ok: e.type === "done", expired: e.type === "failure" && e.source === "expired" });
+    if (!out.has(e.tag)) out.set(e.tag, { at: new Date(e.at), ok: e.type === "done", noResult: e.type === "failure" && (e.source === "expired" || e.source === "task") });
   }
   return out;
 }

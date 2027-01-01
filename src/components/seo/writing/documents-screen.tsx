@@ -1,6 +1,6 @@
 "use client";
 
-import { FilePlus2, Loader2, Trash2 } from "lucide-react";
+import { FilePlus2, FileText, Loader2, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -12,10 +12,13 @@ import {
   type FormEvent,
 } from "react";
 import { LANGUAGE_OPTIONS } from "@/components/seo/keywords-research/location-options";
-import { Panel } from "@/components/seo/rank/panel";
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
+import { TableSortRow } from "@/components/seo/search-console/table-sort-row";
+import { pageLabel } from "@/components/seo/rank/url-text";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
 import { SectionHeader } from "@/components/seo/ui/section-header";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -24,9 +27,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { FilterBar } from "@/components/ui/toolbar";
+import { toast } from "sonner";
 import {
   WRITING_DOC_STATUSES,
   WRITING_DOC_STATUS_LABELS,
@@ -35,7 +42,6 @@ import {
   type WritingDocType,
   type WritingDocumentSummary,
 } from "@/lib/seo/writing/types";
-import { cn } from "@/lib/utils";
 import { createWritingApi } from "./api-source";
 import type { WritingApi, WritingScreenContext } from "./api-types";
 import { DemoBanner } from "./demo-banner";
@@ -61,8 +67,8 @@ import {
   type StatusFilter,
   type TypeFilter,
 } from "./documents-logic";
-import { ServiceNotice } from "./service-notice";
-import { isAbortError } from "./service-error";
+import { describeServiceError, errorStatus, isAbortError } from "./service-error";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 type LoadState =
   | { phase: "loading" }
@@ -71,21 +77,16 @@ type LoadState =
 
 /** Message lisible d'une erreur d'API (jamais de détail technique). */
 function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof Error && error.message ? readableMessage("redaction", errorStatus(error), error.message) : fallback;
 }
 
 function StatusBadge({ status }: { status: WritingDocumentSummary["status"] }) {
   const info = statusBadge(status);
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium",
-        info.className,
-      )}
-    >
+    <Badge variant="outline" className={info.className}>
       <span aria-hidden>{info.symbol}</span>
       {info.label}
-    </span>
+    </Badge>
   );
 }
 
@@ -102,10 +103,6 @@ export function DocumentsScreen({
   );
   const writing = api ?? defaultApi;
   const router = useRouter();
-  const searchId = useId();
-  const typeId = useId();
-  const statusId = useId();
-
   const [state, setState] = useState<LoadState>({ phase: "loading" });
   const [filters, setFilters] = useState<DocumentFilters>(
     EMPTY_DOCUMENT_FILTERS,
@@ -169,8 +166,14 @@ export function DocumentsScreen({
               <span className="block break-words text-xs text-muted-foreground md:hidden">
                 {d.keyword}
               </span>
+              {/* Téléphone : l'essentiel sous le titre, les colonnes correspondantes sont masquées. */}
+              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground md:hidden">
+                <StatusBadge status={d.status} />
+                <span>{wordCountText(d.wordCount)}</span>
+                <span>{modifiedText(d.updatedAt, now)}</span>
+              </span>
               {notice && (
-                <span className="block text-xs text-amber-500">{notice}</span>
+                <span className="block text-xs text-warning">{notice}</span>
               )}
             </div>
           );
@@ -181,6 +184,7 @@ export function DocumentsScreen({
         key: "keyword",
         header: "Mot-clé",
         accessor: (d) => d.keyword,
+        className: "min-w-32",
         hideOnMobile: true,
       },
       {
@@ -194,6 +198,7 @@ export function DocumentsScreen({
         header: "Statut",
         accessor: (d) => statusBadge(d.status).label,
         render: (d) => <StatusBadge status={d.status} />,
+        hideOnMobile: true,
       },
       {
         key: "words",
@@ -201,6 +206,7 @@ export function DocumentsScreen({
         accessor: (d) => d.wordCount,
         render: (d) => wordCountText(d.wordCount),
         numeric: true,
+        className: "whitespace-nowrap",
         hideOnMobile: true,
       },
       {
@@ -213,12 +219,20 @@ export function DocumentsScreen({
           </span>
         ),
         csv: (d) => d.updatedAt,
+        hideOnMobile: true,
       },
       {
         key: "source",
         header: "Source",
         accessor: (d) => sourceText(d),
-        render: (d) => <span className="break-all">{sourceText(d)}</span>,
+        render: (d) =>
+          d.sourceUrl ? (
+            <span className="block max-w-48 truncate" title={d.sourceUrl}>
+              {pageLabel(d.sourceUrl)}
+            </span>
+          ) : (
+            sourceText(d)
+          ),
         hideOnMobile: true,
       },
       {
@@ -230,12 +244,14 @@ export function DocumentsScreen({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="lg"
+            className="min-w-9 pointer-coarse:min-w-11"
+            title="Supprimer"
             onClick={() => setToDelete(d)}
             aria-label={`Supprimer le document ${documentDisplayTitle(d)}`}
           >
-            <Trash2 aria-hidden />{" "}
-            <span className="hidden sm:inline">Supprimer</span>
+            <Trash2 aria-hidden />
+            <span className="hidden 2xl:inline">Supprimer</span>
           </Button>
         ),
       },
@@ -246,20 +262,22 @@ export function DocumentsScreen({
   const base = `/seo/${encodeURIComponent(context.siteId)}/redaction`;
   const empty = state.phase === "ready" && documents.length === 0;
 
+  const filterCount = (filters.type !== "all" ? 1 : 0) + (filters.status !== "all" ? 1 : 0);
+
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Documents de rédaction"
         description="Vos textes enregistrés, à rouvrir, modifier ou poursuivre."
         actions={
           <>
-            <Button type="button" onClick={() => setCreating(true)}>
-              <FilePlus2 aria-hidden /> Nouveau document
-            </Button>
-            <Link
-              href={`${base}/optimiser`}
-              className="inline-flex h-8 items-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium hover:bg-muted pointer-coarse:h-10"
-            >
+            {!empty && (
+              <Button type="button" onClick={() => setCreating(true)}>
+                <FilePlus2 aria-hidden /> Nouveau document
+              </Button>
+            )}
+            <Link href={`${base}/optimiser`} className={buttonVariants({ variant: "outline" })}>
               Optimiser une page existante
             </Link>
           </>
@@ -271,99 +289,85 @@ export function DocumentsScreen({
       )}
 
       {state.phase === "error" && (
-        <div className="space-y-2">
-          <ServiceNotice
-            error={state.error}
-            service="ai"
-            siteId={context.siteId}
-          />
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
-            Réessayer
-          </Button>
-        </div>
+        <ErrorState
+          title="Impossible d'afficher vos documents"
+          description={describeServiceError(state.error, "ai").message}
+          onRetry={retry}
+        />
       )}
 
       {empty ? (
-        <Panel title="Aucun document">
-          <div className="space-y-3 text-sm">
-            <p className="text-muted-foreground">
-              Aucun document : écrivez votre premier contenu à partir d&apos;un
-              mot-clé.
-            </p>
+        <EmptyState
+          bordered
+          headingLevel={3}
+          icon={<FileText />}
+          title="Aucun document pour le moment"
+          description="Ici, vous écrivez vos articles avec l'aide de l'IA et suivez leur avancement. Commencez par le mot-clé que vos clients tapent dans Google."
+          action={
             <Button type="button" onClick={() => setCreating(true)}>
               <FilePlus2 aria-hidden /> Écrire un premier contenu
             </Button>
-          </div>
-        </Panel>
+          }
+        />
       ) : state.phase !== "error" ? (
         <div className="min-w-0 space-y-3">
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
-            <div className="min-w-0 space-y-1">
-              <Label
-                htmlFor={searchId}
-                className="text-xs text-muted-foreground"
-              >
-                Rechercher
-              </Label>
+          <FilterBar
+            collapsible
+            // Sur ordinateur, les filtres passent à la ligne plutôt que de sortir du champ.
+            className="lg:[&_[data-slot=scroll-row-content]]:w-full lg:[&_[data-slot=scroll-row-content]]:flex-wrap"
+            activeCount={filterCount}
+            search={
               <Input
-                id={searchId}
                 type="search"
+                aria-label="Rechercher un document"
                 value={filters.query}
                 onChange={(e) =>
                   setFilters((f) => ({ ...f, query: e.target.value }))
                 }
-                placeholder="Titre ou mot-clé"
-                className="pointer-coarse:h-10"
+                placeholder="Rechercher un titre ou un mot-clé"
               />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <Label htmlFor={typeId} className="text-xs text-muted-foreground">
-                Type
-              </Label>
-              <NativeSelect
-                id={typeId}
-                value={filters.type}
-                onChange={(e) =>
-                  setFilters((f) => ({
-                    ...f,
-                    type: e.target.value as TypeFilter,
-                  }))
-                }
-              >
-                <option value="all">Tous les types</option>
-                {WRITING_DOC_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {WRITING_DOC_TYPE_LABELS[t]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-            <div className="min-w-0 space-y-1">
-              <Label
-                htmlFor={statusId}
-                className="text-xs text-muted-foreground"
-              >
-                Statut
-              </Label>
-              <NativeSelect
-                id={statusId}
-                value={filters.status}
-                onChange={(e) =>
-                  setFilters((f) => ({
-                    ...f,
-                    status: e.target.value as StatusFilter,
-                  }))
-                }
-              >
-                <option value="all">Tous les statuts</option>
-                {WRITING_DOC_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {WRITING_DOC_STATUS_LABELS[s]}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-          </div>
+            }
+            filters={
+              <>
+                <NativeSelect
+                  aria-label="Type de document"
+                  className="max-lg:w-full lg:w-48"
+                  value={filters.type}
+                  onChange={(e) =>
+                    setFilters((f) => ({
+                      ...f,
+                      type: e.target.value as TypeFilter,
+                    }))
+                  }
+                >
+                  <option value="all">Tous les types</option>
+                  {WRITING_DOC_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {WRITING_DOC_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </NativeSelect>
+                <NativeSelect
+                  aria-label="Statut du document"
+                  className="max-lg:w-full lg:w-48"
+                  value={filters.status}
+                  onChange={(e) =>
+                    setFilters((f) => ({
+                      ...f,
+                      status: e.target.value as StatusFilter,
+                    }))
+                  }
+                >
+                  <option value="all">Tous les statuts</option>
+                  {WRITING_DOC_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {WRITING_DOC_STATUS_LABELS[s]}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </>
+            }
+          />
 
           <p
             role="status"
@@ -375,19 +379,27 @@ export function DocumentsScreen({
               : `${visible.length} document${visible.length > 1 ? "s" : ""} sur ${documents.length}`}
           </p>
 
-          <DataTable
-            columns={columns}
-            rows={visible}
-            getRowId={(d) => d.id}
-            defaultSort={{ key: "modified", direction: "desc" }}
-            loading={state.phase === "loading"}
-            caption="Documents de rédaction"
-            emptyLabel={
-              hasActiveFilters(filters)
-                ? "Aucun document ne correspond à ces filtres."
-                : "Aucun document."
-            }
-          />
+          <TableSortRow>
+            <DataTable
+              columns={columns}
+              rows={visible}
+              getRowId={(d) => d.id}
+              defaultSort={{ key: "modified", direction: "desc" }}
+              loading={state.phase === "loading"}
+              caption="Documents de rédaction"
+              className={STICKY_ACTION}
+              emptyLabel={
+                hasActiveFilters(filters)
+                  ? "Aucun document ne correspond à ces filtres."
+                  : "Aucun document."
+              }
+            />
+          </TableSortRow>
+          {hasActiveFilters(filters) && visible.length === 0 && (
+            <Button type="button" variant="outline" onClick={() => setFilters(EMPTY_DOCUMENT_FILTERS)}>
+              Effacer les filtres
+            </Button>
+          )}
         </div>
       ) : null}
 
@@ -422,6 +434,7 @@ export function DocumentsScreen({
               : s,
           );
           setToDelete(null);
+          toast.success("Document supprimé");
         }}
       />
     </div>
@@ -529,6 +542,9 @@ function CreateDocumentForm({
       <form onSubmit={submit} noValidate className="space-y-3">
         <div className="space-y-1">
           <Label htmlFor={`${ids}-keyword`}>Mot-clé cible</Label>
+          <p className="text-xs text-muted-foreground">
+            Ce que vos clients tapent dans Google pour trouver ce texte.
+          </p>
           <Input
             id={`${ids}-keyword`}
             value={values.keyword}
@@ -536,7 +552,7 @@ function CreateDocumentForm({
             aria-invalid={!!errors.keyword}
             aria-describedby={describedBy("keyword")}
             autoComplete="off"
-            className="pointer-coarse:h-10"
+
           />
           {fieldError("keyword")}
         </div>
@@ -548,7 +564,7 @@ function CreateDocumentForm({
             onChange={(e) => set("title", e.target.value)}
             aria-invalid={!!errors.title}
             aria-describedby={describedBy("title")}
-            className="pointer-coarse:h-10"
+
           />
           {fieldError("title")}
         </div>
@@ -599,7 +615,7 @@ function CreateDocumentForm({
               onChange={(e) => set("sourceUrl", e.target.value)}
               aria-invalid={!!errors.sourceUrl}
               aria-describedby={describedBy("sourceUrl")}
-              className="pointer-coarse:h-10"
+
             />
             {fieldError("sourceUrl")}
           </div>

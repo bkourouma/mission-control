@@ -7,12 +7,12 @@
  */
 import { AlertTriangle, Check, ClipboardList, Copy, Download, Link2Off, SearchX } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import type { ReclaimItem, ReclaimReport } from "@/lib/seo/backlinks/reclaim";
 import { cn } from "@/lib/utils";
-import { ErrorBlock, Pager, SafeLink, SkeletonRows, TableFrame, Th } from "./parts";
+import { ErrorBlock, HIDE_ON_MOBILE, Pager, SafeLink, SkeletonRows, TableFrame, Th } from "./parts";
 import {
   RECLAIM_301_HELP,
   RECLAIM_INTRO,
@@ -53,7 +53,7 @@ function RuleLine({ kind, rule, path, onCopy, copied }: { kind: "nginx" | "apach
     <div className="flex items-start gap-2">
       <span className="mt-1 w-12 shrink-0 text-xs font-medium text-muted-foreground">{name}</span>
       <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1 text-xs break-all">{rule}</code>
-      <Button type="button" variant="outline" size="sm" className="shrink-0 pointer-coarse:min-h-10" aria-label={`Copier la règle ${name} pour ${path}`} onClick={() => onCopy(kind, rule, path)}>
+      <Button type="button" variant="outline" size="sm" className="shrink-0" aria-label={`Copier la règle ${name} pour ${path}`} onClick={() => onCopy(kind, rule, path)}>
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
         {copied ? "Copié" : "Copier"}
       </Button>
@@ -66,13 +66,13 @@ function ReclaimTable({ items, onCopy, copiedKey }: { items: ReclaimItem[]; onCo
   const current = pageOf(items, page);
   return (
     <div className="space-y-2">
-      <TableFrame caption="Pages de votre site qui n'existent plus et vers lesquelles des sites font un lien" minWidth="min-w-[64rem]">
+      <TableFrame caption="Pages de votre site qui n'existent plus et vers lesquelles des sites font un lien" minWidth="md:min-w-[48rem]">
         <thead className="bg-card shadow-[0_1px_0_var(--border)]">
           <tr>
             <Th>Page perdue</Th>
-            <Th>Motif</Th>
+            <Th className={HIDE_ON_MOBILE}>Motif</Th>
             <Th title="Nombre de liens vers cette page, et de sites différents qui les font">Liens</Th>
-            <Th numeric className="min-w-28">
+            <Th numeric className="max-md:hidden md:min-w-28">
               <span className="inline-flex items-center gap-1">
                 Meilleure autorité
                 <InfoTip
@@ -81,10 +81,9 @@ function ReclaimTable({ items, onCopy, copiedKey }: { items: ReclaimItem[]; onCo
                 />
               </span>
             </Th>
-            <Th>Page proposée</Th>
             <Th>
               <span className="inline-flex items-center gap-1">
-                Règle de redirection
+                Page proposée
                 <InfoTip label="Redirection 301" text={RECLAIM_301_HELP} />
               </span>
             </Th>
@@ -92,13 +91,14 @@ function ReclaimTable({ items, onCopy, copiedKey }: { items: ReclaimItem[]; onCo
         </thead>
         <tbody>
           {current.items.map((item) => (
-            <tr key={item.targetUrl} className="border-t border-border align-top">
+            <Fragment key={item.targetUrl}>
+            <tr className="border-t border-border align-top">
               <td className="max-w-[16rem] px-3 py-2">
                 <SafeLink href={item.targetUrl} className="font-medium break-all" title={item.targetUrl}>
                   {item.path}
                 </SafeLink>
               </td>
-              <td className="max-w-[16rem] px-3 py-2 text-muted-foreground">
+              <td className={cn("max-w-[16rem] px-3 py-2 text-muted-foreground", HIDE_ON_MOBILE)}>
                 <p className="break-words">{item.reasonText}</p>
                 {item.transient ? <p className="mt-1 text-xs">Erreur serveur : elle peut être passagère, vérifiez avant de rediriger.</p> : null}
               </td>
@@ -110,23 +110,36 @@ function ReclaimTable({ items, onCopy, copiedKey }: { items: ReclaimItem[]; onCo
                   </p>
                 ) : null}
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">{item.bestAuthority === null ? <span className="text-muted-foreground">{DASH}</span> : item.bestAuthority}</td>
+              <td className={cn("px-3 py-2 text-right tabular-nums", HIDE_ON_MOBILE)}>{item.bestAuthority === null ? <span className="text-muted-foreground">{DASH}</span> : item.bestAuthority}</td>
               <td className="max-w-[16rem] px-3 py-2">
                 <SafeLink href={item.proposal.url} className="font-medium break-all" title={item.proposal.url}>
                   {item.proposal.path}
                 </SafeLink>
                 <p className={cn("mt-1 text-xs", item.proposal.fallback ? "font-medium text-foreground" : "text-muted-foreground")}>{proximityText(item.proposal)}</p>
               </td>
-              <td className="min-w-[20rem] px-3 py-2">
-                {item.rules.nginx || item.rules.apache ? (
-                  <div className="space-y-1.5">
-                    {item.rules.nginx ? <RuleLine kind="nginx" rule={item.rules.nginx} path={item.path} onCopy={onCopy} copied={copiedKey === `nginx:${item.path}`} /> : null}
-                    {item.rules.apache ? <RuleLine kind="apache" rule={item.rules.apache} path={item.path} onCopy={onCopy} copied={copiedKey === `apache:${item.path}`} /> : null}
-                  </div>
-                ) : null}
-                {item.rules.note ? <p className="mt-1.5 text-xs break-words text-muted-foreground">{item.rules.note}</p> : null}
-              </td>
             </tr>
+            {item.rules.nginx || item.rules.apache || item.rules.note ? (
+              <tr>
+                {/* Ligne pleine largeur, calée à gauche : l'action reste visible sans faire défiler le tableau. */}
+                <td colSpan={5} className="px-3 pb-2">
+                  <div className="sticky left-3 w-fit max-w-[min(36rem,calc(100vw-4rem))]">
+                    {item.rules.nginx || item.rules.apache ? (
+                      <details>
+                        <summary className="cursor-pointer rounded-sm py-1 text-xs font-medium underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-3">
+                          Règle de redirection pour votre administrateur<span className="sr-only"> ({item.path})</span>
+                        </summary>
+                        <div className="mt-2 space-y-1.5">
+                          {item.rules.nginx ? <RuleLine kind="nginx" rule={item.rules.nginx} path={item.path} onCopy={onCopy} copied={copiedKey === `nginx:${item.path}`} /> : null}
+                          {item.rules.apache ? <RuleLine kind="apache" rule={item.rules.apache} path={item.path} onCopy={onCopy} copied={copiedKey === `apache:${item.path}`} /> : null}
+                        </div>
+                      </details>
+                    ) : null}
+                    {item.rules.note ? <p className="text-xs break-words text-muted-foreground">{item.rules.note}</p> : null}
+                  </div>
+                </td>
+              </tr>
+            ) : null}
+            </Fragment>
           ))}
         </tbody>
       </TableFrame>
@@ -170,7 +183,7 @@ export function ReclaimPanel({ siteId }: { siteId: string }) {
           {dates ? <p className="text-xs text-muted-foreground">{dates}</p> : null}
         </div>
         {view === "list" ? (
-          <a href={reclaimExportUrl(siteId)} download className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-coarse:min-h-10")}>
+          <a href={reclaimExportUrl(siteId)} download className={buttonVariants({ variant: "outline", size: "sm" })}>
             <Download aria-hidden /> Exporter en CSV
           </a>
         ) : null}
@@ -186,7 +199,7 @@ export function ReclaimPanel({ siteId }: { siteId: string }) {
       {loading && !data ? (
         <TableFrame caption="Chargement des liens à récupérer" busy>
           <tbody>
-            <SkeletonRows cols={6} rows={4} />
+            <SkeletonRows cols={5} rows={4} />
           </tbody>
         </TableFrame>
       ) : null}

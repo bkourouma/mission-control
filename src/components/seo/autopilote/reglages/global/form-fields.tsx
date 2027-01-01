@@ -142,9 +142,12 @@ export function SwitchField({
     <div className="flex items-start gap-3">
       <Switch id={id} size="sm" className="mt-1.5" checked={checked} aria-describedby={`${id}-aide`} onCheckedChange={onChange} />
       <div className="min-w-0">
-        <Label htmlFor={id} className="min-h-6 py-1 pointer-coarse:min-h-10">
-          {label}
-        </Label>
+        <div className="flex flex-wrap items-center gap-x-2">
+          <Label htmlFor={id} className="min-h-6 py-1 pointer-coarse:min-h-10">
+            {label}
+          </Label>
+          <span className={cn("text-xs font-medium", checked ? "text-success" : "text-muted-foreground")}>{checked ? "Activé" : "Coupé"}</span>
+        </div>
         <p id={`${id}-aide`} className="max-w-prose text-xs text-muted-foreground">
           {help}
         </p>

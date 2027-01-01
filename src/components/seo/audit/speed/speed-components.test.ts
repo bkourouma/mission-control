@@ -55,15 +55,15 @@ describe("LabScore", () => {
   it("note, tranche et couleur Lighthouse", () => {
     const out = html(createElement(LabScore, { lab: READING_GOOD.lab }));
     expect(out).toContain(">96<");
-    expect(out).toContain("#0cce6b");
+    expect(out).toContain("var(--ok)");
     expect(out).toContain("Bon");
     expect(out).toContain("1,8 s");
     expect(out).toContain("0,02");
     expect(out).toContain("90 ms");
   });
   it("orange et rouge", () => {
-    expect(html(createElement(LabScore, { lab: READING_NEEDS_IMPROVEMENT.lab }))).toContain("#ffa400");
-    expect(html(createElement(LabScore, { lab: READING_POOR.lab }))).toContain("#ff4e42");
+    expect(html(createElement(LabScore, { lab: READING_NEEDS_IMPROVEMENT.lab }))).toContain("var(--high)");
+    expect(html(createElement(LabScore, { lab: READING_POOR.lab }))).toContain("var(--urgent)");
   });
   it("mesure en échec", () => {
     const out = html(createElement(LabScore, { lab: null }));
@@ -125,11 +125,11 @@ describe("DeviceToggle", () => {
 });
 
 describe("MissingKeyNotice", () => {
-  it("message et nom de variable, sans valeur", () => {
+  it("message en clair, sans nom de variable", () => {
     const out = html(createElement(MissingKeyNotice, {}));
-    expect(out).toContain("La clé PageSpeed Insights n&#x27;est pas configurée : les mesures utilisent le quota réduit de Google.");
+    expect(out).toContain("La clé PageSpeed Insights n&#x27;est pas configurée : le nombre de mesures est limité.");
     expect(out).toContain('role="status"');
-    expect(out).toContain("PAGESPEED_API_KEY");
-    expect(html(createElement(MissingKeyNotice, { variableName: "MA_CLE" }))).toContain("MA_CLE");
+    expect(out).toContain("prestataire technique");
+    expect(out).not.toContain("PAGESPEED_API_KEY");
   });
 });

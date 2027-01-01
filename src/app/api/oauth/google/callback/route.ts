@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
   const state = q.get("state");
   const code = q.get("code");
   if (!code || !state || !saved.state || !safeEqual(state, saved.state)) {
-    return back({ error: "Session de connexion expirée ou invalide. Recommence l'ajout du compte." });
+    return back({ error: "Session de connexion expirée ou invalide. Recommencez l'ajout du compte." });
   }
 
   try {
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
     if (!tokens.refresh_token) {
       return back({
         error:
-          "Google n'a pas fourni de jeton de longue durée. Retire l'accès de Mission Control dans ton compte Google (myaccount.google.com/permissions) puis réessaie.",
+          "Google n'a pas fourni de jeton de longue durée. Retirez l'accès de Mission Control dans votre compte Google (myaccount.google.com/permissions) puis réessayez.",
       });
     }
     client.setCredentials(tokens);

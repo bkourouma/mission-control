@@ -6,7 +6,8 @@
  *  - `LabsLauncher` : estimation AVANT l'appel, bouton de lancement / d'actualisation, coût de l'appel qui vient d'avoir lieu.
  */
 import { AlertTriangle, Ban, Globe, Loader2, Play, RefreshCw } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { logHidden, readableMessage } from "@/components/seo/backlinks/hidden-message";
 import { Button } from "@/components/ui/button";
 import type { LabsEnvelope } from "@/lib/seo/competitors-types";
 import { cn } from "@/lib/utils";
@@ -45,6 +46,8 @@ function SpendCounter({ envelope }: { envelope: LabsEnvelope<unknown> }) {
 
 /** États qui empêchent l'appel, et erreur d'API. À placer au-dessus du lanceur. */
 export function LabsStatusNotice({ envelope, error }: { envelope: LabsEnvelope<unknown> | null; error: string | null }) {
+  const hidden = envelope?.status === "not_configured" ? envelope.message : null;
+  useEffect(() => logHidden("concurrents", hidden), [hidden]);
   return (
     <div className="space-y-3" aria-live="polite">
       {error ? (
@@ -53,21 +56,20 @@ export function LabsStatusNotice({ envelope, error }: { envelope: LabsEnvelope<u
         </p>
       ) : null}
       {envelope?.status === "not_configured" ? (
-        <Box icon={<Ban className="size-4" />} title="Les identifiants DataForSEO ne sont pas renseignés" tone="warn">
-          {envelope.message ? <p>{envelope.message}</p> : null}
-          <p>Demandez à la personne qui administre le serveur de renseigner l&apos;identifiant et le mot de passe du service, puis revenez ici : aucune analyse ne peut être lancée d&apos;ici là.</p>
+        <Box icon={<Ban className="size-4" />} title="Le service d'analyse (DataForSEO) n'est pas encore relié" tone="warn">
+          <p>Demandez à la personne qui administre le tableau de bord de le relier, puis revenez ici : aucune analyse ne peut être lancée d&apos;ici là.</p>
         </Box>
       ) : null}
       {envelope?.status === "cap_reached" ? (
         <Box icon={<AlertTriangle className="size-4" />} title="Plafond mensuel atteint" tone="warn">
-          {envelope.message ? <p>{envelope.message}</p> : null}
+          {envelope.message ? <p>{readableMessage("concurrents", null, envelope.message)}</p> : null}
           <SpendCounter envelope={envelope} />
           <p>Les nouvelles analyses reprendront le mois prochain. Les données déjà collectées restent consultables.</p>
         </Box>
       ) : null}
       {envelope?.status === "unsupported_location" ? (
         <Box icon={<Globe className="size-4" />} title="Pays ou langue non pris en charge par DataForSEO Labs" tone="warn">
-          <p>{envelope.message ?? "Le pays du site n'a pas de code de lieu DataForSEO : l'analyse est impossible pour l'instant."}</p>
+          <p>{envelope.message ? readableMessage("concurrents", null, envelope.message) : "Le pays du site n'a pas de code de lieu DataForSEO : l'analyse est impossible pour l'instant."}</p>
         </Box>
       ) : null}
     </div>
@@ -109,7 +111,7 @@ export function LabsLauncher({
   return (
     <section aria-label="Coût de l'analyse" aria-busy={launching || undefined} className={cn("space-y-3 rounded-xl border border-border bg-card px-4 py-3", className)}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Button type="button" onClick={() => onLaunch(plan.refresh)} disabled={disabled} variant={plan.refresh ? "outline" : "default"} className="pointer-coarse:min-h-10">
+        <Button type="button" onClick={() => onLaunch(plan.refresh)} disabled={disabled} variant={plan.refresh ? "outline" : "default"}>
           {launching ? <Loader2 className="animate-spin" aria-hidden /> : plan.refresh ? <RefreshCw aria-hidden /> : <Play aria-hidden />}
           {label}
         </Button>

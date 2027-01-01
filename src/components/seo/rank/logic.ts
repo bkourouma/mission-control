@@ -2,7 +2,7 @@
 import { formatShortDate } from "@/components/seo/ui/format";
 import { ageLabel, endSentence, formatCheckedDate } from "@/lib/seo/rank-metrics-freshness";
 import type { RankContext, RankEmptyKind, RankSeriesFreshness } from "@/lib/seo/rank-metrics-types";
-import { RANK_DEVICE_BADGE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
+import { RANK_DEVICE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
 
 /**
  * « 2026-10-12 » → « semaine du 12 oct. » ; « — » si la date est absente ou invalide.
@@ -70,26 +70,26 @@ function dateWithAge(iso: string, ageDays: number | null, asOf: string | undefin
 
 /**
  * Phrase de fraîcheur de la série affichée (appareil + lieu), sans double point :
- * « Dernier relevé Mobile : 16 nov. (il y a 2 j). » ; sans relevé pour l'appareil choisi : « Aucun relevé Desktop pour ce lieu. »,
+ * « Dernier relevé Mobile : 16 nov. (il y a 2 j). » ; sans relevé pour l'appareil choisi : « Aucun relevé Ordinateur pour ce lieu. »,
  * suivi du dernier relevé de l'autre appareil quand il existe. Sans information de fraîcheur : repli sur la semaine du dernier relevé.
  */
 export function seriesFreshnessLine(context: Pick<RankContext, "freshness" | "asOf" | "latestWeekAny">): string {
   const f = context.freshness;
   if (!f) return context.latestWeekAny ? endSentence(`Relevés jusqu'à la ${weekLabel(context.latestWeekAny)}`) : "Aucun relevé pour le moment.";
-  const label = RANK_DEVICE_BADGE_LABELS[f.device];
+  const label = RANK_DEVICE_LABELS[f.device];
   if (f.latestCheckedAt) return endSentence(`Dernier relevé ${label} : ${dateWithAge(f.latestCheckedAt, f.ageDays, context.asOf)}`);
   const other = otherDeviceOf(f.device);
   const o = f.byDevice?.[other];
   const none = `Aucun relevé ${label} pour ce lieu.`;
   if (!o?.latestCheckedAt) return none;
-  return `${none} ${endSentence(`Dernier relevé ${RANK_DEVICE_BADGE_LABELS[other]} : ${dateWithAge(o.latestCheckedAt, o.ageDays, context.asOf)}`)}`;
+  return `${none} ${endSentence(`Dernier relevé ${RANK_DEVICE_LABELS[other]} : ${dateWithAge(o.latestCheckedAt, o.ageDays, context.asOf)}`)}`;
 }
 
 type StaleInput = Pick<RankSeriesFreshness, "device" | "latestCheckedAt" | "ageDays">;
 
 /** Bandeau « relevés anciens » : titre court (en gras à l'écran) puis explication, sans promesse sur la date du prochain relevé. */
 export function staleBannerParts(freshness: StaleInput, asOf?: string): { lead: string; rest: string } {
-  const label = RANK_DEVICE_BADGE_LABELS[freshness.device];
+  const label = RANK_DEVICE_LABELS[freshness.device];
   const when = freshness.latestCheckedAt
     ? `le dernier relevé ${label} date du ${dateWithAge(freshness.latestCheckedAt, freshness.ageDays, asOf)}`
     : `aucun relevé daté n'est disponible pour ${label}`;
@@ -114,5 +114,5 @@ export function latestCheckSentence(context: Pick<RankContext, "freshness" | "as
     if (iso && (best === null || iso > best.iso)) best = { device, iso, age: by[device].ageDays };
   }
   if (!best) return null;
-  return `dernier relevé ${RANK_DEVICE_BADGE_LABELS[best.device]} : ${dateWithAge(best.iso, best.age, context.asOf)}`;
+  return `dernier relevé ${RANK_DEVICE_LABELS[best.device]} : ${dateWithAge(best.iso, best.age, context.asOf)}`;
 }

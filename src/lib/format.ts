@@ -7,6 +7,8 @@ export function shortDate(iso: string): string {
   const now = Date.now();
   if (isToday(d)) return format(d, "HH:mm");
   if (isYesterday(d)) return "hier";
+  // Une date à venir en jour seul (« lun. ») se lirait comme passée : date complète.
+  if (d.getTime() > now) return format(d, "d MMM yyyy", { locale: fr });
   if (now - d.getTime() < 6 * 86_400_000) return format(d, "EEE", { locale: fr });
   return isThisYear(d) ? format(d, "d MMM", { locale: fr }) : format(d, "dd/MM/yy");
 }

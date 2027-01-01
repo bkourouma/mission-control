@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { NOT_CONNECTED_MESSAGE } from "@/components/seo/rank/plain-message";
+import { DataForSeoNotConfiguredError } from "@/lib/dataforseo/errors";
+import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import type { OnDemandRequestBody, OnDemandResponse } from "@/lib/seo/rank-releve-types";
 import type { ReleasePoint } from "@/lib/seo/releases/types";
-import { confirmRefresh, horizonStatusLabel, quoteRefresh, variationLabel } from "./logic";
+import { confirmRefresh, horizonStatusLabel, outcomeNotice, quoteRefresh, refreshErrorMessage, variationLabel } from "./logic";
 
 const point = (position: number | null, suspect = false): ReleasePoint => ({ checkedAt: "2026-11-02T09:00:00.000Z", position, url: null, suspect });
 
@@ -75,5 +78,30 @@ describe("devis puis confirmation", () => {
     const outcomes = await confirmRefresh("s1", quote, request);
     expect(request).toHaveBeenCalledTimes(1);
     expect(outcomes).toHaveLength(1);
+  });
+});
+
+describe("messages du serveur affichés", () => {
+  const raw = new DataForSeoNotConfiguredError().message;
+  const mobile = `${RANK_DEVICE_LABELS.mobile} : `;
+
+  it("ne cite aucun réglage (erreur ou réponse du serveur)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const body: OnDemandRequestBody = { keywordIds: ["k1"], device: "mobile" };
+    const texts = [
+      refreshErrorMessage(new Error(raw)),
+      outcomeNotice({ device: "mobile", response: null, error: new Error(raw) }).text,
+      outcomeNotice({ device: "mobile", response: { ...response(body, []), launched: false, message: raw }, error: null }).text,
+    ];
+    warn.mockRestore();
+    expect(texts).toEqual([NOT_CONNECTED_MESSAGE, mobile + NOT_CONNECTED_MESSAGE, mobile + NOT_CONNECTED_MESSAGE]);
+    for (const text of texts) expect(text).not.toMatch(/DATAFORSEO|DataForSEO|\.env/);
+  });
+
+  it("garde les textes de réussite et de repli", () => {
+    const sent = response({ keywordIds: ["k1"], device: "mobile" }, ["k1"]);
+    expect(outcomeNotice({ device: "mobile", response: sent, error: null })).toEqual({ ok: true, text: `${mobile}relevé lancé.` });
+    expect(outcomeNotice({ device: "mobile", response: { ...sent, message: "Relevé lancé pour 1 mot-clé." }, error: null }).text).toBe(`${mobile}Relevé lancé pour 1 mot-clé.`);
+    expect(outcomeNotice({ device: "mobile", response: { ...sent, launched: false }, error: null })).toEqual({ ok: false, text: `${mobile}aucun relevé n'a été lancé.` });
   });
 });

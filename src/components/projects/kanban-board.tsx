@@ -1,5 +1,6 @@
 "use client";
 
+import { useElementSheet } from "@/components/use-element-actions";
 import {
   closestCorners,
   DndContext,
@@ -7,36 +8,41 @@ import {
   KeyboardSensor,
   MouseSensor,
   TouchSensor,
-  useDroppable,
   useSensor,
   useSensors,
+  type Announcements,
+  type CollisionDetection,
   type DragEndEvent,
   type DragOverEvent,
-  type Announcements,
   type DragStartEvent,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
-import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { format } from "date-fns";
-import { fr } from "date-fns/locale";
-import { AlertTriangle, ArrowLeft, CalendarDays, GripVertical, Mail, Pencil, Plus, Search, X } from "lucide-react";
+import { FolderKanban, Pencil, Plus, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { PriorityBadge } from "@/components/email/priority-badge";
+import { CardBody, cardMenuId } from "@/components/projects/board-card";
+import { BoardColumn } from "@/components/projects/board-column";
+import { visibleContainers } from "@/components/projects/board-logic";
 import { CardDialog } from "@/components/projects/card-dialog";
 import { ClaudePanel } from "@/components/projects/claude-panel";
 import { ProjectDialog } from "@/components/projects/project-dialog";
 import { RepoPanel } from "@/components/projects/repo-status";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageShell } from "@/components/ui/page-shell";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/lib/api-client";
-import { applyMove, CARD_STATUSES, groupByStatus, isOverdue, parseDay, progressOf, STATUS_META } from "@/lib/kanban";
+import { FilterBar } from "@/components/ui/toolbar";
+import { api, ApiError } from "@/lib/api-client";
+import { applyMove, CARD_STATUSES, groupByStatus, isOverdue, progressOf, STATUS_META } from "@/lib/kanban";
 import { projectKey, useInvalidateProjects, useProject } from "@/lib/kanban-hooks";
 import type { CardDto, CardStatus, ProjectDetailDto } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -49,223 +55,8 @@ const idsOf = (cards: CardDto[]): Columns => {
 };
 const isStatus = (id: UniqueIdentifier): id is CardStatus => (CARD_STATUSES as string[]).includes(String(id));
 const containerOf = (cols: Columns, id: UniqueIdentifier): CardStatus | undefined => (isStatus(id) ? id : CARD_STATUSES.find((s) => cols[s].includes(String(id))));
-
-// ─────────────────────────── Carte ───────────────────────────
-
-function CardBody({ card, onOpen, handle, footer, overlay = false }: { card: CardDto; onOpen?: () => void; handle?: React.ReactNode; footer?: React.ReactNode; overlay?: boolean }) {
-  const overdue = isOverdue(card);
-  return (
-    <div
-      className={cn(
-        "group/card flex items-start gap-1 rounded-lg border bg-card p-2.5 shadow-xs transition-colors",
-        card.status === "BLOCKED" ? "border-urgent/35" : "border-border hover:border-primary/40",
-        overlay && "rotate-1 cursor-grabbing shadow-xl ring-2 ring-primary/50",
-      )}
-    >
-      {handle}
-      <div className="min-w-0 flex-1">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="block min-h-6 w-full rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10"
-          aria-label={`Modifier la tâche : ${card.title}`}
-        >
-          <span className="flex items-start gap-2">
-            <span className={cn("min-w-0 flex-1 text-[13px] leading-snug font-medium break-words", card.status === "DONE" && "text-muted-foreground line-through")}>{card.title}</span>
-            <PriorityBadge priority={card.priority} />
-          </span>
-          {card.description && <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">{card.description}</span>}
-        </button>
-
-        {card.status === "BLOCKED" && (
-          <p className="mt-1.5 flex items-start gap-1.5 rounded bg-urgent/10 p-1.5 text-xs text-urgent">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <span>{card.blocker || "Bloqué (motif non précisé)"}</span>
-          </p>
-        )}
-
-        {(card.dueDate || card.email) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            {card.dueDate && (
-              <span className={cn("inline-flex items-center gap-1", overdue ? "font-medium text-urgent" : "text-muted-foreground")}>
-                <CalendarDays className="size-3.5" />
-                {format(parseDay(card.dueDate), "d MMM", { locale: fr })}
-                {overdue && " · en retard"}
-              </span>
-            )}
-            {card.email && (
-              <Link href={`/inbox?open=${card.email.id}`} className="inline-flex min-w-0 items-center gap-1 rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10" title={card.email.subject}>
-                <Mail className="size-3.5 shrink-0" />
-                <span className="truncate">Email lié</span>
-              </Link>
-            )}
-          </div>
-        )}
-        {footer}
-      </div>
-    </div>
-  );
-}
-
-function SortableCard({ card, onOpen, onMoveTo, dragDisabled }: { card: CardDto; onOpen: () => void; onMoveTo: (status: CardStatus) => void; dragDisabled: boolean }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: card.id, disabled: dragDisabled });
-  return (
-    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={cn(isDragging && "opacity-40")}>
-      <CardBody
-        card={card}
-        onOpen={onOpen}
-        footer={
-          dragDisabled ? null : (
-            // Alternative au glisser-déposer sur écran tactile : changer de colonne via une liste native.
-            <div className="mt-2 hidden pointer-coarse:block">
-              <label className="sr-only" htmlFor={`move-${card.id}`}>{`Déplacer la tâche « ${card.title} » vers une autre colonne`}</label>
-              <NativeSelect
-                id={`move-${card.id}`}
-                value={card.status}
-                onChange={(e) => {
-                  const to = e.target.value as CardStatus;
-                  if (to !== card.status) onMoveTo(to);
-                }}
-              >
-                {CARD_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s === card.status ? `Colonne : ${STATUS_META[s].label}` : `Déplacer vers ${STATUS_META[s].label}`}
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
-          )
-        }
-        handle={
-          dragDisabled ? null : (
-            <button
-              ref={setActivatorNodeRef}
-              type="button"
-              aria-label={`Déplacer la tâche : ${card.title}`}
-              className="-ml-1 mt-0.5 shrink-0 cursor-grab touch-none rounded p-1 text-muted-foreground/60 outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing pointer-coarse:p-3"
-              {...attributes}
-              {...listeners}
-            >
-              <GripVertical className="size-4" />
-            </button>
-          )
-        }
-      />
-    </div>
-  );
-}
-
-// ─────────────────────────── Colonne ───────────────────────────
-
-function QuickAdd({ status, projectId }: { status: CardStatus; projectId: string }) {
-  const invalidate = useInvalidateProjects();
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-
-  const submit = async () => {
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    try {
-      await api(`/api/projects/${projectId}/cards`, { method: "POST", body: { title, status } });
-      setTitle("");
-      invalidate(projectId);
-      toast.success("Tâche ajoutée");
-      input.current?.focus(); // on enchaîne les ajouts
-    } catch (err) {
-      toast.error(`Ajout impossible : ${(err as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5"
-      >
-        <Plus className="size-3.5" /> Ajouter une tâche
-      </button>
-    );
-  }
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-      className="space-y-1.5"
-    >
-      <Input
-        ref={input}
-        autoFocus
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && (setOpen(false), setTitle(""))}
-        placeholder="Titre, puis Entrée"
-        maxLength={200}
-        aria-label="Titre de la nouvelle tâche"
-        className="h-8 pointer-coarse:h-10"
-      />
-      <div className="flex gap-1.5">
-        <Button type="submit" size="xs" disabled={busy || !title.trim()} className="pointer-coarse:h-10 pointer-coarse:px-4">
-          Ajouter
-        </Button>
-        <Button type="button" size="xs" variant="ghost" onClick={() => (setOpen(false), setTitle(""))} className="pointer-coarse:h-10 pointer-coarse:px-4">
-          Fermer
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function Column({
-  status,
-  ids,
-  byId,
-  projectId,
-  dragDisabled,
-  onOpen,
-  onMoveTo,
-}: {
-  status: CardStatus;
-  ids: string[];
-  byId: Map<string, CardDto>;
-  projectId: string;
-  dragDisabled: boolean;
-  onOpen: (c: CardDto) => void;
-  onMoveTo: (id: string, status: CardStatus) => void;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: status });
-  const meta = STATUS_META[status];
-  return (
-    <section
-      aria-label={`Colonne ${meta.label}`}
-      className={cn("flex w-[86vw] shrink-0 snap-start flex-col rounded-xl bg-muted/30 p-2 ring-1 transition-colors sm:w-72 lg:w-auto", isOver ? "bg-primary/8 ring-primary/40" : "ring-border/60")}
-    >
-      <header className="flex items-center gap-2 px-1.5 pt-1 pb-2">
-        <span className={cn("size-2 rounded-full", meta.dot)} aria-hidden />
-        <h2 className="text-sm font-semibold">{meta.label}</h2>
-        <span className="rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground tabular-nums" aria-label={`${ids.length} tâche${ids.length > 1 ? "s" : ""}`}>{ids.length}</span>
-      </header>
-      <div ref={setNodeRef} className="flex min-h-16 flex-1 flex-col gap-2">
-        <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={dragDisabled}>
-          {ids.map((id) => {
-            const card = byId.get(id);
-            return card ? <SortableCard key={id} card={card} dragDisabled={dragDisabled} onOpen={() => onOpen(card)} onMoveTo={(to) => onMoveTo(id, to)} /> : null;
-          })}
-        </SortableContext>
-        {ids.length === 0 && <p className="rounded-lg border border-dashed border-border/70 px-3 py-4 text-center text-xs text-muted-foreground">{dragDisabled ? "Aucune tâche ne correspond au filtre" : "Aucune tâche pour l'instant. Glisse-en une ici ou ajoute-la ci-dessous."}</p>}
-      </div>
-      <div className="pt-2">
-        <QuickAdd status={status} projectId={projectId} />
-      </div>
-    </section>
-  );
-}
+/** Les colonnes masquées (téléphone) ne reçoivent rien. */
+const collisions: CollisionDetection = (args) => closestCorners({ ...args, droppableContainers: visibleContainers(args.droppableContainers, args.droppableRects) });
 
 // ─────────────────────────── Tableau ───────────────────────────
 
@@ -293,6 +84,10 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
   const [editProject, setEditProject] = useState(false);
   const [drag, setDrag] = useState<Columns | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Projet supprimé : on quitte son tableau, seulement s'il est encore affiché.
+  useElementSheet(`project:${projectId}`, () => router.push("/projects"));
+  /** Colonne affichée sur téléphone (les autres sont masquées sous « md »). */
+  const [column, setColumn] = useState<CardStatus>("TODO");
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
@@ -316,14 +111,22 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
   const columns = drag ?? idsOf(visible);
 
-  /** Déplacement sans glisser-déposer (liste « Déplacer vers » sur tactile) : en fin de colonne, même requête que le glisser-déposer. */
+  /** Déplacement sans glisser-déposer (menu « Déplacer vers ») : en fin de colonne, même requête que le glisser-déposer. */
   const moveTo = (id: string, to: CardStatus) => {
     const before = cards.find((c) => c.id === id);
     if (!before || before.status === to) return;
     const index = groupByStatus(cards)[to].length;
     qc.setQueryData<ProjectDetailDto>(projectKey(projectId), (d) => (d ? { ...d, cards: applyMove(d.cards, id, to, index) } : d));
-    move.mutate({ id, status: to, index }, { onSuccess: () => toast.success(`Tâche déplacée vers « ${STATUS_META[to].label} »`) });
+    move.mutate({ id, status: to, index }, { onSuccess: () => moved(to) });
+    // La carte change de colonne : on rend le focus à son menu une fois celui-ci refermé.
+    setTimeout(() => {
+      if (document.activeElement === document.body) document.getElementById(cardMenuId(id))?.focus();
+    }, 250);
   };
+
+  /** Confirmation d'un changement de colonne ; sur téléphone, « Voir » affiche la colonne d'arrivée. */
+  const moved = (to: CardStatus) =>
+    toast.success(`Tâche déplacée vers « ${STATUS_META[to].label} »`, window.matchMedia("(max-width: 767px)").matches ? { action: { label: "Voir", onClick: () => setColumn(to) } } : undefined);
 
   const onDragStart = ({ active }: DragStartEvent) => {
     setActiveId(String(active.id));
@@ -367,37 +170,45 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
 
     // Affichage immédiat, avant la réponse du serveur.
     qc.setQueryData<ProjectDetailDto>(projectKey(projectId), (d) => (d ? { ...d, cards: applyMove(d.cards, id, to, index) } : d));
-    move.mutate({ id, status: to, index });
+    move.mutate({ id, status: to, index }, before.status === to ? undefined : { onSuccess: () => moved(to) });
   };
 
   if (isLoading) {
     return (
-      <div className="space-y-4 p-4 md:p-6" role="status" aria-busy="true" aria-label="Chargement du projet">
-        <Skeleton className="h-8 w-64 max-w-full" />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {CARD_STATUSES.map((s) => (
-            <Skeleton key={s} className="h-64" />
+      <PageShell size="wide" role="status" aria-busy="true" aria-label="Chargement du projet">
+        <div className="space-y-2">
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-8 w-64 max-w-full" />
+        </div>
+        <Skeleton className="h-9 w-full max-w-sm" />
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          {CARD_STATUSES.map((s, i) => (
+            <div key={s} className={cn("space-y-2 rounded-xl bg-surface-sunken p-2", i > 0 && "max-md:hidden")}>
+              <Skeleton className="h-5 w-24" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
+            </div>
           ))}
         </div>
-      </div>
+      </PageShell>
     );
   }
   if (error || !project) {
+    const missing = !error || (error instanceof ApiError && error.status === 404);
     return (
-      <div className="mx-auto max-w-md p-6 text-center md:p-10" role="alert">
-        <p className="font-medium">{error ? "Impossible de charger le projet" : "Projet introuvable"}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{error?.message ?? "Il a peut-être été supprimé."}</p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {error && (
-            <Button variant="outline" onClick={() => void refetch()} className="pointer-coarse:h-10">
-              Réessayer
-            </Button>
-          )}
-          <Link href="/projects" className="inline-flex min-h-8 items-center rounded px-2 text-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10">
-            ← Retour aux projets
-          </Link>
-        </div>
-      </div>
+      <PageShell size="wide">
+        <PageHeader title="Projet" breadcrumbs={[{ label: "Projets", href: "/projects" }, { label: "Projet" }]} />
+        <ErrorState
+          title={missing ? "Projet introuvable" : "Impossible de charger le projet"}
+          description={missing ? "Il a peut-être été supprimé." : error.message}
+          onRetry={missing ? undefined : () => void refetch()}
+          action={
+            <Link href="/projects" className={buttonVariants({ variant: "ghost" })}>
+              Retour aux projets
+            </Link>
+          }
+        />
+      </PageShell>
     );
   }
 
@@ -407,71 +218,111 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
   const activeCard = activeId ? byId.get(activeId) : undefined;
 
   return (
-    <div className="space-y-4 p-4 md:p-6">
-      <header className="space-y-3">
-        <Link href="/projects" className="inline-flex min-h-6 items-center gap-1 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10">
-          <ArrowLeft className="size-3.5" /> Tous les projets
-        </Link>
-        <div className="flex flex-wrap items-start gap-x-3 gap-y-3">
-          {/* Sur mobile le titre prend toute la largeur ; les boutons passent dessous. */}
-          <div className="flex min-w-0 basis-full items-start gap-3 sm:basis-0 sm:flex-1">
-            <span className="mt-1.5 size-3.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden />
-            <div className="min-w-0 flex-1">
-              <h1 className="text-xl font-semibold tracking-tight">
-                {project.name}
-                {project.status !== "ACTIVE" && <span className="ml-2 rounded-md bg-muted px-1.5 py-0.5 align-middle text-xs font-medium text-muted-foreground">{project.status === "PAUSED" ? "En pause" : "Terminé"}</span>}
-              </h1>
-              {project.description && <p className="text-sm text-muted-foreground">{project.description}</p>}
-            </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => setEditProject(true)} className="pointer-coarse:h-10">
-            <Pencil data-icon="inline-start" /> Modifier le projet
-          </Button>
-          <Button size="sm" onClick={() => setCardDialog({ card: null, status: "TODO" })} className="pointer-coarse:h-10">
-            <Plus data-icon="inline-start" /> Nouvelle tâche
-          </Button>
-        </div>
+    <PageShell size="wide" className="gap-4 md:gap-5">
+      <PageHeader
+        breadcrumbs={[{ label: "Projets", href: "/projects" }, { label: project.name }]}
+        title={
+          <span className="flex items-start gap-2.5">
+            <span className="mt-2 size-3.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden />
+            <span className="min-w-0 break-words">
+              {project.name}
+              {project.status !== "ACTIVE" && (
+                <Badge variant={project.status === "PAUSED" ? "secondary" : "success"} className="ml-2 align-middle">
+                  {project.status === "PAUSED" ? "En pause" : "Terminé"}
+                </Badge>
+              )}
+            </span>
+          </span>
+        }
+        description={project.description || undefined}
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setEditProject(true)}>
+              <Pencil data-icon="inline-start" /> Modifier le projet
+            </Button>
+            <Button onClick={() => setCardDialog({ card: null, status: "TODO" })}>
+              <Plus data-icon="inline-start" /> Nouvelle tâche
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <div className="flex min-w-48 flex-1 items-center gap-3 sm:max-w-xs">
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} aria-label="Avancement du projet">
-              <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, backgroundColor: project.color }} />
-            </div>
-            <span className="text-sm font-semibold tabular-nums">{progress}%</span>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div className="flex w-full items-center gap-3 sm:w-64">
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} aria-label="Avancement du projet">
+            <div className="h-full rounded-full transition-all" style={{ width: `${progress}%`, backgroundColor: project.color }} />
           </div>
-          <p className="text-xs text-muted-foreground">
-            {cards.length} tâche{cards.length > 1 ? "s" : ""}
-            {blocked > 0 && <span className="font-medium text-urgent"> · {blocked} bloquée{blocked > 1 ? "s" : ""}</span>}
-            {late > 0 && <span className="font-medium text-urgent"> · {late} en retard</span>}
-          </p>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-            <div className="relative min-w-0 flex-1 sm:flex-none">
-              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filtrer les tâches…" aria-label="Filtrer les tâches" type="search" className="h-8 w-full pl-8 sm:w-44 pointer-coarse:h-10" />
-            </div>
-            <button
-              type="button"
-              aria-pressed={onlyOverdue}
-              onClick={() => setOnlyOverdue((v) => !v)}
-              className={cn("rounded-full border px-3 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10 pointer-coarse:px-4", onlyOverdue ? "border-urgent/50 bg-urgent/15 font-medium" : "border-border text-muted-foreground hover:bg-accent/50")}
-            >
-              En retard
-            </button>
-            {filtering && (
-              <button type="button" onClick={() => (setSearch(""), setOnlyOverdue(false))} className="inline-flex items-center gap-1 rounded px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10 pointer-coarse:px-2">
-                <X className="size-3" aria-hidden /> Effacer les filtres
-              </button>
-            )}
-          </div>
+          <span className="text-sm font-semibold tabular-nums">{progress}%</span>
         </div>
-        <RepoPanel repos={project.repos} />
-        <ClaudePanel project={project} />
-        {filtering && <p role="status" className="text-xs text-muted-foreground">Filtre actif : le déplacement des tâches est désactivé (efface le filtre pour réorganiser).</p>}
-      </header>
+        <p className="text-sm text-muted-foreground">
+          {cards.length} tâche{cards.length > 1 ? "s" : ""}
+          {blocked > 0 && <span className="font-medium text-urgent"> · {blocked} bloquée{blocked > 1 ? "s" : ""}</span>}
+          {late > 0 && <span className="font-medium text-urgent"> · {late} en retard</span>}
+        </p>
+        <a href="#code-et-claude" className="inline-flex items-center rounded text-sm text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11">
+          Code et Claude
+        </a>
+      </div>
+
+      {cards.length === 0 ? (
+        <EmptyState
+          bordered
+          className="py-6"
+          icon={<FolderKanban />}
+          title="Aucune tâche dans ce projet"
+          description="Ajoutez la première avec « Nouvelle tâche » ou « Ajouter une tâche » au bas d'une colonne. Vous pourrez ensuite la faire avancer de colonne en colonne."
+        />
+      ) : (
+        <FilterBar
+          search={
+            <div className="relative">
+              <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filtrer les tâches…" aria-label="Filtrer les tâches" type="search" className="pl-8" />
+            </div>
+          }
+          filters={
+            <>
+              <Button variant={onlyOverdue ? "secondary" : "outline"} aria-pressed={onlyOverdue} className={cn(onlyOverdue && "border-urgent")} onClick={() => setOnlyOverdue((v) => !v)}>
+                En retard
+              </Button>
+              {filtering && (
+                <Button variant="ghost" onClick={() => (setSearch(""), setOnlyOverdue(false))}>
+                  <X aria-hidden /> Effacer les filtres
+                </Button>
+              )}
+            </>
+          }
+        />
+      )}
+
+      <p role="status" className="type-caption text-muted-foreground">
+        {filtering
+          ? "Filtre actif : le déplacement des tâches est désactivé. Effacez le filtre pour réorganiser."
+          : cards.length > 0 && "Pour déplacer une tâche : glissez sa poignée, ou ouvrez son menu « ··· » puis « Déplacer vers »."}
+      </p>
+
+      <SegmentedControl
+        label="Colonne affichée"
+        fullWidth
+        className="md:hidden"
+        size="sm"
+        value={column}
+        onValueChange={setColumn}
+        options={CARD_STATUSES.map((s) => ({
+          value: s,
+          ariaLabel: `${STATUS_META[s].label}, ${columns[s].length} tâche${columns[s].length > 1 ? "s" : ""}`,
+          label: (
+            <span className="flex flex-col items-center leading-tight">
+              <span>{STATUS_META[s].label}</span>
+              <span className="text-xs font-semibold tabular-nums">{columns[s].length}</span>
+            </span>
+          ),
+        }))}
+      />
 
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCorners}
+        collisionDetection={collisions}
         onDragStart={onDragStart}
         onDragOver={onDragOver}
         onDragEnd={onDragEnd}
@@ -481,13 +332,29 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
           screenReaderInstructions: { draggable: "Pour déplacer cette tâche : Espace pour la saisir, flèches pour la déplacer, Espace pour la déposer, Échap pour annuler." },
         }}
       >
-        <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-4 md:-mx-6 md:px-6 lg:mx-0 lg:grid lg:grid-cols-4 lg:overflow-visible lg:px-0">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
           {CARD_STATUSES.map((s) => (
-            <Column key={s} status={s} ids={columns[s]} byId={byId} projectId={projectId} dragDisabled={filtering} onOpen={(card) => setCardDialog({ card, status: card.status })} onMoveTo={moveTo} />
+            <BoardColumn
+              key={s}
+              status={s}
+              ids={columns[s]}
+              byId={byId}
+              projectId={projectId}
+              locked={filtering}
+              target={!!activeId && columns[s].includes(activeId)}
+              className={cn(s !== column && "max-md:hidden")}
+              onOpen={(card) => setCardDialog({ card, status: card.status })}
+              onMoveTo={moveTo}
+            />
           ))}
         </div>
         <DragOverlay>{activeCard ? <CardBody card={activeCard} overlay /> : null}</DragOverlay>
       </DndContext>
+
+      <div id="code-et-claude" className="scroll-mt-4 space-y-4">
+        <RepoPanel repos={project.repos} />
+        <ClaudePanel project={project} />
+      </div>
 
       {cardDialog && (
         <CardDialog
@@ -499,7 +366,7 @@ export function KanbanBoard({ projectId }: { projectId: string }) {
           draft={{ status: cardDialog.status }}
         />
       )}
-      <ProjectDialog open={editProject} onOpenChange={setEditProject} project={project} onDeleted={() => router.push("/projects")} />
-    </div>
+      <ProjectDialog open={editProject} onOpenChange={setEditProject} project={project} />
+    </PageShell>
   );
 }

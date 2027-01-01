@@ -1,8 +1,8 @@
 "use client";
 
 /** Modification de la note d'une entrée de la liste de désaveu. */
-import { Loader2 } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -32,6 +32,7 @@ function Form({ siteId, entry, onClose, onSaved }: { siteId: string; entry: Disa
     try {
       const res = await fetchJson<{ entry: DisavowEntry }>(disavowEntryUrl(siteId, entry.id), { method: "PATCH", body: { note: note.trim() || null } });
       onSaved(res.entry);
+      toast.success("Note enregistrée");
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -57,12 +58,12 @@ function Form({ siteId, entry, onClose, onSaved }: { siteId: string; entry: Disa
           {error}
         </p>
       ) : null}
-      <DialogFooter className="gap-2 pointer-coarse:flex-col-reverse">
+      <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Annuler
         </Button>
-        <Button type="submit" disabled={busy} aria-busy={busy || undefined}>
-          {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Enregistrer
+        <Button type="submit" loading={busy}>
+          Enregistrer
         </Button>
       </DialogFooter>
     </form>

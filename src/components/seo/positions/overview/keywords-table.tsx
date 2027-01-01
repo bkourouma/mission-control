@@ -50,7 +50,7 @@ function SuspectMark({ row }: { row: OverviewRow }) {
   const title = positionNoteTitle(text);
   return (
     <span
-      className="ml-1 inline-flex items-center rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      className="ml-1 inline-flex items-center rounded border border-warning/40 bg-warning/10 px-1 text-[11px] font-medium text-warning"
       title={title}
     >
       {text}
@@ -78,7 +78,7 @@ export function buildColumns(
             type="button"
             onClick={() => onOpen(r)}
             aria-label={keywordDetailLabel(r)}
-            className="-my-1 inline-flex min-h-8 max-w-full items-center rounded-sm py-1 text-left font-medium break-words underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+            className="-my-1 inline-flex min-h-8 max-w-full items-center rounded-sm py-1 text-left font-medium break-words underline decoration-border-strong underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11"
           >
             {r.query}
           </button>
@@ -145,7 +145,7 @@ export function buildColumns(
     {
       key: "otherDevice",
       header: "Autre appareil",
-      title: "Position du même mot-clé sur l'autre appareil (Desktop ou Mobile)",
+      title: "Position du même mot-clé sur l'autre appareil (ordinateur ou mobile)",
       hideOnMobile: true,
       accessor: (r) => otherDeviceSortValue(r),
       render: (r) => {
@@ -228,6 +228,7 @@ export function buildColumns(
     {
       key: "features",
       header: "Éléments SERP",
+      title: "Blocs spéciaux que Google ajoute à sa page de résultats : extrait en vedette, cartes, vidéos…",
       hideOnMobile: true,
       sortable: false,
       accessor: (r) => featuresText(r),
@@ -303,6 +304,7 @@ export function KeywordsTable({
       <FilterPills filters={filters} onChange={setFilters} />
       <DataTable
         columns={columns}
+        stickyFirstColumn
         rows={filtered}
         getRowId={(r) => r.keywordId}
         defaultSort={{ key: "volume", direction: "desc" }}

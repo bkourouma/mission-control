@@ -2,6 +2,7 @@
 
 /** Formulaire de configuration d'un bloc : uniquement les choix autorisés par le contrat des rapports. */
 import { useId, useState, type ReactNode } from "react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -33,8 +34,6 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
     </div>
   );
 }
-
-const CHECK = "size-4 shrink-0 accent-primary pointer-coarse:size-5";
 
 function DataConfig({ block, onChange }: { block: DataBlock; onChange: (b: ReportBlock) => void }) {
   const uid = useId();
@@ -77,8 +76,8 @@ function DataConfig({ block, onChange }: { block: DataBlock; onChange: (b: Repor
               const checked = (block as { measures: string[] }).measures.includes(m.id);
               const full = !checked && (block as { measures: string[] }).measures.length >= max;
               return (
-                <label key={m.id} className={`flex min-h-6 items-center gap-2 text-sm ${full ? "opacity-50" : ""}`}>
-                  <input type="checkbox" className={CHECK} checked={checked} disabled={full} onChange={() => onChange(toggleMeasure(block as Extract<DataBlock, { type: "table" | "line" }>, m.id))} />
+                <label key={m.id} className={`flex min-h-6 pointer-coarse:min-h-11 items-center gap-2 text-sm ${full ? "opacity-50" : ""}`}>
+                  <Checkbox checked={checked} disabled={full} onCheckedChange={() => onChange(toggleMeasure(block as Extract<DataBlock, { type: "table" | "line" }>, m.id))} />
                   <span className="min-w-0 break-words">{m.label}</span>
                 </label>
               );
@@ -110,8 +109,8 @@ function DataConfig({ block, onChange }: { block: DataBlock; onChange: (b: Repor
       ) : null}
 
       {block.type === "metric" || block.type === "line" ? (
-        <label className="flex min-h-8 items-center gap-2 self-end text-sm">
-          <input type="checkbox" className={CHECK} checked={block.compare} onChange={(e) => upd({ compare: e.target.checked } as Partial<DataBlock>)} />
+        <label className="flex min-h-8 pointer-coarse:min-h-11 items-center gap-2 self-end text-sm">
+          <Checkbox checked={block.compare} onCheckedChange={(checked) => upd({ compare: checked === true } as Partial<DataBlock>)} />
           Comparer à la période précédente
         </label>
       ) : null}

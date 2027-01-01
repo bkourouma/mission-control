@@ -57,8 +57,8 @@ export function SearchBar({
 
   return (
     <form onSubmit={handleSubmit} noValidate className={cn("min-w-0 space-y-3", className)}>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_11rem_9rem] lg:grid-cols-[minmax(0,1fr)_12rem_10rem_auto] lg:items-end">
-        <div className="min-w-0 space-y-1.5 sm:col-span-3 lg:col-span-1">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end xl:grid-cols-[minmax(15rem,1fr)_10rem_8rem_auto] 2xl:grid-cols-[minmax(15rem,1fr)_12rem_10rem_auto]">
+        <div className="min-w-0 space-y-1.5 sm:col-span-3 xl:col-span-1">
           <label htmlFor={queryId} className="text-sm font-medium">
             Mot-clé
           </label>
@@ -76,7 +76,6 @@ export function SearchBar({
               setQuery(e.target.value);
               if (error) setError(null);
             }}
-            className="pointer-coarse:h-10"
           />
         </div>
         <div className="min-w-0 space-y-1.5">
@@ -103,7 +102,7 @@ export function SearchBar({
             ))}
           </NativeSelect>
         </div>
-        <Button type="submit" disabled={busy} className="w-full sm:col-span-3 lg:col-span-1 lg:w-auto">
+        <Button type="submit" disabled={busy} className="w-full sm:w-auto">
           <Search aria-hidden />
           {submitLabel}
         </Button>

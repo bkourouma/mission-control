@@ -6,6 +6,9 @@ import { EmptyState } from "@/components/seo/ui/empty-state";
 import { formatCount, formatPercent } from "@/components/seo/ui/format";
 import { KpiCard } from "@/components/seo/ui/kpi-card";
 import { SectionHeader } from "@/components/seo/ui/section-header";
+import { Alert } from "@/components/ui/alert";
+import { buttonVariants } from "@/components/ui/button";
+import { PageShell } from "@/components/ui/page-shell";
 import { parseBingPeriod } from "@/lib/seo/bing/logic";
 import { getBingAllSites } from "@/lib/seo/bing/read";
 
@@ -24,38 +27,42 @@ export default async function SeoBingAllPage({ searchParams }: PageProps<"/seo/b
   const missing = sites.filter((s) => s.state.status === "no-site" || s.state.status === "error");
 
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
-      <SectionHeader title="Bing · tous les sites" description="Clics, impressions, pages indexées et points à corriger sur Bing, site par site. Cliquez sur un site pour le détail et les conseils d'optimisation." />
+    <PageShell size="wide">
+      <SectionHeader title="Bing · tous les sites" description="Vos sites sur Bing, le moteur de Microsoft : visites, pages connues et points à corriger. Cliquez sur un site pour voir quoi corriger." />
       {!configured ? (
         <EmptyState
           icon={KeyRound}
-          title="La clé d'API Bing Webmaster Tools n'est pas configurée"
+          title="Bing Webmaster Tools n'est pas encore relié"
           description={
             <>
-              Dans Bing Webmaster Tools, ouvrez <strong>Paramètres → Accès API → Clé API</strong>, puis ajoutez <code>BING_WEBMASTER_API_KEY=…</code> au fichier <code>.env</code> du serveur et redémarrez
-              l&apos;application.
+              Dans Bing Webmaster Tools, ouvrez <strong>Paramètres → Accès API → Clé API</strong> et générez la clé, puis transmettez-la à la personne qui administre le tableau de bord.
             </>
+          }
+          action={
+            <a href="https://www.bing.com/webmasters" target="_blank" rel="noopener noreferrer" className={buttonVariants()}>
+              Ouvrir Bing Webmaster Tools
+            </a>
           }
         />
       ) : (
         <>
           <BingPeriodLinks basePath="/seo/bing" days={days} />
           <section aria-label="Totaux" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <KpiCard label="Clics Bing" value={formatCount(clicks, { compact: true })} help={`Total des ${sites.length} sites sur ${days} jours.`} />
-            <KpiCard label="Impressions" value={formatCount(impressions, { compact: true })} />
+            <KpiCard label="Clics Bing" value={formatCount(clicks, { compact: true })} help={sites.length > 1 ? `Total des ${sites.length} sites sur ${days} jours.` : `Total de votre site sur ${days} jours.`} />
+            <KpiCard label="Impressions" value={formatCount(impressions, { compact: true })} help="Nombre de fois où une page de vos sites est apparue dans les résultats de Bing." />
             <KpiCard label="Pages indexées" value={formatCount(indexed)} help="Somme des pages présentes dans l'index Bing (dernier relevé de chaque site)." />
-            <KpiCard label="Bing / Google" value={google > 0 ? formatPercent(clicks / google, 1) : "—"} hint={toFix > 0 ? `${toFix} point(s) à corriger` : "Aucun point urgent ou important"} />
+            <KpiCard label="Bing / Google" help="Clics Bing rapportés aux clics Google sur la même période." value={google > 0 ? formatPercent(clicks / google, 1) : "—"} hint={toFix > 0 ? `${toFix} point${toFix > 1 ? "s" : ""} à corriger` : "Aucun point urgent ou important"} />
           </section>
           {missing.length > 0 ? (
-            <p role="note" className="rounded-lg border border-urgent/40 bg-urgent/5 px-3 py-2 text-sm">
-              {missing.map((s) => s.name).join(", ")} : {missing.length > 1 ? "collectes impossibles" : "collecte impossible"} (site absent du compte Bing ou erreur) — ouvrez le site pour le détail.
-            </p>
+            <Alert variant="warning" role="status">
+              {missing.map((s) => s.name).join(", ")} : {missing.length > 1 ? "collectes impossibles" : "collecte impossible"} (site absent du compte Bing ou erreur). {missing.length > 1 ? "Ouvrez chaque site" : "Ouvrez le site"} pour le détail.
+            </Alert>
           ) : null}
           <Panel title="Sites" description="Variations comparées à la période précédente de même durée.">
             <BingSitesTable rows={sites} />
           </Panel>
         </>
       )}
-    </div>
+    </PageShell>
   );
 }

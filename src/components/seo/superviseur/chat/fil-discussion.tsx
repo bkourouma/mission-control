@@ -72,7 +72,7 @@ export function FilDiscussion({
   chargement = false,
   erreurChargement = null,
 }: FilDiscussionProps) {
-  const { ref, contenuRef, enBas, aDuContenuNouveau, allerEnBas, signalerContenu } = useSuiviDefilement();
+  const { ref, contenuRef, enBas, aDuContenuNouveau, allerEnBas, signalerContenu } = useSuiviDefilement(messages.length > 0);
   const cle = cleContenu(messages);
   useEffect(() => {
     signalerContenu(cle);
@@ -149,7 +149,7 @@ export function FilDiscussion({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1">
         {/* aria-live="off" : le rôle « log » annoncerait chaque mot du flux ; seule la région du message en cours est annoncée. */}
-        <div ref={ref} role="log" aria-live="off" aria-label={LIBELLES.filAria} tabIndex={0} className="h-full overflow-y-auto overscroll-contain px-3 py-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-4">
+        <div ref={ref} role="log" aria-live="off" aria-label={LIBELLES.filAria} tabIndex={0} className="h-full overflow-x-hidden overflow-y-auto overscroll-contain px-3 py-2 sm:py-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-4">
           <div ref={contenuRef} className="mx-auto w-full max-w-3xl">
             {corps}
           </div>
@@ -171,7 +171,7 @@ export function FilDiscussion({
               {LIBELLES.renvoyer}
             </Button>
           ) : null}
-          <Button type="button" size="icon-sm" variant="ghost" aria-label={LIBELLES.fermer} onClick={onEffacerErreur} className="size-9 shrink-0">
+          <Button type="button" size="icon" variant="ghost" aria-label={LIBELLES.fermer} onClick={onEffacerErreur} className="shrink-0">
             <X aria-hidden="true" className="size-4" />
           </Button>
         </div>

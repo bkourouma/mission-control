@@ -17,7 +17,7 @@ const ICONES_STATUT: Record<StatutVisuelAppel, LucideIcon> = {
 
 const COULEURS_STATUT: Record<StatutVisuelAppel, string> = {
   en_cours: "text-info",
-  reussi: "text-ok",
+  reussi: "text-success",
   echoue: "text-destructive",
   interrompu: "text-muted-foreground",
   attente: "text-muted-foreground",
@@ -39,13 +39,13 @@ export function AppelOutil({ appel, enFlux }: { appel: AppelAffiche; enFlux: boo
   const erreur = (appel.erreurMessage ?? "").trim();
 
   return (
-    <div data-genre={ligne.icone} className="rounded-md border border-border/70 bg-muted/30 text-xs">
+    <div data-genre={ligne.icone} className="rounded-md bg-muted/40 text-xs">
       <button
         type="button"
         aria-expanded={ouvert}
         aria-controls={detailId}
         onClick={() => setOuvert((v) => !v)}
-        className="flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex min-h-9 w-full pointer-coarse:min-h-11 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <IconeGenre aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium text-muted-foreground">{libelleGenre(appel.genre)}</span>

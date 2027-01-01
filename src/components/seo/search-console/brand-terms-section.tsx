@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BRAND_TERM_MAX_CHARS, BRAND_TERM_MIN_CHARS, BRAND_TERMS_MAX, foldBrandText, normalizeBrandTerm, sanitizeBrandTerms, type BrandTermsDto } from "@/lib/seo/gsc-brand";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
-const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? readableMessage("search-console", null, e.message) : fallback);
 
 async function request(siteId: string, init?: RequestInit): Promise<BrandTermsDto> {
   const res = await fetch(`/api/seo/${encodeURIComponent(siteId)}/marque`, { cache: "no-store", ...init });

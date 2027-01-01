@@ -1,11 +1,14 @@
 import { KeyRound, PauseCircle } from "lucide-react";
 import { formatUsd } from "@/components/seo/concurrents/usd";
 import { InfoTip } from "@/components/seo/ui/info-tip";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { collectionStateLabel, lastCheckedLabel, monthLabel, progressText, type SpendSummary } from "@/lib/seo/spend-summary-core";
 import { cn } from "@/lib/utils";
 import {
   alertTextClass,
-  barClass,
+  alertWord,
   CAP_HELP,
   ESTIMATE_HELP,
   forecastCoverage,
@@ -13,6 +16,7 @@ import {
   NOT_CONFIGURED_TEXT,
   NOT_CONFIGURED_TITLE,
   progressLabel,
+  progressTone,
   progressValueText,
   remainingSentence,
   spentSentence,
@@ -26,16 +30,16 @@ import {
 export function SpendCounter({ summary, archived, className }: { summary: SpendSummary; archived?: boolean; className?: string }) {
   const s = summary;
   const message = stateMessage(s);
+  const word = alertWord(s.alertLevel);
   const progress = progressText(s.collection);
   const last = lastCheckedLabel(s.collection.lastCheckedAt);
 
   return (
     <div className={cn("relative space-y-4", className)}>
       {archived && (
-        <p role="status" className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm">
-          <span className="font-medium">Site archivé : les relevés sont à l&apos;arrêt.</span>{" "}
-          <span className="text-muted-foreground">Aucune position n&apos;est relevée tant que le site n&apos;est pas désarchivé. Le compteur ci-dessous porte sur l&apos;ensemble de vos sites.</span>
-        </p>
+        <Alert variant="warning" role="status" title="Site archivé : les relevés sont à l'arrêt.">
+          Aucune position n&apos;est relevée tant que le site n&apos;est pas désarchivé. Le compteur ci-dessous porte sur l&apos;ensemble de vos sites.
+        </Alert>
       )}
 
       <div className="space-y-2">
@@ -45,18 +49,18 @@ export function SpendCounter({ summary, archived, className }: { summary: SpendS
           </p>
           <InfoTip label="plafond mensuel" text={CAP_HELP} />
         </div>
-        <div
-          role="progressbar"
-          aria-label={progressLabel(s)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={s.percentUsed}
-          aria-valuetext={progressValueText(s)}
-          className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
-        >
-          <div className={cn("h-full rounded-full transition-[width]", barClass(s.alertLevel))} style={{ width: `${s.percentUsed}%` }} />
-        </div>
-        <p className={cn("text-sm", alertTextClass(s.alertLevel))}>{remainingSentence(s)}</p>
+        <Progress
+          value={s.percentUsed}
+          label={progressLabel(s)}
+          valueText={progressValueText(s)}
+          tone={progressTone(s.alertLevel)}
+          showValue={false}
+          hideLabel
+        />
+        <p className={cn("flex flex-wrap items-center gap-2 text-sm", alertTextClass(s.alertLevel))}>
+          {word && <Badge variant={s.alertLevel === "cap_reached" ? "destructive" : "warning"}>{word}</Badge>}
+          {remainingSentence(s)}
+        </p>
       </div>
 
       {message && (
@@ -95,7 +99,7 @@ export function SpendCounter({ summary, archived, className }: { summary: SpendS
 
       {s.breakdown && (
         <details className="rounded-lg border border-border">
-          <summary className="cursor-pointer px-3 py-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-3">Dépense du mois par service</summary>
+          <summary className="cursor-pointer px-3 py-2 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring pointer-coarse:py-3">Dépense du mois par service</summary>
           {s.breakdown.length === 0 ? (
             <p className="px-3 pb-3 text-sm text-muted-foreground">Aucune dépense enregistrée ce mois-ci.</p>
           ) : (

@@ -13,6 +13,7 @@
  *
  * Les erreurs sont des JSON { error } en français (400/404/409), relayées par `ApiError.message`.
  */
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { ApiError, api } from "@/lib/api-client";
 import type { AddCostEstimate } from "@/lib/seo/rank-cost-core";
 import type { AddReport, AdoptReport, GscImportReport, ImportReport } from "@/lib/seo/site-keywords";
@@ -47,7 +48,7 @@ const base = (siteId: string) => `/api/seo/${encodeURIComponent(siteId)}/mots-cl
  */
 export function keywordsErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 405) return UNAVAILABLE_MESSAGE;
-  return err instanceof Error && err.message ? err.message : GENERIC_ERROR_MESSAGE;
+  return err instanceof Error && err.message ? plainServerMessage(err.message) : GENERIC_ERROR_MESSAGE;
 }
 
 export function addKeyword(siteId: string, body: { query: string; tags?: string[]; page?: string | null; city?: string }): Promise<AddReport> {

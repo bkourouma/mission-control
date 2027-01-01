@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useId, useMemo, useState } from "react";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Panel } from "@/components/seo/rank/panel";
 import { isAbortError } from "@/components/seo/writing/service-error";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -28,14 +31,11 @@ import {
   isDirty,
   nextProductionText,
   removeRecipient,
+  sendEffect,
   senderOptionLabel,
   sendWarnings,
   validateUpdate,
 } from "./send-settings-logic";
-
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
 
 type Senders = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; accounts: SenderAccount[] };
 
@@ -52,6 +52,7 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
   const [done, setDone] = useState(false);
   const [senders, setSenders] = useState<Senders>({ state: "loading" });
   const [now] = useState(() => new Date());
+  const lock = useActionLock();
 
   useEffect(() => {
     let active = true;
@@ -62,7 +63,7 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
       })
       .catch((e: unknown) => {
         if (!active || isAbortError(e)) return;
-        setSenders({ state: "error", message: messageOf(e, "Les comptes e-mail n'ont pas pu être chargés.") });
+        setSenders({ state: "error", message: messageEchec(e, "Les comptes e-mail n'ont pas pu être chargés.") });
       });
     return () => {
       active = false;
@@ -74,6 +75,9 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
   const nextText = useMemo(() => nextProductionText(draft.schedule, now), [draft.schedule, now]);
   const accounts = senders.state === "ready" ? senders.accounts : [];
   const unknownSender = draft.senderAccountId !== null && senders.state === "ready" && !accounts.some((a) => a.id === draft.senderAccountId);
+
+  const sender = accounts.find((a) => a.id === draft.senderAccountId);
+  const effect = sendEffect(draft, sender ? senderOptionLabel(sender) : unknownSender ? "compte indisponible" : null);
 
   function touch() {
     setDone(false);
@@ -109,6 +113,7 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
       setError(check.message);
       return;
     }
+    if (!lock.acquire()) return;
     setBusy(true);
     try {
       const updated = await api.updateReport(saved.id, check.update);
@@ -117,8 +122,9 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
       setDone(true);
       onSaved?.(updated);
     } catch (e) {
-      setError(messageOf(e, "Les réglages n'ont pas pu être enregistrés."));
+      setError(messageEchec(e, "Les réglages n'ont pas pu être enregistrés."));
     } finally {
+      lock.release();
       setBusy(false);
     }
   }
@@ -277,15 +283,28 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
         </div>
 
         {warnings.length > 0 && (
-          <ul className="space-y-2">
+          <div className="space-y-2">
             {warnings.map((w) => (
-              <li key={w} role="note" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
-                <strong className="font-medium">Attention : </strong>
-                {w}
+              <div key={w} role="note">
+                <Alert variant="warning" role="none">
+                  <strong className="font-medium">Attention : </strong>
+                  {w}
+                </Alert>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <Alert variant="info" role="none" title="Ce qui sera envoyé">
+          <ul className="space-y-1">
+            {effect.map((line) => (
+              <li key={line} className="break-words">
+                {line}
               </li>
             ))}
           </ul>
-        )}
+          {dirty && <p className="mt-2 font-medium">Prend effet après « Enregistrer les réglages ».</p>}
+        </Alert>
 
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -293,11 +312,11 @@ export function SendSettings({ report, api, onSaved }: { report: SeoReportDto; a
           </p>
         )}
         {done && (
-          <p role="status" className="text-sm text-ok">
+          <p role="status" className="text-sm text-success">
             Réglages enregistrés.
           </p>
         )}
-        <Button type="submit" disabled={!dirty || busy} className="pointer-coarse:h-10">
+        <Button type="submit" disabled={!dirty || busy}>
           {busy ? "Enregistrement…" : "Enregistrer les réglages"}
         </Button>
       </form>

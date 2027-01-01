@@ -15,6 +15,18 @@ export function useKeywordRunner() {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
 
+  /** Action lancée par une confirmation : l'échec remonte au dialogue, seul à l'afficher (pas de toast ici). */
+  async function confirmed<T>(key: string, action: () => Promise<T>, success: string): Promise<void> {
+    setBusy(key);
+    try {
+      await action();
+      toast.success(success);
+      router.refresh();
+    } finally {
+      setBusy(null);
+    }
+  }
+
   /** Comme `run`, mais renvoie aussi le résultat de l'action (rapport du serveur) ; le message peut en dépendre. */
   async function exec<T>(key: string, action: () => Promise<T>, success: string | ((result: T) => string)): Promise<RunResult<T>> {
     setBusy(key);
@@ -36,5 +48,5 @@ export function useKeywordRunner() {
     return (await exec(key, action, success)).ok;
   }
 
-  return { busy, run, exec };
+  return { busy, run, exec, confirmed };
 }

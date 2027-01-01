@@ -8,13 +8,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { CentreActionDto, CentreDevis } from "@/lib/seo/superviseur/centre/types";
+import { messageLisible, texteSansReglage } from "../messages-lisibles";
 import { fetchCentreDevis } from "./api";
+import { SITE_MASQUE } from "./liste-sites-lances";
 import { agregerDevis, depenseMaximale, formatUsd, lirePlafond, noteDevisAction, plafondSuggere, texteErreurCentre, validerPlafond } from "./pilotage-logic";
 
 interface Props {
   open: boolean;
   action: CentreActionDto | null;
   siteIds: string[];
+  /** Sites de `siteIds` que le filtre de la grille cache : signalés, pour qu'aucun ne parte par surprise. */
+  masques: readonly string[];
   nomSite: (siteId: string) => string;
   busy: boolean;
   onCancel: () => void;
@@ -27,7 +31,7 @@ const CONCURRENCE = 4;
 const EN_CHARGE: Ligne = { etat: "charge" };
 
 /** Contenu monté seulement à l'ouverture : l'état (devis, plafond) repart donc de zéro à chaque ouverture. */
-function Contenu({ action, siteIds, nomSite, busy, onCancel, onConfirm }: Omit<Props, "open"> & { action: CentreActionDto }) {
+function Contenu({ action, siteIds, masques, nomSite, busy, onCancel, onConfirm }: Omit<Props, "open"> & { action: CentreActionDto }) {
   const [lignes, setLignes] = useState<Record<string, Ligne>>(() => Object.fromEntries(siteIds.map((id) => [id, EN_CHARGE])));
   const [saisie, setSaisie] = useState<string | null>(null);
   const vivant = useRef(true);
@@ -94,11 +98,12 @@ function Contenu({ action, siteIds, nomSite, busy, onCancel, onConfirm }: Omit<P
               {ligne.etat === "ok" && ligne.devis.disponible && <span className="shrink-0 tabular-nums">{formatUsd(ligne.devis.coutUsd)}</span>}
               {ligne.etat === "ok" && !ligne.devis.disponible && <span className="shrink-0 text-muted-foreground">Indisponible</span>}
             </div>
+            {masques.includes(id) && <p className="text-xs text-muted-foreground">{SITE_MASQUE}</p>}
             {ligne.etat === "ok" && ligne.devis.disponible && ligne.devis.detail && (
-              <p className="break-words text-xs text-muted-foreground">{ligne.devis.detail}</p>
+              <p className="break-words text-xs text-muted-foreground">{texteSansReglage(ligne.devis.detail)}</p>
             )}
             {ligne.etat === "ok" && !ligne.devis.disponible && (
-              <p className="break-words text-xs text-muted-foreground">{ligne.devis.raison ?? "Cette action ne peut pas partir pour ce site."} Ce site sera exclu.</p>
+              <p className="break-words text-xs text-muted-foreground">{ligne.devis.raison ? messageLisible(ligne.devis.raison) : "Cette action ne peut pas partir pour ce site."} Ce site sera exclu.</p>
             )}
             {ligne.etat === "erreur" && (
               <div role="alert" className="mt-1 flex flex-wrap items-center gap-2 text-xs text-destructive">
@@ -164,7 +169,7 @@ function Contenu({ action, siteIds, nomSite, busy, onCancel, onConfirm }: Omit<P
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+        <Button type="button" variant="outline" onClick={onCancel}>
           Annuler
         </Button>
         <Button type="button" disabled={!peutLancer} onClick={() => validation.ok && onConfirm(total.siteIdsLancables, validation.maxCostUsd)}>
@@ -178,9 +183,9 @@ function Contenu({ action, siteIds, nomSite, busy, onCancel, onConfirm }: Omit<P
 
 /** Devis et plafond avant le lancement d'une action payante. */
 export function DevisDialog(props: Props) {
-  const { open, action, busy, onCancel } = props;
+  const { open, action, onCancel } = props;
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !busy && onCancel()}>
+    <Dialog open={open} onOpenChange={(o) => !o && onCancel()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">{open && action && <Contenu {...props} action={action} />}</DialogContent>
     </Dialog>
   );

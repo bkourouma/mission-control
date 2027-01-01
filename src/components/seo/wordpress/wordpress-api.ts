@@ -1,5 +1,6 @@
 /** Client navigateur de la publication WordPress (aucun identifiant ne revient du serveur). */
 import { api } from "@/lib/api-client";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 import type {
   WordPressConnectionDto,
   WordPressConnectionInput,
@@ -87,5 +88,7 @@ export async function publishDocument(
 
 /** Message affichable pour toute erreur (jamais de détail technique). */
 export function apiErrorMessage(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback;
+  if (!(e instanceof Error) || !e.message) return fallback;
+  // Un message codé est rédigé par la couche WordPress (détail du site compris) ; les autres sont filtrés.
+  return e instanceof WordPressApiError && e.code ? e.message : readableMessage("wordpress", e instanceof WordPressApiError ? e.status : null, e.message);
 }

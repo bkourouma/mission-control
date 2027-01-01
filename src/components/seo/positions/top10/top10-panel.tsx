@@ -2,7 +2,9 @@
 
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import { RANK_DEVICES } from "@/lib/seo/rank-types";
 import type { LectureTop10 } from "@/lib/seo/serp-historique/lecture";
@@ -29,8 +31,6 @@ interface Resultat {
   lecture: LectureTop10 | null;
   erreur: string | null;
 }
-
-const CLASSE_SELECT = "h-8 max-w-full pointer-coarse:h-10 rounded-lg border border-input bg-background px-2 text-sm";
 
 /** Contenu de l'onglet « Top 10 » : données chargées à l'ouverture de l'onglet (monté seulement quand il est actif). */
 export function Top10Panel({ siteId, keywordId, readOnly }: { siteId: string; keywordId: string; readOnly: boolean }) {
@@ -123,13 +123,13 @@ export function Top10Panel({ siteId, keywordId, readOnly }: { siteId: string; ke
             <label htmlFor={`${ids}-date`} className="mb-1 block text-xs text-muted-foreground">
               Relevé affiché
             </label>
-            <select id={`${ids}-date`} className={CLASSE_SELECT} value={cleAfficheeEff} onChange={(e) => setCleAffichee(e.target.value)}>
+            <NativeSelect id={`${ids}-date`} value={cleAfficheeEff} onChange={(e) => setCleAffichee(e.target.value)}>
               {dates.map((d) => (
                 <option key={d.cle} value={d.cle}>
                   {d.libelle}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
         ) : null}
         <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={reessayer} disabled={etat === "chargement"}>
@@ -140,7 +140,7 @@ export function Top10Panel({ siteId, keywordId, readOnly }: { siteId: string; ke
       <Top10ReleveNow siteId={siteId} keywordId={keywordId} readOnly={readOnly} onLaunched={() => setRelectureJusqua(Date.now() + RELECTURE_DUREE_MS)} />
 
       {etat === "chargement" ? <Chargement /> : null}
-      {etat === "erreur" ? <Erreur message={actuel?.erreur ?? ""} onRetry={reessayer} /> : null}
+      {etat === "erreur" ? <Erreur message={plainServerMessage(actuel?.erreur ?? "")} onRetry={reessayer} /> : null}
       {etat === "vide" ? <Vide message={messageVide(lecture?.reglage ?? null)} /> : null}
       {etat === "donnees" && lecture && selection?.affiche ? (
         <div className="space-y-4">
@@ -158,26 +158,26 @@ export function Top10Panel({ siteId, keywordId, readOnly }: { siteId: string; ke
                   <label htmlFor={`${ids}-avant`} className="mb-1 block text-xs text-muted-foreground">
                     Avant
                   </label>
-                  <select id={`${ids}-avant`} className={CLASSE_SELECT} value={cleAvantEff} onChange={(e) => setCleAvant(e.target.value)}>
+                  <NativeSelect id={`${ids}-avant`} value={cleAvantEff} onChange={(e) => setCleAvant(e.target.value)}>
                     {selection.avant ? null : <option value="">Aucun relevé précédent</option>}
                     {dates.map((d) => (
                       <option key={d.cle} value={d.cle}>
                         {d.libelle}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </div>
                 <div>
                   <label htmlFor={`${ids}-apres`} className="mb-1 block text-xs text-muted-foreground">
                     Après
                   </label>
-                  <select id={`${ids}-apres`} className={CLASSE_SELECT} value={cleApresEff} onChange={(e) => setCleApres(e.target.value)}>
+                  <NativeSelect id={`${ids}-apres`} value={cleApresEff} onChange={(e) => setCleApres(e.target.value)}>
                     {dates.map((d) => (
                       <option key={d.cle} value={d.cle}>
                         {d.libelle}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </div>
               </div>
             ) : null}

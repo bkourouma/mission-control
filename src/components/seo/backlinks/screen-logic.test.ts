@@ -14,6 +14,7 @@ import {
   TAB_LABELS,
   totalChange,
   visibleTabs,
+  nextStep,
 } from "./screen-logic";
 
 const quote = (over: Partial<SurveyQuote> = {}): SurveyQuote => ({
@@ -118,11 +119,13 @@ describe("textes", () => {
 describe("noticeKind", () => {
   it("choisit le message selon le code puis le statut", () => {
     expect(noticeKind({ status: 403, code: "subscription_missing" })).toBe("subscription_missing");
-    expect(noticeKind({ status: 403, code: null })).toBe("subscription_missing");
+    expect(noticeKind({ status: 403, code: null })).toBe("generic"); // « Origine non autorisée. » (src/proxy.ts)
     expect(noticeKind({ status: 409, code: "cost_changed" })).toBe("cost_changed");
     expect(noticeKind({ status: 409, code: "site_archived" })).toBe("site_archived");
     expect(noticeKind({ status: 402, code: "cap_reached" })).toBe("cap_reached");
     expect(noticeKind({ status: 503, code: "not_configured" })).toBe("not_configured");
+    expect(noticeKind({ status: 502, code: "auth" })).toBe("generic");
+    expect(noticeKind({ status: 503, code: null })).toBe("generic");
     expect(noticeKind({ status: 502, code: null })).toBe("generic");
     expect(noticeKind({ status: 0, code: null })).toBe("generic");
   });
@@ -147,5 +150,17 @@ describe("onglets et courbe", () => {
     expect(curveSummary([], formatDay)).toBe("Aucune donnée d'autorité.");
     expect(curveSummary([{ date: "2026-10-01", authority: 20 }], formatDay)).toContain("Un seul point");
     expect(curveSummary([{ date: "2026-09-01", authority: 20 }, { date: "2026-10-01", authority: 25 }], formatDay)).toContain("en hausse de 5 points");
+  });
+});
+
+describe("nextStep", () => {
+  const base = { brokenLinks: 0, spamAverage: 5, spamWatchFrom: 30, lostDomains: 0 };
+  it("priorité aux liens cassés, puis au spam, puis aux sites perdus", () => {
+    expect(nextStep({ ...base, brokenLinks: 3, spamAverage: 50, lostDomains: 2 }).tab).toBe("recuperer");
+    expect(nextStep({ ...base, spamAverage: 30, lostDomains: 2 }).tab).toBe("domaines");
+    expect(nextStep({ ...base, lostDomains: 2 }).tab).toBe("diff");
+  });
+  it("sinon, propose l'écart de liens (valeurs inconnues comprises)", () => {
+    expect(nextStep({ ...base, brokenLinks: null, spamAverage: null, lostDomains: null }).tab).toBe("ecart");
   });
 });

@@ -4,6 +4,7 @@
 import {
   DEFAULT_PRESET_FOR_SCHEDULE,
   MAX_REPORT_RECIPIENTS,
+  REPORT_SCHEDULE_LABELS,
   nextDueAt,
   reportUpdateSchema,
   type PeriodPreset,
@@ -151,6 +152,30 @@ export function sendWarnings(draft: Pick<SendDraft, "schedule" | "recipients" | 
   if (draft.recipients.length === 0) out.push("Aucun destinataire : le rapport sera produit mais personne ne le recevra. Ajoutez au moins une adresse.");
   if (!draft.senderAccountId) out.push("Aucun compte expéditeur : le rapport ne pourra pas partir par e-mail. Choisissez un compte.");
   return out;
+}
+
+/**
+ * Ce que feront les réglages affichés, en toutes lettres. Reflète le worker : seuls les rapports produits au calendrier
+ * peuvent partir seuls (jamais ceux produits à la main), y compris ceux de moins de 3 jours encore en attente.
+ */
+export function sendEffect(draft: Pick<SendDraft, "schedule" | "recipients" | "senderAccountId" | "autoSend">, senderLabel: string | null): string[] {
+  if (draft.schedule === "none") {
+    return ["Aucun nouveau rapport n'est produit. Un rapport déjà en attente peut encore partir tant que l'envoi automatique est activé.", "Vous produisez puis envoyez le rapport à la main, depuis l'onglet Historique."];
+  }
+  const when = `au rythme « ${REPORT_SCHEDULE_LABELS[draft.schedule]} »`;
+  if (!draft.autoSend) {
+    return [`Le rapport est produit ${when}, mais il n'est pas envoyé tout seul.`, "Il attend que vous l'envoyiez depuis l'onglet Historique."];
+  }
+  if (draft.recipients.length === 0 || !draft.senderAccountId) {
+    return ["Envoi automatique activé, mais rien ne partira tant qu'il manque un destinataire ou un compte expéditeur."];
+  }
+  return [
+    `Le rapport est produit ${when} puis envoyé par e-mail, sans autre validation.`,
+    `Destinataires : ${draft.recipients.join(", ")}.`,
+    `Expéditeur : ${senderLabel ?? "le compte choisi"}.`,
+    "Un rapport déjà produit au calendrier depuis moins de 3 jours et pas encore envoyé partira aussi, dans les minutes qui suivent.",
+    "Un rapport produit à la main n'est pas envoyé tout seul.",
+  ];
 }
 
 /** Libellé d'un compte : « Libellé (adresse) ». */

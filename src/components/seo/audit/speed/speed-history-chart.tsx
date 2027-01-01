@@ -19,7 +19,8 @@ export function SpeedHistoryChart({ points, className }: { points: SpeedHistoryP
   return (
     <div className={cn("grid min-w-0 gap-4 lg:grid-cols-2", className)}>
       <section className="min-w-0 rounded-xl border border-border bg-card p-4">
-        <h3 className="mb-3 text-sm font-semibold">Note de laboratoire dans le temps</h3>
+        <h3 className="text-sm font-semibold">Note labo, jour après jour</h3>
+        <p className="mb-3 text-xs text-muted-foreground">Note sur 100 donnée par le test automatique de Google.</p>
         {hasEnoughSpeedPoints(score) ? (
           <TrendChart series={score} formatValue={(v) => formatVital("labScore", v)} height={220} showPrevious={false} stepLabel="par mesure" emptyLabel={SPEED_CHART_EMPTY} />
         ) : (
@@ -27,7 +28,7 @@ export function SpeedHistoryChart({ points, className }: { points: SpeedHistoryP
         )}
       </section>
       <section className="min-w-0 rounded-xl border border-border bg-card p-4">
-        <h3 className="mb-3 text-sm font-semibold">LCP dans le temps</h3>
+        <h3 className="mb-3 text-sm font-semibold">Temps d&apos;affichage (LCP), jour après jour</h3>
         {hasEnoughSpeedPoints(lcp) ? (
           <TrendChart series={lcp} formatValue={(v) => formatVital("lcp", v)} height={220} showPrevious={false} stepLabel="par mesure" emptyLabel={SPEED_CHART_EMPTY} />
         ) : (

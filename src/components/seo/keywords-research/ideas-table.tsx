@@ -1,12 +1,15 @@
 "use client";
 
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { formatCount } from "@/components/seo/ui/format";
 import { InfoTip } from "@/components/seo/ui/info-tip";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState } from "@/components/ui/empty-state";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { KeywordIdea } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import { DifficultyBadge } from "./difficulty-badge";
@@ -46,8 +49,11 @@ function SortHeader({
   align = "left",
   className,
   help,
+  leading,
 }: {
   help?: string;
+  /** Contrôle placé avant le libellé (case « tout cocher »). */
+  leading?: ReactNode;
   sortKey: IdeaSortKey;
   sort: IdeaSort | null;
   onSort: (key: IdeaSortKey) => void;
@@ -57,7 +63,8 @@ function SortHeader({
   const state = ariaSortFor(sort, sortKey);
   const Icon = state === "ascending" ? ArrowUp : state === "descending" ? ArrowDown : ChevronsUpDown;
   return (
-    <th scope="col" aria-sort={state} className={cn("px-2 py-2 font-medium", align === "right" ? "text-right" : "text-left", className)}>
+    <TableHead numeric={align === "right"} aria-sort={state} className={cn("px-2", className)}>
+      {leading}
       <button
         type="button"
         onClick={() => onSort(sortKey)}
@@ -70,7 +77,7 @@ function SortHeader({
         <Icon className="size-3.5 shrink-0" aria-hidden />
       </button>
       {help && <InfoTip label={SORT_LABELS[sortKey]} text={help} className="ml-1 align-middle" />}
-    </th>
+    </TableHead>
   );
 }
 
@@ -124,10 +131,12 @@ export function IdeasTable({
 
   if (ideas.length === 0) {
     return (
-      <div role="status" className={cn("min-w-0 rounded-xl border border-dashed border-border p-6 text-center", className)}>
-        <p className="text-sm font-medium">Aucune idée ne correspond à vos filtres</p>
-        <p className="mt-1 text-sm text-muted-foreground">Élargissez ou réinitialisez les filtres, ou choisissez « Tous les mots-clés » dans les groupes.</p>
-      </div>
+      <EmptyState
+        bordered
+        className={className}
+        title="Aucune idée ne correspond à vos filtres"
+        description="Élargissez ou réinitialisez les filtres, ou choisissez « Tous les mots-clés » dans les groupes."
+      />
     );
   }
 
@@ -147,85 +156,91 @@ export function IdeasTable({
         </div>
       )}
 
-      <div className="max-w-full overflow-x-auto rounded-xl border border-border">
-        <table className="w-full min-w-0 border-collapse text-sm">
-          <caption className="sr-only">
+      <Table stickyFirstColumn scrollLabel="Idées de mots-clés">
+          <TableCaption className="sr-only">
             {marketLabel ? `Idées de mots-clés du marché ${marketLabel} (volumes : ${marketLabel}) : ` : "Idées de mots-clés : "}
             {selectable ? "sélection, " : ""}mot-clé, volume, difficulté, intention, coût par clic, nombre de mots, éléments de page de résultats et tendance
-          </caption>
-          <thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
-            <tr>
-              {selectable && (
-                <th scope="col" className="w-10 px-2 py-2">
-                  <Checkbox
-                    aria-label="Sélectionner les idées de cette page"
-                    checked={pageState === "checked"}
-                    indeterminate={pageState === "indeterminate"}
-                    onCheckedChange={() => onSelectionChange(togglePageSelection(selected, pageKeywords))}
-                  />
-                </th>
-              )}
-              <SortHeader sortKey="keyword" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
+          </TableCaption>
+          <TableHeader>
+            <TableRow>
+              <SortHeader
+                sortKey="keyword"
+                sort={sort}
+                onSort={(k) => setSort((s) => nextSort(s, k))}
+                leading={
+                  selectable ? (
+                    <Checkbox
+                      className="mr-2 align-middle"
+                      aria-label="Sélectionner les idées de cette page"
+                      checked={pageState === "checked"}
+                      indeterminate={pageState === "indeterminate"}
+                      onCheckedChange={() => onSelectionChange(togglePageSelection(selected, pageKeywords))}
+                    />
+                  ) : undefined
+                }
+              />
               <SortHeader sortKey="volume" help={INDICATOR_HELP.volume} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" />
               <SortHeader sortKey="difficulty" help={INDICATOR_HELP.difficulty} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} />
-              <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
+              <TableHead className={cn("px-2", SECONDARY)}>
                 Intention
                 <InfoTip label="Intention" text={INDICATOR_HELP.intent} className="ml-1 align-middle" />
-              </th>
+              </TableHead>
               <SortHeader sortKey="cpc" help={INDICATOR_HELP.cpc} sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
               <SortHeader sortKey="wordCount" sort={sort} onSort={(k) => setSort((s) => nextSort(s, k))} align="right" className={SECONDARY} />
-              <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
+              <TableHead className={cn("px-2", SECONDARY)}>
                 Éléments SERP
                 <InfoTip label="Éléments SERP" text={INDICATOR_HELP.features} className="ml-1 align-middle" />
-              </th>
-              <th scope="col" className={cn("px-2 py-2 text-left font-medium", SECONDARY)}>
+              </TableHead>
+              <TableHead className={cn("px-2", SECONDARY)}>
                 Tendance
                 <InfoTip label="Tendance" text={INDICATOR_HELP.trend} className="ml-1 align-middle" />
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {rows.map((idea) => {
               const isSelected = selectable && selected.has(idea.keyword);
               return (
-                <tr key={idea.keyword} className={cn("border-b border-border/60 last:border-0", isSelected && "bg-primary/10")}>
-                  {selectable && (
-                    <td className="px-2 py-2">
-                      <Checkbox
-                        aria-label={`Sélectionner « ${idea.keyword} »`}
-                        checked={isSelected}
-                        onCheckedChange={() => onSelectionChange(toggleKeyword(selected, idea.keyword))}
-                      />
-                    </td>
-                  )}
-                  <th scope="row" className="min-w-0 max-w-[16rem] px-2 py-2 text-left font-medium break-words">
-                    {idea.keyword}
-                    {marketLabel && (
-                      <span className="ml-2 inline-flex items-center rounded-md border border-border px-1.5 py-0.5 align-middle text-[11px] font-normal text-muted-foreground">
-                        <span className="sr-only">Marché : </span>
-                        {marketLabel}
+                <TableRow key={idea.keyword} data-state={isSelected ? "selected" : undefined}>
+                  <TableCell className="min-w-0 max-w-[16rem] px-2 font-medium break-words">
+                    <span className="flex min-w-0 items-start gap-2">
+                      {selectable && (
+                        <Checkbox
+                          className="mt-0.5"
+                          aria-label={`Sélectionner « ${idea.keyword} »`}
+                          checked={isSelected}
+                          onCheckedChange={() => onSelectionChange(toggleKeyword(selected, idea.keyword))}
+                        />
+                      )}
+                      <span className="min-w-0">
+                        {idea.keyword}
+                        {marketLabel && (
+                          <Badge variant="outline" className="ml-2 align-middle">
+                            <span className="sr-only">Marché : </span>
+                            {marketLabel}
+                          </Badge>
+                        )}
                       </span>
-                    )}
-                  </th>
-                  <td className="px-2 py-2 text-right tabular-nums">{formatVolume(idea.volume)}</td>
-                  <td className="px-2 py-2">
+                    </span>
+                  </TableCell>
+                  <TableCell numeric className="px-2">{formatVolume(idea.volume)}</TableCell>
+                  <TableCell className="px-2">
                     <DifficultyBadge value={idea.difficulty} />
-                  </td>
-                  <td className={cn("px-2 py-2", SECONDARY)}>
+                  </TableCell>
+                  <TableCell className={cn("px-2", SECONDARY)}>
                     <IntentBadge intent={idea.intent} />
-                  </td>
-                  <td className={cn("px-2 py-2 text-right tabular-nums", SECONDARY)}>{formatCpcUsd(idea.cpc)}</td>
-                  <td className={cn("px-2 py-2 text-right tabular-nums", SECONDARY)}>{formatCount(idea.wordCount)}</td>
-                  <td className={cn("px-2 py-2", SECONDARY)}>
+                  </TableCell>
+                  <TableCell numeric className={cn("px-2", SECONDARY)}>{formatCpcUsd(idea.cpc)}</TableCell>
+                  <TableCell numeric className={cn("px-2", SECONDARY)}>{formatCount(idea.wordCount)}</TableCell>
+                  <TableCell className={cn("px-2", SECONDARY)}>
                     <SerpFeatureList features={idea.serpFeatures} max={2} />
-                  </td>
-                  <td className={cn("px-2 py-2", SECONDARY)}>{idea.trend ? <TrendMini values={idea.trend} /> : <span className="text-muted-foreground">—</span>}</td>
-                </tr>
+                  </TableCell>
+                  <TableCell className={cn("px-2", SECONDARY)}>{idea.trend ? <TrendMini values={idea.trend} /> : <span className="text-muted-foreground">—</span>}</TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
-        </table>
-      </div>
+          </TableBody>
+      </Table>
 
       <nav aria-label="Pagination des idées" className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
         <p role="status" aria-live="polite" className="tabular-nums text-muted-foreground">

@@ -1,9 +1,16 @@
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+// Le panneau du détail vit dans un portail, absent du rendu serveur : il est rendu en ligne quand il est ouvert.
+vi.mock("@/components/ui/sheet", () => {
+  const Part = ({ children }: { children?: ReactNode }) => createElement("div", null, children);
+  const Sheet = ({ open, children }: { open: boolean; children?: ReactNode }) => (open ? createElement("div", null, children) : null);
+  return { Sheet, SheetContent: Part, SheetHeader: Part, SheetTitle: Part, SheetDescription: Part, SheetBody: Part };
+});
 
 import { NoAuditState, PurgedAuditState } from "../empty-states";
 import { CheckSettings, DisabledCheckRow } from "./check-settings";

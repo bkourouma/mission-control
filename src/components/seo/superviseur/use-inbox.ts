@@ -21,6 +21,8 @@ import type {
   RecommendationListDto,
   SiteRefDto,
 } from "./types";
+import { ALREADY_SENT } from "@/components/seo/actions/action-lock";
+import { creerVerrou } from "./verrou";
 import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 import type { AttenteDto } from "@/lib/seo/superviseur/attente";
 
@@ -74,10 +76,12 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailState>({ data: null, loading: false, error: null });
-  const [mutating, setMutating] = useState(false);
   const [blogDialogOpen, setBlogDialogOpen] = useState(false);
 
   const [listFocusNonce, setListFocusNonce] = useState(0);
+  const [verrou] = useState(creerVerrou);
+  /** Dialogue affiché (type et recommandation), lisible à l'arrivée d'une réponse. */
+  const dialogOuvert = useRef<string | null>(null);
   const pendingFocusRef = useRef<{ id: string; at: number } | null>(null);
   const relaunchRef = useRef<{ passId: string | null; since: number } | null>(null);
   const wasRunningRef = useRef(false);
@@ -219,6 +223,7 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
   }, [reload]);
 
   const relaunch = useCallback(async () => {
+    if (!verrou.prendre("passage")) return;
     setRelaunchError(null);
     setRelaunching(true);
     try {
@@ -233,8 +238,10 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
         setRelaunching(false);
         setRelaunchError(apiErrorText(err, "passage"));
       }
+    } finally {
+      verrou.liberer("passage");
     }
-  }, []);
+  }, [verrou]);
 
   // ── Détail ─────────────────────────────────────────────────
   useEffect(() => {
@@ -294,24 +301,41 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
     pendingFocusRef.current = { id, at: Date.now() };
   }, []);
 
-  const askApply = useCallback((rec: RecommendationDto) => setDialog({ type: "apply", rec, busy: false, error: null, reason: "" }), []);
-  const askDismiss = useCallback((rec: RecommendationDto) => setDialog({ type: "dismiss", rec, busy: false, error: null, reason: "" }), []);
+  const ouvrirDialog = useCallback((type: "apply" | "dismiss", rec: RecommendationDto) => {
+    dialogOuvert.current = `${type}:${rec.id}`;
+    setDialog({ type, rec, busy: false, error: null, reason: "" });
+  }, []);
+  const askApply = useCallback((rec: RecommendationDto) => ouvrirDialog("apply", rec), [ouvrirDialog]);
+  const askDismiss = useCallback((rec: RecommendationDto) => ouvrirDialog("dismiss", rec), [ouvrirDialog]);
   const setDismissReason = useCallback((reason: string) => setDialog((d) => (d && d.type === "dismiss" && !d.busy ? { ...d, reason } : d)), []);
-  const cancelDialog = useCallback(() => setDialog((d) => (d?.busy ? d : null)), []);
+  /** Toujours possible, même pendant l'envoi : la demande continue et son résultat s'affiche en haut de la page. */
+  const cancelDialog = useCallback(() => {
+    dialogOuvert.current = null;
+    setDialog(null);
+  }, []);
 
   const confirmDialog = useCallback(async () => {
     if (!dialog || dialog.busy) return;
     const { type, rec, reason } = dialog;
+    if (!verrou.prendre(rec.id)) {
+      setDialog({ ...dialog, error: ALREADY_SENT });
+      return;
+    }
+    const cle = `${type}:${rec.id}`;
+    const affiche = () => dialogOuvert.current === cle;
+    const echec = (texte: string) => {
+      if (affiche()) setDialog({ type, rec, busy: false, error: texte, reason });
+      else setNotice({ tone: "error", text: `« ${rec.title} » : ${texte}` });
+    };
     setDialog({ ...dialog, busy: true, error: null });
-    setMutating(true);
     try {
       if (type === "apply") {
         const result = await withBusy(rec.id, () => runApply(rec));
         if (result.thrown) {
           // Refus du serveur (dont 422) : le dialogue reste ouvert avec la cause, et la liste est rechargée dans tous les cas.
-          setDialog({ type, rec, busy: false, error: result.text, reason });
+          echec(result.text);
         } else {
-          setDialog(null);
+          if (affiche()) cancelDialog();
           setNotice({ tone: result.tone, text: result.text });
           if (result.tone === "ok") requestListFocus(rec.id);
         }
@@ -321,38 +345,38 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
           await withBusy(rec.id, async () => {
             await dismissRecommendationApi(rec.id, reason.trim() || undefined);
           });
-          setDialog(null);
+          if (affiche()) cancelDialog();
           setNotice({ tone: "ok", text: `« ${rec.title} » : recommandation rejetée.` });
           requestListFocus(rec.id);
           reload();
         } catch (err) {
-          setDialog({ type, rec, busy: false, error: apiErrorText(err, "rejeter"), reason });
+          echec(apiErrorText(err, "rejeter"));
           if (isConflict(err) || isNotFound(err) || isActionRefusal(err)) reload();
         }
       }
     } finally {
-      setMutating(false);
+      verrou.liberer(rec.id);
     }
-  }, [dialog, reload, requestListFocus, withBusy]);
+  }, [cancelDialog, dialog, reload, requestListFocus, withBusy, verrou]);
 
   const markDone = useCallback(
     async (rec: RecommendationDto) => {
-      setMutating(true);
+      if (!verrou.prendre(rec.id)) return;
       try {
         const result = await withBusy(rec.id, () => runMarkDone(rec));
         setNotice({ tone: result.tone, text: result.text });
         if (result.tone === "ok") requestListFocus(rec.id);
         reload();
       } finally {
-        setMutating(false);
+        verrou.liberer(rec.id);
       }
     },
-    [reload, requestListFocus, withBusy],
+    [reload, requestListFocus, withBusy, verrou],
   );
 
   const reopen = useCallback(
     async (rec: RecommendationDto) => {
-      setMutating(true);
+      if (!verrou.prendre(rec.id)) return;
       try {
         await withBusy(rec.id, async () => {
           await reopenRecommendationApi(rec.id);
@@ -364,10 +388,10 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
         setNotice({ tone: "error", text: apiErrorText(err, "rouvrir") });
         if (isConflict(err) || isNotFound(err)) reload();
       } finally {
-        setMutating(false);
+        verrou.liberer(rec.id);
       }
     },
-    [reload, requestListFocus, withBusy],
+    [reload, requestListFocus, withBusy, verrou],
   );
 
   const sites: SiteRefDto[] = list.data?.sites ?? [];
@@ -398,7 +422,6 @@ export function useInbox(initialFilters: InboxFilters = DEFAULT_FILTERS) {
     relaunchError,
     relaunch,
     busyIds,
-    mutating,
     dialog,
     askApply,
     askDismiss,

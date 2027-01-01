@@ -218,7 +218,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
           <Button
             type="button"
             variant="outline"
-            className="pointer-coarse:min-h-10"
+
             onClick={() => {
               setLoad({ phase: "loading" });
               refresh();
@@ -253,7 +253,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
           {(flow.phase === "quoting" || flow.phase === "confirm" || flow.phase === "running") && (
             <div className="space-y-2">
               {(flow.phase === "quoting" || flow.phase === "confirm") && flow.notice && (
-                <p role="status" className="text-sm text-amber-500">
+                <p role="status" className="text-sm text-warning">
                   {flow.notice}
                 </p>
               )}
@@ -278,7 +278,7 @@ export function OriginalityTab({ api, documentId, siteId, content, dirty, disabl
           )}
 
           {selectNote && (
-            <p role="status" className="text-sm text-amber-500">
+            <p role="status" className="text-sm text-warning">
               {selectNote}
             </p>
           )}

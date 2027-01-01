@@ -1,4 +1,4 @@
-import { NOT_RANKED_LABEL, RANK_DEVICE_BADGE_LABELS, SERP_FEATURE_LABELS, type RankDevice, type SerpFeature } from "@/lib/seo/rank-types";
+import { NOT_RANKED_LABEL, RANK_DEVICE_LABELS, SERP_FEATURE_LABELS, type RankDevice, type SerpFeature } from "@/lib/seo/rank-types";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { cn } from "@/lib/utils";
 
@@ -21,7 +21,7 @@ export function PositionValue({ position, checked = true, note, className }: { p
       </span>
     );
   }
-  return <span className={cn("font-medium tabular-nums", position <= 3 && "text-ok", className)}>{position}</span>;
+  return <span className={cn("font-medium tabular-nums", position <= 3 && "text-success", className)}>{position}</span>;
 }
 
 /** Variation de places (positif = le site monte) en pastille colorée avec flèche ; « — » si inconnue. */
@@ -51,14 +51,14 @@ export function FeatureChips({ features, own = [], className }: { features: Serp
   );
 }
 
-/** Badge de l'appareil de la série affichée : « Mobile » ou « Desktop » (jamais un état implicite). Utilisable côté serveur et client. */
+/** Badge de l'appareil de la série affichée : « Mobile » ou « Ordinateur » (jamais un état implicite). Utilisable côté serveur et client. */
 export function DeviceBadge({ device, className }: { device: RankDevice; className?: string }) {
   return (
     <span
       className={cn("inline-flex items-center rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] leading-tight font-medium whitespace-nowrap text-foreground", className)}
-      title={`Série affichée : relevés ${RANK_DEVICE_BADGE_LABELS[device]}`}
+      title={`Série affichée : relevés ${RANK_DEVICE_LABELS[device]}`}
     >
-      {RANK_DEVICE_BADGE_LABELS[device]}
+      {RANK_DEVICE_LABELS[device]}
     </span>
   );
 }

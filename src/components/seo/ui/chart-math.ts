@@ -222,3 +222,14 @@ export function placeMarkers(dates: readonly string[], markers: readonly ChartMa
   }
   return [...byIndex.values()].sort((a, b) => a.index - b.index);
 }
+
+/**
+ * Marge gauche (px) d'un graphique pour que les graduations de l'axe (11 px, alignées à droite) ne soient jamais coupées.
+ * Largeur estimée par caractère, volontairement large ; `min` garde l'aspect habituel des libellés courts.
+ */
+export function axisMargin(labels: readonly string[], min = 44): number {
+  const charWidth = (c: string) => (/[\s.,:'’|!il]/.test(c) ? 3.5 : /[MW%]/.test(c) ? 10 : 6.5);
+  const widest = labels.reduce((max, label) => Math.max(max, [...label].reduce((w, c) => w + charWidth(c), 0)), 0);
+  // 8 px entre le texte et l'axe, 4 px de marge au bord.
+  return Math.max(min, Math.ceil(widest) + 12);
+}

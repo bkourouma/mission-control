@@ -101,10 +101,10 @@ describe("DIFFICULTY_TONE_CLASSES", () => {
     for (const tone of tones) {
       const c = DIFFICULTY_TONE_CLASSES[tone];
       expect(c.text).toMatch(/^text-/);
-      expect(c.bg).toMatch(/^bg-.+\/15$/);
-      expect(c.border).toMatch(/^border-.+\/40$/);
+      expect(c.bg).toMatch(/^bg-/);
+      expect(c.border).toMatch(/^border-/);
       expect(c.bar).toMatch(/^bg-/);
-      texts.add(c.text);
+      texts.add(`${c.text} ${c.bg} ${c.border}`);
     }
     expect(texts.size).toBe(6);
   });

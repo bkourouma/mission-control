@@ -12,6 +12,7 @@ import {
   coverageLabel,
   formatIndex,
   gaugeLevel,
+  nextSteps,
   readabilityComparison,
   readabilityCursor,
   readabilityLevelIndex,
@@ -195,5 +196,34 @@ describe("texte trop court pour la lisibilité et le ton", () => {
     };
     expect(resolveTextStats(scores)).toEqual({ wordCount: 8, bodySentenceCount: 2 });
     expect(resolveTextStats(scores, { wordCount: 100, bodySentenceCount: 7 })).toEqual({ wordCount: 100, bodySentenceCount: 7 });
+  });
+});
+
+describe("nextSteps", () => {
+  const stepsBrief = { topics: [{ id: "t1", label: "Tarifs", terms: [] }, { id: "t2", label: "Délais", terms: [] }] } as unknown as Parameters<typeof nextSteps>[1];
+  const scoresOf = (checks: { status: "ok" | "warn" | "fail"; label: string }[], missingTopicIds: string[]) =>
+    ({ seo: { checks }, topics: { missingTopicIds } }) as unknown as Parameters<typeof nextSteps>[0];
+
+  it("échecs d'abord, puis sujets oubliés, puis contrôles à parfaire, trois au plus", () => {
+    const scores = scoresOf(
+      [
+        { status: "warn", label: "Longueur" },
+        { status: "fail", label: "Titre" },
+        { status: "ok", label: "Liens" },
+      ],
+      ["t1", "t2"],
+    );
+    expect(nextSteps(scores, stepsBrief)).toEqual(["À corriger : Titre", "Sujet à traiter : Tarifs", "Sujet à traiter : Délais"]);
+  });
+
+  it("complète avec les contrôles à parfaire", () => {
+    expect(nextSteps(scoresOf([{ status: "warn", label: "Longueur" }], ["t2"]), stepsBrief)).toEqual([
+      "Sujet à traiter : Délais",
+      "À améliorer : Longueur",
+    ]);
+  });
+
+  it("rien à faire : liste vide", () => {
+    expect(nextSteps(scoresOf([{ status: "ok", label: "Titre" }], []), stepsBrief)).toEqual([]);
   });
 });

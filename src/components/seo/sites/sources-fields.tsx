@@ -49,7 +49,7 @@ export function GscPropertyField({ id, value, onChange, domain, error, disabled 
 
   let explanation: string | null = null;
   if (q.isError) explanation = "La liste n'a pas pu être lue : saisissez la propriété à la main.";
-  else if (data && !data.configured) explanation = "Search Console n'est pas configuré sur ce serveur : saisissez la propriété à la main.";
+  else if (data && !data.configured) explanation = "Search Console n'est pas encore configuré (votre prestataire technique peut le faire) : saisissez la propriété à la main.";
   else if (data?.error) explanation = `La liste n'a pas pu être lue (${data.error.replace(/\.$/, "")}) : saisissez la propriété à la main.`;
   else if (data && !listUsable) explanation = "Aucune propriété visible pour le compte de service : saisissez la propriété à la main.";
 
@@ -77,7 +77,7 @@ export function GscPropertyField({ id, value, onChange, domain, error, disabled 
             <button
               type="button"
               onClick={() => onChange(suggested)}
-              className="rounded-sm text-xs text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="rounded-sm text-left text-xs break-all text-primary underline-offset-4 pointer-coarse:min-h-11 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               Utiliser la propriété suggérée : {suggested}
             </button>
@@ -144,7 +144,7 @@ export function UmamiWebsiteField({
 
   let explanation: string | null = null;
   if (q.isError) explanation = "La liste n'a pas pu être lue : saisissez l'identifiant du site Umami à la main.";
-  else if (data && !data.configured) explanation = "Umami n'est pas configuré sur ce serveur : saisissez l'identifiant à la main.";
+  else if (data && !data.configured) explanation = "Umami n'est pas encore configuré (votre prestataire technique peut le faire) : saisissez l'identifiant à la main.";
   else if (data?.error) explanation = `La liste n'a pas pu être lue (${data.error.replace(/\.$/, "")}) : saisissez l'identifiant à la main.`;
   else if (data && !listUsable) explanation = "Aucun site trouvé dans Umami : saisissez l'identifiant à la main.";
 
@@ -172,7 +172,7 @@ export function UmamiWebsiteField({
             <button
               type="button"
               onClick={() => onChange(suggestion.id)}
-              className="rounded-sm text-xs text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="rounded-sm text-left text-xs break-all text-primary underline-offset-4 pointer-coarse:min-h-11 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               Utiliser le site suggéré : {suggestion.name}
             </button>

@@ -1,9 +1,11 @@
 "use client";
 
-import { Check, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CircleAlert, ExternalLink, Info, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ALERT_KIND_LABELS, ALERT_SEVERITY_LABELS, ALERT_STATUS_LABELS, RESOLVED_CAUSE_TEXTS, type AlertSeverity, type AlertStatus, type SeoAlertDto, type SeoAlertKind } from "@/lib/seo/alerts/types";
 import { cn } from "@/lib/utils";
 import {
@@ -22,17 +24,17 @@ import {
   weekDateLabel,
 } from "./alerts-logic";
 
-/** Teintes lisibles en thème sombre ; le libellé texte accompagne toujours la couleur. */
-const SEVERITY_TONE: Record<AlertSeverity, string> = {
-  info: "border-sky-500/30 bg-sky-500/15 text-sky-300",
-  warning: "border-amber-500/30 bg-amber-500/15 text-amber-300",
-  critical: "border-red-500/30 bg-red-500/15 text-red-300",
+/** Gravité : mot, icône et couleur (jamais la couleur seule). */
+const SEVERITY_STYLE: Record<AlertSeverity, { variant: "info" | "warning" | "urgent"; icon: typeof Info; edge: string }> = {
+  info: { variant: "info", icon: Info, edge: "border-info/40" },
+  warning: { variant: "warning", icon: TriangleAlert, edge: "border-warning/50" },
+  critical: { variant: "urgent", icon: CircleAlert, edge: "border-urgent/60" },
 };
 
 const STATUS_TONE: Record<AlertStatus, string> = {
   OPEN: "text-foreground",
   SEEN: "text-muted-foreground",
-  RESOLVED: "text-ok",
+  RESOLVED: "text-success",
 };
 
 /** Détail déplié : valeur avant → après, position actuelle, appareil, page, mot-clé, lignes détaillées et note (les semaines sont dans la carte). */
@@ -162,6 +164,8 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
   const [taskError, setTaskError] = useState<string | null>(null);
   const busy = useRef(false);
   const link = alertObjectLink(alert, siteId);
+  const severity = SEVERITY_STYLE[alert.severity];
+  const SeverityIcon = severity.icon;
   const currentText = currentDetailText(alert.detail);
   const resolvedCause = alert.status === "RESOLVED" && alert.autoResolved && alert.detail.resolvedCause ? RESOLVED_CAUSE_TEXTS[alert.detail.resolvedCause] : null;
   const batchPreview = alert.kind === "position_drop_batch" ? batchKeywordsPreview(alert.detail.items) : null;
@@ -176,16 +180,19 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
       setTask("done");
     } catch (e) {
       setTask("idle");
-      setTaskError(e instanceof Error && e.message ? e.message : "La tâche n'a pas pu être créée. Réessayez dans un instant.");
+      setTaskError(messageEchec(e, "La tâche n'a pas pu être créée. Réessayez dans un instant."));
     } finally {
       busy.current = false;
     }
   }
 
   return (
-    <article aria-labelledby={titleId} className="min-w-0 rounded-xl border border-border bg-card p-3 sm:p-4">
+    <article aria-labelledby={titleId} className={cn("min-w-0 rounded-xl border bg-card p-3 sm:p-4", severity.edge)}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
-        <span className={cn("rounded-md border px-2 py-0.5 font-medium", SEVERITY_TONE[alert.severity])}>{ALERT_SEVERITY_LABELS[alert.severity]}</span>
+        <Badge variant={severity.variant}>
+          <SeverityIcon data-icon="inline-start" aria-hidden="true" />
+          {ALERT_SEVERITY_LABELS[alert.severity]}
+        </Badge>
         <span className="text-muted-foreground">
           {ALERT_KIND_LABELS[alert.kind]}
           {disabledKind ? " (désactivée)" : ""}
@@ -195,7 +202,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
         {alert.autoResolved && alert.status === "RESOLVED" && <span className="text-muted-foreground">Résolue automatiquement</span>}
         {resolvedCause && <span className="basis-full text-muted-foreground">{resolvedCause}</span>}
       </div>
-      <h3 id={titleId} className="mt-2 break-words text-base font-semibold leading-snug">{readableWeeks(alert.title)}</h3>
+      <h3 id={titleId} className="type-card-title mt-2 break-words">{readableWeeks(alert.title)}</h3>
       <p className="mt-1 break-words text-sm text-muted-foreground">{readableWeeks(alert.subject)}</p>
       <p className="mt-1 text-xs text-muted-foreground">
         Apparue <time dateTime={alert.firstSeenAt}>{relativeDateLabel(alert.firstSeenAt, now)}</time> · {absoluteDateLabel(alert.firstSeenAt)}
@@ -248,7 +255,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
             href={link.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex min-h-8 items-center gap-1 rounded-md text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10"
+            className={buttonVariants({ variant: "link", size: "sm" })}
           >
             {link.label}
             <ExternalLink className="size-3.5" aria-hidden="true" />
@@ -257,7 +264,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
         ) : (
           <Link
             href={link.href}
-            className="inline-flex min-h-8 items-center rounded-md text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10"
+            className={buttonVariants({ variant: "link", size: "sm" })}
           >
             {link.label}
           </Link>
@@ -265,14 +272,14 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
       </div>
       {open && hasDetail(alert) && <AlertDetailView alert={alert} id={detailId} />}
 
-      <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:flex-wrap sm:items-center">
+      <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 sm:flex sm:flex-wrap sm:items-center">
         {alertActions(alert.status).map((a) => (
-          <Button key={a.target} type="button" size="sm" variant={a.primary ? "default" : "secondary"} disabled={pending} aria-label={`${a.label} : ${readableWeeks(alert.title)}`} onClick={() => onChangeStatus(alert, a.target)}>
+          <Button key={a.target} type="button" size="sm" variant={a.primary ? "secondary" : "ghost"} disabled={pending} aria-label={`${a.label} : ${readableWeeks(alert.title)}`} onClick={() => onChangeStatus(alert, a.target)}>
             {a.label}
           </Button>
         ))}
         {task === "done" ? (
-          <p role="status" className="flex flex-wrap items-center gap-x-2 text-sm text-ok">
+          <p role="status" className="col-span-2 flex flex-wrap items-center gap-x-2 text-sm text-success">
             <span className="inline-flex items-center gap-1">
               <Check className="size-4" aria-hidden="true" />
               Tâche créée.
@@ -282,7 +289,7 @@ export function AlertCard({ alert, siteId, now, pending = false, disabledKind = 
             </Link>
           </p>
         ) : (
-          <Button type="button" size="sm" variant="outline" disabled={task === "creating"} aria-label={`Créer une tâche : ${readableWeeks(alert.title)}`} onClick={createTask}>
+          <Button type="button" size="sm" variant="outline" loading={task === "creating"} aria-label={`Créer une tâche : ${readableWeeks(alert.title)}`} onClick={createTask}>
             {task === "creating" ? "Création…" : "Créer une tâche"}
           </Button>
         )}

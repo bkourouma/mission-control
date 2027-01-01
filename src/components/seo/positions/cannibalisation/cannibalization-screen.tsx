@@ -53,7 +53,7 @@ export function CannibalizationScreen({ view }: { view: CannibalizationView }) {
             </div>
           )}
           <p className="text-sm text-muted-foreground">
-            <strong className="font-medium text-foreground">% de mots-clés classés sans cannibalisation.</strong> {healthSentence(view.healthPct, view.rankedKeywords, count)}
+            <strong className="font-medium text-foreground">% de mots-clés classés sans cannibalisation</strong> (plusieurs pages de votre site en concurrence sur le même mot-clé). {healthSentence(view.healthPct, view.rankedKeywords, count)}
           </p>
           <p className="text-sm">
             <span className="text-2xl font-semibold tabular-nums">{formatCount(count)}</span> <span className="text-muted-foreground">mot{count > 1 ? "s" : ""}-clé{count > 1 ? "s" : ""} cannibalisé{count > 1 ? "s" : ""}</span>

@@ -63,7 +63,7 @@ export function ExceptionsSection({
   return (
     <section aria-labelledby={`${uid}-titre`} className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={`${uid}-titre`} className="text-base font-semibold">
+        <h2 id={`${uid}-titre`} className="type-section-title">
           Exceptions par site
         </h2>
         <Button type="button" variant="outline" aria-expanded={ouvert} onClick={() => setOuvert((o) => !o)}>
@@ -71,7 +71,7 @@ export function ExceptionsSection({
         </Button>
       </div>
       <p className="text-sm text-muted-foreground">
-        Une exception remplace la règle globale pour un site et une action précis.
+        Une exception donne à un site son propre réglage pour une action : elle remplace alors la règle générale, pour ce site seulement.
       </p>
 
       {ouvert && (
@@ -134,6 +134,7 @@ export function ExceptionsSection({
                 initiale={regle}
                 origine={origine}
                 titre={`${siteLabel(sites, r.siteId)} · ${def.libelle}`}
+                portee={`sur ${siteLabel(sites, r.siteId)}`}
                 actionsSupplementaires={<RetourAuDefautBouton actionId={r.actionId} siteId={r.siteId} libelle={`${siteLabel(sites, r.siteId)} · ${def.libelle}`} />}
               />
             );
@@ -151,6 +152,7 @@ export function ExceptionsSection({
                 origine="site"
                 nouvelle
                 titre={`${siteLabel(sites, b.siteId)} · ${def.libelle} (nouvelle exception, à enregistrer)`}
+                portee={`sur ${siteLabel(sites, b.siteId)}`}
                 onSaved={() => retirerBrouillon(b)}
                 actionsSupplementaires={
                   <Button type="button" variant="ghost" size="sm" onClick={() => retirerBrouillon(b)}>

@@ -168,6 +168,6 @@ describe("coût unitaire toujours affiché (DataForSEO non configuré)", () => {
     expect(unitCostLine(0.006, 42.31)).toContain("budget restant 42,31");
   });
   it("message d'indisponibilité", () => {
-    expect(NOT_CONFIGURED_MESSAGE).toBe("DataForSEO n'est pas configuré : le relevé est indisponible.");
+    expect(NOT_CONFIGURED_MESSAGE).toBe("Le service de relevé de positions n'est pas encore relié : demandez à l'administrateur de le faire.");
   });
 });

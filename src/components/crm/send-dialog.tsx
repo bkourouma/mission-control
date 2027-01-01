@@ -1,9 +1,14 @@
 "use client";
 
-import { Check, Copy, Loader2, Mail, MessageSquare, Send, Sparkles } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { MessageSquare, Plus, Send } from "lucide-react";
+import Link from "next/link";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { compte } from "@/components/crm/crm-format";
+import { DIALOG_BODY, DIALOG_FORM, DIALOG_SHELL } from "@/components/crm/event-ui";
 import { Field } from "@/components/crm/parts";
+import { BODY_MAX, insertToken, sendCounts, SUBJECT_MAX } from "@/components/crm/send-logic";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -12,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
 import {
   AUDIENCE_LABEL,
+  AUDIENCE_STATUSES,
   AUDIENCES,
   DEFAULT_AUDIENCE,
   DEFAULT_TEMPLATES,
@@ -42,7 +48,7 @@ export function SendDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className={`${DIALOG_SHELL} sm:max-w-2xl`}>
         {open && (
           <SendForm
             event={event}
@@ -77,11 +83,18 @@ function SendForm({
   const [audience, setAudience] = useState<AudienceKey>(DEFAULT_AUDIENCE[initialKind]);
   const [subject, setSubject] = useState(DEFAULT_TEMPLATES[initialKind].subject);
   const [body, setBody] = useState(DEFAULT_TEMPLATES[initialKind].body);
-  const [copiedVar, setCopiedVar] = useState<string | null>(null);
+  // Dernier champ de texte utilisé : c'est là qu'une variable s'insère.
+  const lastField = useRef<"subject" | "body">("body");
+  // Tant qu'un champ n'a pas eu le focus, son curseur ne veut rien dire : on insère à la fin.
+  const focused = useRef({ subject: false, body: false });
+  const subjectRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   // Comptes email configurés dans Mission Control
   const emailAccounts = (stats?.accounts ?? []).filter((a) => a.enabled);
-  const [accountId, setAccountId] = useState(() => emailAccounts[0]?.id ?? "");
+  const [chosenAccount, setAccountId] = useState("");
+  // Les comptes peuvent arriver après l'ouverture : sans choix explicite, on prend le premier, celui que la liste affiche.
+  const accountId = chosenAccount || emailAccounts[0]?.id || "";
 
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -94,15 +107,23 @@ function SendForm({
     setBody(DEFAULT_TEMPLATES[k].body);
   };
 
-  const copyVar = (vName: string) => {
-    navigator.clipboard
-      .writeText(`{{${vName}}}`)
-      .then(() => {
-        setCopiedVar(vName);
-        toast.success(`{{${vName}}} copié`);
-        setTimeout(() => setCopiedVar(null), 1500);
-      })
-      .catch(() => toast.error("Copie impossible : sélectionnez la variable à la main."));
+  const insertVar = (name: string) => {
+    const target = lastField.current;
+    const el = target === "subject" ? subjectRef.current : bodyRef.current;
+    if (!el) return;
+    const token = `{{${name}}}`;
+    const max = target === "subject" ? SUBJECT_MAX : BODY_MAX;
+    const next = insertToken({ value: el.value, token, focused: focused.current[target], selectionStart: el.selectionStart, selectionEnd: el.selectionEnd, maxLength: max });
+    if (!next) {
+      const where = target === "subject" ? "L'objet" : "Le message";
+      toast.error(`${where} ne peut pas dépasser ${max.toLocaleString("fr-FR")} caractères : raccourcissez-le avant d'insérer cette information.`);
+      return;
+    }
+    (target === "subject" ? setSubject : setBody)(next.value);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
   };
 
   const doSend = async (isTest: boolean) => {
@@ -138,11 +159,12 @@ function SendForm({
         else toast.success("E-mail de test envoyé à votre compte !");
       } else {
         const parts: string[] = [];
-        if (res.sent > 0) parts.push(`${res.sent} e-mail(s) envoyé(s)`);
-        if (res.simulated > 0) parts.push(`${res.simulated} e-mail(s) simulé(s)`);
-        if (res.failed > 0) parts.push(`${res.failed} échec(s)`);
-        if (res.skippedAlready > 0) parts.push(`${res.skippedAlready} déjà contacté(s)`);
+        if (res.sent > 0) parts.push(compte(res.sent, "e-mail envoyé", "e-mails envoyés"));
+        if (res.simulated > 0) parts.push(compte(res.simulated, "e-mail simulé", "e-mails simulés"));
+        if (res.failed > 0) parts.push(compte(res.failed, "échec", "échecs"));
+        if (res.skippedAlready > 0) parts.push(compte(res.skippedAlready, "déjà contacté", "déjà contactés"));
         if (res.skippedNoEmail > 0) parts.push(`${res.skippedNoEmail} sans e-mail`);
+        if (res.remaining > 0) parts.push(`${compte(res.remaining, "restant", "restants")} : relancez l'envoi`);
 
         toast.info(parts.join(" · ") || "Envoi terminé");
         if (res.sent > 0 || res.simulated > 0) {
@@ -157,176 +179,193 @@ function SendForm({
     }
   };
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void doSend(false);
-  };
+  // Récapitulatif à l'écran : mêmes exclusions que l'envoi (désinscrits, sans adresse). Le serveur reste seul juge
+  // (il ignore aussi ceux qui ont déjà reçu ce message).
+  const restricted = Boolean(initialGuestIds && initialGuestIds.length > 0);
+  const inAudience = guests.filter((g) => AUDIENCE_STATUSES[audience].includes(g.status) && (!restricted || initialGuestIds!.includes(g.id)));
+  const reachable = inAudience.filter((g) => !g.optedOut && (channel === "EMAIL" ? g.email : g.phone));
+  const unreachable = inAudience.length - reachable.length;
+  const counts = sendCounts(reachable.length);
+
+  const missingLink = kind === "INVITATION" && !body.includes("{{lien}}");
+  const blocked = (channel === "EMAIL" && !accountId) || !subject.trim() || !body.trim();
+  const channelLabel = channel === "EMAIL" ? "e-mail" : "WhatsApp";
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    // Pas d'envoi par la touche Entrée : l'envoi réel demande un clic sur son bouton.
+    <form onSubmit={(e) => e.preventDefault()} className={DIALOG_FORM}>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2">
-          <Mail className="size-5 text-primary" />
-          Envoyer un message — {event.title}
-        </DialogTitle>
-        <DialogDescription>
-          Envoi d&apos;invitations personnalisées avec lien individuel de RSVP, rappels ou remerciements.
-        </DialogDescription>
+        <DialogTitle className="break-words">Envoyer un message — {event.title}</DialogTitle>
+        <DialogDescription>Invitations avec un lien de réponse personnel, rappels ou remerciements.</DialogDescription>
       </DialogHeader>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Canal d'envoi" htmlFor="msg-channel">
-          <NativeSelect id="msg-channel" value={channel} onChange={(e) => setChannel(e.target.value as "EMAIL" | "WHATSAPP")}>
-            <option value="EMAIL">E-mail</option>
-            <option value="WHATSAPP">WhatsApp (Passerelle)</option>
-          </NativeSelect>
-        </Field>
+      <div className={DIALOG_BODY}>
+        <Step n={1} title="Destinataires">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Type de message" htmlFor="msg-kind">
+              <NativeSelect id="msg-kind" value={kind} onChange={(e) => onKindChange(e.target.value as MessageKindKey)}>
+                {MESSAGE_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {MESSAGE_KIND_LABEL[k]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Field label="Cible des destinataires" htmlFor="msg-audience">
+              <NativeSelect id="msg-audience" value={audience} onChange={(e) => setAudience(e.target.value as AudienceKey)} disabled={restricted}>
+                {AUDIENCES.map((a) => (
+                  <option key={a} value={a}>
+                    {AUDIENCE_LABEL[a]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Field label="Canal d'envoi" htmlFor="msg-channel">
+              <NativeSelect id="msg-channel" value={channel} onChange={(e) => setChannel(e.target.value as "EMAIL" | "WHATSAPP")}>
+                <option value="EMAIL">E-mail</option>
+                <option value="WHATSAPP">WhatsApp</option>
+              </NativeSelect>
+            </Field>
+          </div>
 
-        <Field label="Type de message" htmlFor="msg-kind">
-          <NativeSelect id="msg-kind" value={kind} onChange={(e) => onKindChange(e.target.value as MessageKindKey)}>
-            {MESSAGE_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {MESSAGE_KIND_LABEL[k]}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-
-        <Field label="Cible des destinataires" htmlFor="msg-audience">
-          <NativeSelect
-            id="msg-audience"
-            value={audience}
-            onChange={(e) => setAudience(e.target.value as AudienceKey)}
-            disabled={Boolean(initialGuestIds && initialGuestIds.length > 0)}
-          >
-            {AUDIENCES.map((a) => (
-              <option key={a} value={a}>
-                {AUDIENCE_LABEL[a]}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-      </div>
-
-      {channel === "EMAIL" ? (
-        <Field label="Compte expéditeur (Mission Control)" htmlFor="msg-account">
-          {emailAccounts.length === 0 ? (
-            <p role="alert" className="text-xs text-destructive">
-              Aucun compte e-mail configuré dans Mission Control. Rendez-vous dans la section &quot;Comptes&quot; pour en ajouter un.
-            </p>
+          {channel === "EMAIL" ? (
+            emailAccounts.length === 0 ? (
+              <Alert variant="warning" title="Aucun compte e-mail pour envoyer">
+                <Link href="/accounts" className="underline">Ajoutez-en un dans « Comptes »</Link>, puis revenez ici.
+              </Alert>
+            ) : (
+              <Field label="Compte expéditeur" htmlFor="msg-account">
+                <NativeSelect id="msg-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
+                  {emailAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.label} ({acc.email})
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            )
           ) : (
-            <NativeSelect id="msg-account" value={accountId} onChange={(e) => setAccountId(e.target.value)} required>
-              {emailAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.label} ({acc.email})
-                </option>
-              ))}
-            </NativeSelect>
+            <p className="type-caption flex items-start gap-2 text-muted-foreground">
+              <MessageSquare className="size-4 shrink-0" aria-hidden />
+              L&apos;envoi passe par votre passerelle WhatsApp, réglée sur le serveur.
+            </p>
           )}
-        </Field>
-      ) : (
-        <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground flex items-center gap-2">
-          <MessageSquare className="size-4 text-ok shrink-0" />
-          <span>Envoi direct via votre passerelle WhatsApp (Evolution API, Twilio, Baileys ou script OpenClaw configuré dans .env).</span>
-        </div>
-      )}
+        </Step>
 
-      <Field label="Objet du message" htmlFor="msg-subject">
-        <Input id="msg-subject" value={subject} onChange={(e) => setSubject(e.target.value)} required maxLength={200} />
-      </Field>
+        <Step n={2} title="Message">
+          <Field label="Objet du message" htmlFor="msg-subject">
+            <Input id="msg-subject" ref={subjectRef} value={subject} onFocus={() => {
+              lastField.current = "subject";
+              focused.current.subject = true;
+            }} onChange={(e) => setSubject(e.target.value)} required maxLength={SUBJECT_MAX} />
+          </Field>
 
-      <div>
-        <div className="mb-1 flex items-center justify-between">
-          <label htmlFor="msg-body" className="text-sm font-medium">
-            Corps du message
-          </label>
-          <span className="text-xs text-muted-foreground flex items-center gap-1">
-            <Sparkles className="size-3 text-primary" /> Variables dynamiques
-          </span>
-        </div>
+          <Field label="Corps du message" htmlFor="msg-body">
+            <Textarea
+              id="msg-body"
+              ref={bodyRef}
+              value={body}
+              onFocus={() => {
+                lastField.current = "body";
+                focused.current.body = true;
+              }}
+              onChange={(e) => setBody(e.target.value)}
+              required
+              rows={9}
+              aria-invalid={missingLink ? true : undefined}
+              aria-describedby={missingLink ? "msg-body-error msg-vars" : "msg-vars"}
+            />
+            {missingLink && (
+              <p id="msg-body-error" role="alert" className="type-caption text-destructive">
+                Il manque <code className="font-semibold">{"{{lien}}"}</code> : sans lui, l&apos;invité ne peut pas répondre. Ajoutez « Lien de réponse personnel » ci-dessous.
+              </p>
+            )}
+          </Field>
 
-        <div className="mb-2 flex flex-wrap gap-1">
-          {TEMPLATE_VARIABLES.map((v) => (
-            <button
-              key={v.name}
-              type="button"
-              onClick={() => copyVar(v.name)}
-              className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted/80 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-9 pointer-coarse:px-3"
-              title={`Clique pour copier {{${v.name}}}`}
-              aria-label={`Copier la variable ${v.name}`}
-            >
-              {copiedVar === v.name ? <Check className="size-3 text-ok" /> : <Copy className="size-3" />}
-              {v.name}
-            </button>
-          ))}
-        </div>
+          <div className="space-y-1.5">
+            <p id="msg-vars" className="type-caption text-muted-foreground">
+              Insérer une information personnalisée (remplacée pour chaque invité) :
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {TEMPLATE_VARIABLES.map((v) => (
+                <Button key={v.name} type="button" size="xs" variant="secondary" onClick={() => insertVar(v.name)} title={`Insérer {{${v.name}}}`}>
+                  <Plus data-icon="inline-start" /> {v.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </Step>
 
-        <Textarea
-          id="msg-body"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          required
-          rows={10}
-          className="font-mono text-xs sm:text-sm"
-          aria-invalid={kind === "INVITATION" && !body.includes("{{lien}}") ? true : undefined}
-          aria-describedby={kind === "INVITATION" && !body.includes("{{lien}}") ? "msg-body-error" : undefined}
-        />
-        {kind === "INVITATION" && !body.includes("{{lien}}") && (
-          <p id="msg-body-error" role="alert" className="mt-1 text-xs text-destructive">
-            Attention : la variable <code className="font-bold">{"{{lien}}"}</code> est requise dans une invitation pour que le prospect puisse répondre.
-          </p>
+        <Step n={3} title="Vérifier avant d'envoyer">
+          <dl className="grid gap-x-4 gap-y-1 rounded-lg bg-surface-sunken p-3 text-sm grid-cols-[minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)]">
+            <dt className="text-muted-foreground">Qui</dt>
+            <dd>
+              {AUDIENCE_LABEL[audience]}
+              {restricted ? " (invités choisis)" : ""}
+            </dd>
+            <dt className="text-muted-foreground">Combien</dt>
+            <dd>
+              <strong>{reachable.length}</strong> {counts.summary}
+              {unreachable > 0 ? ` · ${unreachable} sans ${channel === "EMAIL" ? "e-mail" : "numéro"} ou ${unreachable > 1 ? "désinscrits" : "désinscrit"}` : ""}
+              <span className="type-caption block text-muted-foreground">
+                Ceux qui ont déjà reçu ce message sont ignorés.{counts.capped ? " Relancez l'envoi ensuite pour les suivants." : ""}
+              </span>
+            </dd>
+            <dt className="text-muted-foreground">Comment</dt>
+            <dd className="break-all">
+              {channel === "EMAIL" ? `E-mail depuis ${emailAccounts.find((a) => a.id === accountId)?.email ?? "—"}` : "WhatsApp"}
+            </dd>
+            <dt className="text-muted-foreground">Quoi</dt>
+            <dd className="[overflow-wrap:anywhere]">
+              {MESSAGE_KIND_LABEL[kind]} : « {subject} »
+            </dd>
+          </dl>
+          {event.status === "CANCELLED" && (kind === "INVITATION" || kind === "REMINDER") && (
+            <Alert variant="warning">Cet événement est annulé : aucune invitation ni rappel ne peut partir.</Alert>
+          )}
+          <Button type="button" variant="outline" size="sm" onClick={() => void doSend(true)} disabled={busy || blocked} loading={testing}>
+            {testing ? "Envoi du test..." : "M’envoyer un test"}
+          </Button>
+        </Step>
+
+        {lastResult && (
+          <div role="status" aria-live="polite" className="space-y-1 rounded-lg border border-border bg-muted/40 p-3 text-xs">
+            <p className="font-semibold">Dernier résultat d&apos;envoi :</p>
+            <div className="flex flex-wrap gap-3">
+              <span>Envoyés : {lastResult.sent}</span>
+              <span>Simulés : {lastResult.simulated}</span>
+              <span>Échecs : {lastResult.failed}</span>
+              <span>Ignorés (déjà envoyés) : {lastResult.skippedAlready}</span>
+              <span>Sans e-mail : {lastResult.skippedNoEmail}</span>
+            </div>
+            {lastResult.firstError && <p className="mt-1 break-words text-destructive">Erreur : {lastResult.firstError}</p>}
+          </div>
         )}
       </div>
 
-      {lastResult && (
-        <div role="status" aria-live="polite" className="rounded-lg border border-border bg-muted/40 p-3 text-xs space-y-1">
-          <p className="font-semibold">Dernier résultat d&apos;envoi :</p>
-          <div className="flex flex-wrap gap-3">
-            <span>Envoyés : {lastResult.sent}</span>
-            <span>Simulés : {lastResult.simulated}</span>
-            <span>Échecs : {lastResult.failed}</span>
-            <span>Ignorés (déjà envoyés) : {lastResult.skippedAlready}</span>
-            <span>Sans e-mail : {lastResult.skippedNoEmail}</span>
-          </div>
-          {lastResult.firstError && (
-            <p className="text-destructive font-mono text-[11px] mt-1">Erreur : {lastResult.firstError}</p>
-          )}
-        </div>
-      )}
-
-      <DialogFooter className="gap-2 sm:gap-0 pointer-coarse:flex-col">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void doSend(true)}
-          disabled={busy || testing || (channel === "EMAIL" && !accountId) || !subject.trim() || !body.trim()}
-        >
-          {testing && <Loader2 className="animate-spin" data-icon="inline-start" />}
-          {testing ? "Envoi du test..." : "M\u2019envoyer un test"}
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={busy || testing}>
+          Fermer
         </Button>
-
-        <div className="flex gap-2">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={busy || testing}>
-            Fermer
-          </Button>
-          <Button
-            type="submit"
-            disabled={busy || testing || (channel === "EMAIL" && !accountId) || !subject.trim() || !body.trim() || (kind === "INVITATION" && !body.includes("{{lien}}"))}
-          >
-            {busy ? (
-              <>
-                <Loader2 className="animate-spin" data-icon="inline-start" />
-                Envoi en cours...
-              </>
-            ) : (
-              <>
-                <Send data-icon="inline-start" />
-                Lancer l&apos;envoi
-              </>
-            )}
-          </Button>
-        </div>
+        <Button type="button" onClick={() => void doSend(false)} disabled={testing || blocked || missingLink} loading={busy} className="h-auto min-h-8 py-1.5 whitespace-normal pointer-coarse:min-h-11">
+          <Send data-icon="inline-start" />
+          {busy ? "Envoi en cours..." : `Envoyer par ${channelLabel} (${counts.button})`}
+        </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0">
+      <h3 className="type-card-title flex items-center gap-2">
+        <span aria-hidden className="flex size-6 items-center justify-center rounded-full bg-muted text-xs tabular-nums">
+          {n}
+        </span>
+        {title}
+      </h3>
+      {children}
+    </section>
   );
 }

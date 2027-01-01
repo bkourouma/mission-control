@@ -1,8 +1,9 @@
 "use client";
 
 import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { ChevronDown, ChevronUp, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ import {
   type KeywordFilter,
   type SerpFeatureMode,
 } from "@/lib/seo/keywords-research/types";
+import { INDICATOR_HELP } from "./explorer-logic";
 import {
   EMPTY_FILTER,
   EMPTY_FORM,
@@ -75,7 +77,6 @@ function NumberField({
         onChange={(e) => onChange(field, e.target.value)}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
-        className="pointer-coarse:h-10"
       />
       {error ? (
         <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-destructive">
@@ -95,10 +96,12 @@ function RangeGroup({
   hintMin,
   hintMax,
   note,
+  help,
   form,
   errors,
   onChange,
 }: {
+  help?: string;
   uid: string;
   legend: string;
   minField: NumericField;
@@ -111,8 +114,11 @@ function RangeGroup({
   onChange: (field: NumericField, value: string) => void;
 }) {
   return (
-    <fieldset className="min-w-0">
-      <legend className="mb-1.5 text-sm font-medium">{legend}</legend>
+    <fieldset className="relative min-w-0">
+      <legend className="mb-1.5 text-sm font-medium">
+        {legend}
+        {help && <InfoTip label={legend} text={help} className="ml-1 align-middle" />}
+      </legend>
       <div className="grid grid-cols-2 gap-2">
         <NumberField uid={uid} field={minField} label="Minimum" hint={hintMin} form={form} errors={errors} onChange={onChange} />
         <NumberField uid={uid} field={maxField} label="Maximum" hint={hintMax} form={form} errors={errors} onChange={onChange} />
@@ -180,7 +186,6 @@ function WordsField({
         }}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
-        className="pointer-coarse:h-10"
       />
       <p id={`${id}-help`} className="mt-1 text-xs text-muted-foreground">
         Entrée ou virgule pour ajouter · {words.length} sur {MAX_FILTER_WORDS}
@@ -199,7 +204,7 @@ function WordsField({
                 type="button"
                 onClick={() => onRemove(field, word)}
                 aria-label={`Retirer le mot « ${word} »`}
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-8"
+                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-2 pointer-coarse:size-11"
               >
                 <X className="size-3" aria-hidden="true" />
               </button>
@@ -246,41 +251,33 @@ export function IdeasFiltersView(props: IdeasFiltersViewProps) {
 
   return (
     <section aria-label="Filtres des idées" className={cn("rounded-xl border border-border bg-card", className)}>
-      <div className="flex items-center justify-between gap-2 p-3 lg:hidden">
-        <button
-          type="button"
-          onClick={props.onToggleOpen}
-          aria-expanded={open}
-          aria-controls={panelId}
-          className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:h-10"
-        >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+        <Button type="button" variant="outline" onClick={props.onToggleOpen} aria-expanded={open} aria-controls={panelId}>
+          <SlidersHorizontal aria-hidden />
           Filtres ({activeCount})
-          {open ? <ChevronUp className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
-        </button>
+          {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+        </Button>
+        <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">
+          {activeCount === 0 ? "Aucun actif : volume, difficulté, intention, coût ou mots." : activeCount === 1 ? "1 actif" : `${activeCount} actifs`}
+        </p>
+        {open || activeCount > 0 ? (
+          <Button type="button" variant="ghost" size="sm" onClick={props.onReset} disabled={activeCount === 0 && !hasErrors}>
+            Réinitialiser
+          </Button>
+        ) : null}
       </div>
 
       <form
         id={panelId}
         onSubmit={handleSubmit}
         noValidate
-        className={cn("space-y-4 p-3 pt-0 lg:block lg:p-4", open ? "block" : "hidden")}
+        className={cn("space-y-4 border-t border-border p-3 lg:p-4", open ? "block" : "hidden")}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">
-            Filtres{" "}
-            <span role="status" className="font-normal text-muted-foreground">
-              {activeCount === 0 ? "· aucun actif" : activeCount === 1 ? "· 1 actif" : `· ${activeCount} actifs`}
-            </span>
-          </h3>
-          <Button type="button" variant="ghost" size="sm" onClick={props.onReset} disabled={activeCount === 0 && !hasErrors}>
-            Réinitialiser
-          </Button>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <RangeGroup
             uid={uid}
             legend="Volume mensuel"
+            help={INDICATOR_HELP.volume}
             minField="volumeMin"
             maxField="volumeMax"
             hintMin="Ex. 100"
@@ -292,6 +289,7 @@ export function IdeasFiltersView(props: IdeasFiltersViewProps) {
           <RangeGroup
             uid={uid}
             legend="Difficulté (0 à 100)"
+            help={INDICATOR_HELP.difficulty}
             minField="difficultyMin"
             maxField="difficultyMax"
             hintMin="0"
@@ -304,6 +302,7 @@ export function IdeasFiltersView(props: IdeasFiltersViewProps) {
           <RangeGroup
             uid={uid}
             legend="Coût par clic (en $)"
+            help={INDICATOR_HELP.cpc}
             minField="cpcMin"
             maxField="cpcMax"
             hintMin="Ex. 0,50"
@@ -325,8 +324,11 @@ export function IdeasFiltersView(props: IdeasFiltersViewProps) {
           />
         </div>
 
-        <fieldset className="min-w-0">
-          <legend className="mb-1.5 text-sm font-medium">Intention de recherche</legend>
+        <fieldset className="relative min-w-0">
+          <legend className="mb-1.5 text-sm font-medium">
+            Intention de recherche
+            <InfoTip label="Intention de recherche" text={INDICATOR_HELP.intent} className="ml-1 align-middle" />
+          </legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {INTENT_ORDER.map((intent) => {
               const id = `${uid}-intent-${intent}`;
@@ -351,7 +353,7 @@ export function IdeasFiltersView(props: IdeasFiltersViewProps) {
           ) : null}
         </fieldset>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <WordsField
             uid={uid}
             field="include"
@@ -444,7 +446,8 @@ export function IdeasFilters({ value, onChange, className }: { value: KeywordFil
   const [form, setForm] = useState<IdeasFilterForm>(() => filterToForm(value));
   const [drafts, setDrafts] = useState<Drafts>(EMPTY_DRAFTS);
   const [errors, setErrors] = useState<IdeasFilterErrors>({});
-  const [open, setOpen] = useState(false);
+  // Replié par défaut ; ouvert d'emblée si un filtre est déjà appliqué à l'arrivée.
+  const [open, setOpen] = useState(() => countActiveFilters(value) > 0);
   const [seen, setSeen] = useState(() => filterSignature(value));
 
   // Resynchronisation quand le filtre change depuis l'extérieur (ajustement pendant le rendu, sans effet).

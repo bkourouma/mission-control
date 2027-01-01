@@ -71,3 +71,12 @@ describe("même requête suivie dans deux lieux : lieu visible, exporté et cher
     expect(rowSuspectText({ checked: true })).toBeNull();
   });
 });
+
+describe("export CSV : intitulés et ordre figés", () => {
+  it("en-tête du fichier", () => {
+    const columns = buildColumns([{ domain: "concurrent.test", name: null }], () => undefined, "mobile", "2026-11-18T10:00:00.000Z");
+    expect(toCsv(columns, []).trim()).toBe(
+      "Mot-clé;Lieu;Position;Dernier relevé;Autre appareil;Variation;concurrent.test;Volume;Trafic estimé;Difficulté;Intention;CPC;Éléments SERP;Étiquettes;Page classée",
+    );
+  });
+});

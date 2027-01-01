@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Alert } from "@/components/ui/alert";
+import { buttonVariants } from "@/components/ui/button";
 import { RecalcWatcher } from "@/components/seo/audit/recalc-watcher";
 import { NoAuditState, PurgedAuditState } from "@/components/seo/audit/empty-states";
 import { loadProblems } from "@/components/seo/audit/problems/problems-data";
@@ -18,12 +21,20 @@ export default async function SeoAuditProblemsPage({ params, searchParams }: Pag
   if (loaded.kind === "not-found") notFound();
   if (loaded.kind === "failed") {
     return (
-      <p role="alert" className="rounded-xl border border-urgent/40 bg-urgent/5 p-4 text-sm">
-        {MSG_LOAD_FAILED}
-      </p>
+      <Alert variant="error">{MSG_LOAD_FAILED}</Alert>
     );
   }
-  if (loaded.kind === "no-audit") return <NoAuditState />;
+  if (loaded.kind === "no-audit") {
+    return (
+      <NoAuditState
+        action={
+          <Link href={`/seo/${encodeURIComponent(siteId)}/audit`} className={buttonVariants({ variant: "outline" })}>
+            Aller à la vue d&apos;ensemble pour lancer un audit
+          </Link>
+        }
+      />
+    );
+  }
   if (loaded.kind === "purged") return <PurgedAuditState />;
   if (loaded.kind === "unavailable") {
     return (

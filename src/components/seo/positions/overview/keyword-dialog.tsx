@@ -1,11 +1,14 @@
 "use client";
 
+import { elementActions } from "@/components/element-actions";
+import { useElementBusy, useElementSheet, useMounted } from "@/components/use-element-actions";
 import { Loader2, Trash2 } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { PlacesChange, PositionValue, FeatureChips } from "@/components/seo/rank/cells";
 import { pageLabel } from "@/components/seo/rank/url-text";
 import { formatCount } from "@/components/seo/ui/format";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -82,15 +85,19 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
   const pageErrorId = useId();
   const cityId = useId();
   const cityHelpId = useId();
-  const { busy, run } = useKeywordRunner();
+  const { busy, run, confirmed } = useKeywordRunner();
+  const key = `keyword:${row.keywordId}`;
+  const removing = useElementBusy(key);
+  useElementSheet(key, onClose);
+  const mounted = useMounted();
   const [tags, setTags] = useState(row.tags.join(", "));
   const [page, setPage] = useState(row.targetPage ?? "");
   const [city, setCity] = useState("");
   const [cityTouched, setCityTouched] = useState(false);
   /** Lieu propre du mot-clé quand il diffère du lieu du site (libellé), null sinon ; `loading` tant que le serveur n'a pas répondu. */
   const [place, setPlace] = useState<{ state: "loading" } | { state: "error"; message: string } | { state: "ready"; label: string | null }>({ state: "loading" });
-  const [confirming, setConfirming] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -128,12 +135,13 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
       () => patchKeyword(siteId, row.keywordId, { tags: normalizeTags(tags), page: normalizedPage, ...(cityTouched ? { city: cityName } : {}) }),
       "Mot-clé mis à jour",
     );
-    if (ok) onClose();
+    // Fiche déjà fermée : ne pas fermer celle qui a pu être ouverte depuis.
+    if (ok && mounted.current) onClose();
   }
 
   async function remove() {
-    const ok = await run("delete", () => deleteKeyword(siteId, row.keywordId), "Mot-clé retiré");
-    if (ok) onClose();
+    await confirmed("delete", () => elementActions.run(key, () => deleteKeyword(siteId, row.keywordId)), "Mot-clé retiré");
+    elementActions.leave(key); // ferme la fiche de ce mot-clé seulement si elle est affichée
   }
 
   return (
@@ -195,76 +203,84 @@ function Body({ row, device, asOf, siteId, competitors, readOnly, onClose, ongle
           {readOnly ? (
             <p className="text-xs text-muted-foreground">Ce site est archivé : aucune modification n&apos;est possible.</p>
           ) : (
-            <form
-              className="space-y-3 border-t border-border pt-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save();
-              }}
-            >
-              <div className="space-y-1">
-                <label htmlFor={tagsId} className="text-xs text-muted-foreground">
-                  Étiquettes (séparées par des virgules)
-                </label>
-                <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} className="pointer-coarse:h-10" />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor={pageId} className="text-xs text-muted-foreground">
-                  Page cible (facultative)
-                </label>
-                <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" aria-invalid={formError ? true : undefined} aria-describedby={formError ? pageErrorId : undefined} className="pointer-coarse:h-10" />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor={cityId} className="text-xs text-muted-foreground">
-                  Ville (facultatif)
-                </label>
-                <Input
-                  id={cityId}
-                  value={city}
-                  onChange={(e) => {
-                    setCity(e.target.value);
-                    setCityTouched(true);
-                  }}
-                  maxLength={MAX_CITY_LENGTH + 20}
-                  placeholder="Abidjan"
-                  disabled={place.state === "loading"}
-                  aria-describedby={cityHelpId}
-                  className="pointer-coarse:h-10"
-                />
-                <p id={cityHelpId} className="text-xs text-muted-foreground">
-                  {place.state === "loading"
-                    ? "Chargement du lieu suivi…"
-                    : place.state === "error"
-                      ? `Le lieu actuel n'a pas pu être lu (${place.message}). Laissez le champ intact pour le conserver.`
-                      : "Position suivie dans cette ville du pays du site. Videz le champ pour suivre dans tout le pays."}
-                </p>
-              </div>
-              {formError ? (
-                <p id={pageErrorId} role="alert" className="text-xs text-urgent">
-                  {formError}
-                </p>
-              ) : null}
-              <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={busy !== null}>
-                  {busy === "save" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null} Enregistrer
-                </Button>
-                {confirming ? (
-                  <>
-                    <Button type="button" variant="destructive" disabled={busy !== null} onClick={() => void remove()}>
-                      {busy === "delete" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />} Confirmer le retrait
-                    </Button>
-                    <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => setConfirming(false)}>
-                      Annuler
-                    </Button>
-                  </>
-                ) : (
-                  <Button type="button" variant="ghost" className="ml-auto" disabled={busy !== null} onClick={() => setConfirming(true)}>
+            <>
+              <form
+                className="space-y-3 border-t border-border pt-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void save();
+                }}
+              >
+                <div className="space-y-1">
+                  <label htmlFor={tagsId} className="text-xs text-muted-foreground">
+                    Étiquettes (séparées par des virgules)
+                  </label>
+                  <Input id={tagsId} value={tags} onChange={(e) => setTags(e.target.value)} className="pointer-coarse:h-10" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor={pageId} className="text-xs text-muted-foreground">
+                    Page cible (facultative)
+                  </label>
+                  <Input id={pageId} value={page} onChange={(e) => setPage(e.target.value)} placeholder="/ma-page ou https://…" aria-invalid={formError ? true : undefined} aria-describedby={formError ? pageErrorId : undefined} className="pointer-coarse:h-10" />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor={cityId} className="text-xs text-muted-foreground">
+                    Ville (facultatif)
+                  </label>
+                  <Input
+                    id={cityId}
+                    value={city}
+                    onChange={(e) => {
+                      setCity(e.target.value);
+                      setCityTouched(true);
+                    }}
+                    maxLength={MAX_CITY_LENGTH + 20}
+                    placeholder="Abidjan"
+                    disabled={place.state === "loading"}
+                    aria-describedby={cityHelpId}
+                    className="pointer-coarse:h-10"
+                  />
+                  <p id={cityHelpId} className="text-xs text-muted-foreground">
+                    {place.state === "loading"
+                      ? "Chargement du lieu suivi…"
+                      : place.state === "error"
+                        ? `Le lieu actuel n'a pas pu être lu (${place.message}). Laissez le champ intact pour le conserver.`
+                        : "Position suivie dans cette ville du pays du site. Videz le champ pour suivre dans tout le pays."}
+                  </p>
+                </div>
+                {formError ? (
+                  <p id={pageErrorId} role="alert" className="text-xs text-urgent">
+                    {formError}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" disabled={busy !== null}>
+                    {busy === "save" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null} Enregistrer
+                  </Button>
+                  <Button type="button" variant="ghost" className="ml-auto" aria-haspopup="dialog" disabled={busy !== null} onClick={() => setConfirmingRemoval(true)}>
                     <Trash2 data-icon="inline-start" /> Retirer ce mot-clé
                   </Button>
+                </div>
+              </form>
+              {/* Hors du <form> : les événements du dialogue remonteraient jusqu'à lui par le portail. */}
+              <ConfirmDialog
+                destructive
+                open={confirmingRemoval}
+                onOpenChange={setConfirmingRemoval}
+                title="Retirer ce mot-clé ?"
+                description={`« ${row.query} » ne sera plus suivi ni relevé chaque semaine.`}
+                confirmLabel="Retirer le mot-clé"
+                errorMessage={(err) => `Le retrait du mot-clé a échoué. ${keywordsErrorMessage(err)}`}
+                confirmDisabled={removing}
+                onConfirm={remove}
+              >
+                {removing && (
+                  <p role="status" className="type-caption text-muted-foreground">
+                    Le retrait de ce mot-clé est en cours.
+                  </p>
                 )}
-              </div>
-              {confirming ? <p className="text-xs text-muted-foreground">Le mot-clé ne sera plus suivi ni relevé chaque semaine.</p> : null}
-            </form>
+              </ConfirmDialog>
+            </>
           )}
         </TabsContent>
         <TabsContent value="top10">

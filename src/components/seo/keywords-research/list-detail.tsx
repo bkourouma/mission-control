@@ -1,14 +1,20 @@
 "use client";
 
-import { Download, Pencil, PenLine, Search, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
+import { Download, Ellipsis, Pencil, PenLine, Search, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
 import Link from "next/link";
 import { Fragment, useEffect, useId, useState } from "react";
+import { toast } from "sonner";
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { MAX_NOTE_LENGTH, type HandoffTarget, type KeywordListItemDto } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import type { KeywordHandoffResult, KeywordListDetail, KeywordsApi, KeywordsScreenContext } from "./api-types";
@@ -29,7 +35,6 @@ import {
   replaceItem,
   validateNote,
   withoutItem,
-  type ListColumn,
   type ListExportFormat,
 } from "./lists-logic";
 import { isInternalHref } from "./strategy-logic";
@@ -37,7 +42,12 @@ import { TagEditor } from "./tag-editor";
 
 type LoadState = { kind: "loading" } | { kind: "ready"; detail: KeywordListDetail } | { kind: "error"; error: unknown };
 
-const mobileClass = (column: ListColumn) => (column.hideOnMobile ? "hidden md:table-cell" : undefined);
+/** Les aides « i » des en-têtes (z-10) ne doivent pas ressortir par-dessus la colonne d'action figée. */
+const HEAD_ACTION_ABOVE = "lg:[&_tr>th:last-child:not([colspan])]:z-20";
+/** Entre 768 et 1023 px le tableau défile encore : le bouton de ligne reste collé à droite (au-delà, `STICKY_ACTION`). */
+const STICKY_ACTION_TABLET =
+  "md:max-lg:[&_tr>:last-child:not([colspan])]:sticky md:max-lg:[&_tr>:last-child:not([colspan])]:right-0 md:max-lg:[&_tr>:last-child:not([colspan])]:z-1 md:max-lg:[&_tr>:last-child:not([colspan])]:shadow-[inset_1px_0_0_var(--border)] md:max-lg:[&_tr>th:last-child]:z-20 md:max-lg:[&_tr>th:last-child]:bg-card md:max-lg:[&_tr>td:last-child:not([colspan])]:bg-inherit";
+
 
 const LIST_HELP: Record<string, "volume" | "difficulty" | "intent" | "cpc"> = { volume: "volume", difficulty: "difficulty", intent: "intent", cpc: "cpc" };
 
@@ -82,7 +92,6 @@ function ItemEditor({
           aria-describedby={noteError ? `${uid}-note-error` : undefined}
           placeholder="Ex. : à traiter en premier"
           onChange={(e) => setNote(e.target.value)}
-          className="pointer-coarse:h-10"
         />
         <p className="text-xs text-muted-foreground tabular-nums">
           {note.length} / {MAX_NOTE_LENGTH}
@@ -134,7 +143,7 @@ export function ListDetail({
   const [reloadKey, setReloadKey] = useState(0);
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<KeywordListItemDto | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [itemError, setItemError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<ListExportFormat | null>(null);
@@ -171,6 +180,7 @@ export function ListDetail({
       const updated = await api.updateItem(listId, item.id, input);
       setItems((items) => replaceItem(items, updated));
       setEditingId(null);
+      toast.success("Mot-clé mis à jour");
     } catch (error) {
       if (!isAbortError(error)) setItemError(describeListError(error).message);
     } finally {
@@ -178,19 +188,13 @@ export function ListDetail({
     }
   }
 
+  // Un échec est relancé : la confirmation reste ouverte et affiche le message.
   async function removeItem(item: KeywordListItemDto) {
-    setBusyId(item.id);
     setItemError(null);
-    try {
-      await api.removeItem(listId, item.id);
-      setItems((items) => withoutItem(items, item.id));
-      setRemovingId(null);
-      onChanged?.();
-    } catch (error) {
-      if (!isAbortError(error)) setItemError(describeListError(error).message);
-    } finally {
-      setBusyId(null);
-    }
+    await api.removeItem(listId, item.id);
+    setItems((items) => withoutItem(items, item.id));
+    onChanged?.();
+    toast.success(`« ${item.keyword} » retiré de la liste`);
   }
 
   async function exportList(format: ListExportFormat, listName: string) {
@@ -319,7 +323,7 @@ export function ListDetail({
             value={query}
             placeholder="Filtrer par mot-clé, étiquette ou note"
             onChange={(e) => setQuery(e.target.value)}
-            className="pl-8 pointer-coarse:h-10"
+            className="pl-8"
           />
         </div>
       )}
@@ -329,172 +333,135 @@ export function ListDetail({
           Cette liste est vide. Ajoutez-y des mots-clés depuis l’écran Idées : sélectionnez des lignes, puis « Ajouter à une liste ».
         </p>
       ) : (
-        <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-          <table className="w-full border-collapse text-sm">
-            <caption className="sr-only">{`Mots-clés de la liste ${list.name}, avec les chiffres figés à la date de leur ajout`}</caption>
-            <thead className="bg-card shadow-[0_1px_0_var(--border)]">
-              <tr>
-                {LIST_COLUMNS.map((column) => (
-                  <th
-                    key={column.key}
-                    scope="col"
-                    className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap text-muted-foreground", column.numeric ? "text-right" : "text-left", mobileClass(column))}
-                  >
-                    {column.label}
-                    {column.key in LIST_HELP && (
-                      <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} className="ml-1 align-middle" />
-                    )}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {visible.length === 0 && (
-                <tr className="border-t border-border">
-                  <td colSpan={LIST_COLUMNS.length} className="px-3 py-8 text-center text-sm text-muted-foreground">
-                    {hasFilter ? `Aucun mot-clé ne correspond à « ${query.trim()} ».` : "Cette liste est vide. Ajoutez des mots-clés depuis les Idées ou l’Explorateur."}
-                  </td>
-                </tr>
-              )}
-              {visible.map((item) => {
-                const busy = busyId === item.id;
-                return (
-                  <Fragment key={item.id}>
-                  <tr className="border-t border-border align-top">
-                    <td className="min-w-0 px-3 py-2">
-                      <span className="break-words font-medium">{item.keyword}</span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground md:hidden">{figuresDateLabel(item)}</span>
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatVolume(item.data?.volume ?? null)}</td>
-                    <td className="px-3 py-2">
-                      <DifficultyBadge value={item.data?.difficulty ?? null} />
-                    </td>
-                    <td className="hidden px-3 py-2 md:table-cell">
-                      <IntentBadge intent={item.data?.intent ?? null} />
-                    </td>
-                    <td className="hidden px-3 py-2 text-right tabular-nums md:table-cell">{formatCpcUsd(item.data?.cpc ?? null)}</td>
-                    <td className="hidden px-3 py-2 text-xs whitespace-nowrap text-muted-foreground md:table-cell">{figuresDateLabel(item)}</td>
-                    <td className="hidden min-w-0 px-3 py-2 md:table-cell">
-                      {item.tags.length > 0 && (
-                        <ul aria-label="Étiquettes" className="flex flex-wrap gap-1">
-                          {item.tags.map((tag) => (
-                            <li key={tag} className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs">
-                              {tag}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {item.note && <p className="mt-1 max-w-56 break-words text-xs text-muted-foreground">{item.note}</p>}
-                      {item.tags.length === 0 && !item.note && <span className="text-muted-foreground">—</span>}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Modifier les étiquettes et la note de ${item.keyword}`}
-                          title="Modifier"
-                          disabled={busy}
-                          onClick={() => {
-                            setEditingId(item.id);
-                            setRemovingId(null);
-                            setItemError(null);
-                          }}
-                        >
-                          <Pencil aria-hidden />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Suivre les positions de ${item.keyword}`}
-                          title="Suivre les positions"
-                          disabled={busy}
-                          onClick={() => void sendItem(item, "tracking")}
-                        >
-                          <TrendingUp aria-hidden />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Rédiger un contenu pour ${item.keyword}`}
-                          title="Rédiger un contenu"
-                          disabled={busy}
-                          onClick={() => void sendItem(item, "writing")}
-                        >
-                          <PenLine aria-hidden />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Ajouter ${item.keyword} au blog du superviseur`}
-                          title="Ajouter au blog (Superviseur)"
-                          disabled={busy}
-                          onClick={() => void sendItem(item, "supervisor_blog")}
-                        >
-                          <Sparkles aria-hidden />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Retirer ${item.keyword} de la liste`}
-                          title="Retirer de la liste"
-                          disabled={busy}
-                          onClick={() => {
-                            setRemovingId(item.id);
-                            setEditingId(null);
-                            setItemError(null);
-                          }}
-                        >
-                          <Trash2 aria-hidden />
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                  {editingId === item.id && (
-                    <tr className="border-t border-border bg-muted/20">
-                      <td colSpan={LIST_COLUMNS.length} className="px-3 py-3">
-                        <ItemEditor
-                          item={item}
-                          saving={busy}
-                          error={itemError}
-                          onSave={(input) => void saveItem(item, input)}
-                          onCancel={() => {
-                            setEditingId(null);
-                            setItemError(null);
-                          }}
-                        />
-                      </td>
-                    </tr>
-                  )}
-                  {removingId === item.id && (
-                    <tr className="border-t border-border bg-muted/20">
-                      <td colSpan={LIST_COLUMNS.length} className="px-3 py-3">
-                        <div role="group" aria-label={`Confirmer le retrait de ${item.keyword}`} className="flex flex-wrap items-center gap-3">
-                          <p className="min-w-0 text-sm">Retirer « {item.keyword} » de la liste ? Il reste dans le suivi des positions s’il y figure.</p>
-                          <div className="flex gap-2">
-                            <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void removeItem(item)}>
-                              {busy ? "Retrait…" : "Retirer"}
-                            </Button>
-                            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setRemovingId(null)}>
-                              Annuler
-                            </Button>
+        <>
+          {/* Sur téléphone les en-têtes sont masqués (cartes) : les aides des indicateurs sont reprises ici. */}
+          <ul aria-label="Aide sur les indicateurs" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground md:hidden">
+            {LIST_COLUMNS.filter((column) => column.key in LIST_HELP).map((column) => (
+              <li key={column.key} className="flex items-center gap-1">
+                {column.label}
+                <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} />
+              </li>
+            ))}
+          </ul>
+          <Table mobileCards stickyFirstColumn scrollLabel={`Mots-clés de la liste ${list.name}`} className={cn(STICKY_ACTION, STICKY_ACTION_TABLET, HEAD_ACTION_ABOVE)}>
+              <TableCaption className="sr-only">{`Mots-clés de la liste ${list.name}, avec les chiffres figés à la date de leur ajout`}</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  {LIST_COLUMNS.map((column) => (
+                    <TableHead key={column.key} numeric={column.numeric} className="px-2">
+                      {column.label}
+                      {column.key in LIST_HELP && <InfoTip label={column.label} text={INDICATOR_HELP[LIST_HELP[column.key]]} className="ml-1 align-middle max-md:hidden" />}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={LIST_COLUMNS.length} className="py-8 text-center text-muted-foreground">
+                      {hasFilter ? `Aucun mot-clé ne correspond à « ${query.trim()} ».` : "Cette liste est vide. Ajoutez des mots-clés depuis les Idées ou l’Explorateur."}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {visible.map((item) => {
+                  const busy = busyId === item.id;
+                  const startEdit = () => {
+                    setEditingId(item.id);
+                    setItemError(null);
+                  };
+                  const askRemove = () => {
+                    setRemoving(item);
+                    setEditingId(null);
+                    setItemError(null);
+                  };
+                  const actions = [
+                    { label: "Modifier les étiquettes et la note", Icon: Pencil, run: startEdit },
+                    { label: "Suivre les positions", Icon: TrendingUp, run: () => void sendItem(item, "tracking") },
+                    { label: "Rédiger un contenu", Icon: PenLine, run: () => void sendItem(item, "writing") },
+                    { label: "Ajouter au blog (Superviseur)", Icon: Sparkles, run: () => void sendItem(item, "supervisor_blog") },
+                    { label: "Retirer de la liste", Icon: Trash2, run: askRemove },
+                  ];
+                  return (
+                    <Fragment key={item.id}>
+                      <TableRow>
+                        <TableCell className="min-w-0 px-2 lg:min-w-44">
+                          <span className="break-words font-medium">{item.keyword}</span>
+                        </TableCell>
+                        <TableCell numeric label="Volume" className="px-2">{formatVolume(item.data?.volume ?? null)}</TableCell>
+                        <TableCell label="Difficulté" className="px-2">
+                          <DifficultyBadge value={item.data?.difficulty ?? null} />
+                        </TableCell>
+                        <TableCell label="Intention" className="px-2">
+                          <IntentBadge intent={item.data?.intent ?? null} />
+                        </TableCell>
+                        <TableCell numeric label="CPC" className="px-2">{formatCpcUsd(item.data?.cpc ?? null)}</TableCell>
+                        <TableCell label="Date des chiffres" className="px-2 text-xs whitespace-nowrap text-muted-foreground">{figuresDateLabel(item)}</TableCell>
+                        <TableCell label="Étiquettes et note" className="min-w-0 px-2">
+                          {item.tags.length > 0 && (
+                            <ul aria-label="Étiquettes" className="flex flex-wrap gap-1">
+                              {item.tags.map((tag) => (
+                                <li key={tag}>
+                                  <Badge variant="secondary">{tag}</Badge>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {item.note && <p className="mt-1 max-w-56 break-words text-xs text-muted-foreground">{item.note}</p>}
+                          {item.tags.length === 0 && !item.note && <span className="text-muted-foreground">—</span>}
+                        </TableCell>
+                        <TableCell className="px-2 max-md:justify-end!">
+                          <div className="flex justify-end">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon" disabled={busy} aria-label={`Actions pour ${item.keyword}`} />}>
+                                <Ellipsis aria-hidden />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-64">
+                                {actions.map(({ label, Icon, run }) => (
+                                  <DropdownMenuItem key={label} onClick={run} className="pointer-coarse:min-h-11">
+                                    <Icon aria-hidden />
+                                    {label}
+                                  </DropdownMenuItem>
+                                ))}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
                           </div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                        </TableCell>
+                      </TableRow>
+                      {editingId === item.id && (
+                        <TableRow>
+                          <TableCell colSpan={LIST_COLUMNS.length}>
+                            <ItemEditor
+                              item={item}
+                              saving={busy}
+                              error={itemError}
+                              onSave={(input) => void saveItem(item, input)}
+                              onCancel={() => {
+                                setEditingId(null);
+                                setItemError(null);
+                              }}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </TableBody>
+          </Table>
+        </>
       )}
+      <ConfirmDialog
+        destructive
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open) setRemoving(null);
+        }}
+        title="Retirer ce mot-clé de la liste ?"
+        description={removing ? `Retirer « ${removing.keyword} » de la liste ? Il reste dans le suivi des positions s’il y figure.` : ""}
+        confirmLabel="Retirer"
+        errorMessage={(error) => describeListError(error).message}
+        onConfirm={() => (removing ? removeItem(removing) : undefined)}
+      />
       <p className="text-xs text-muted-foreground">Les chiffres sont ceux relevés à l’ajout du mot-clé à la liste (date indiquée), pas des chiffres du jour.</p>
     </section>
   );

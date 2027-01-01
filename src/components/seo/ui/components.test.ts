@@ -51,7 +51,7 @@ describe("Sparkline", () => {
   it("couleur par défaut issue de la palette du kit et variables posées sur le SVG", () => {
     const html = renderToStaticMarkup(createElement(Sparkline, { values: [1, 2, 3] }));
     expect(html).toContain("var(--seo-chart-1)");
-    expect(html).toContain("--seo-chart-1:oklch");
+    expect(html).toContain("--seo-chart-1:var(--chart-1)");
   });
 });
 

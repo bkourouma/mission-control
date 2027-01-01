@@ -4,7 +4,7 @@ import { Copy, ExternalLink, Loader2, Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { SectionHeader } from "@/components/seo/ui/section-header";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -103,7 +103,7 @@ export function OptimizeResult({
       <p className="flex flex-wrap items-center gap-2 text-sm">
         <Link
           href={editorHref(context.siteId, document.id)}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className={buttonVariants({ variant: "outline" })}
         >
           <ExternalLink className="size-4" aria-hidden />
           Ouvrir le document dans l&apos;éditeur
@@ -189,12 +189,13 @@ export function OptimizeScreen({ context, api: apiProp, computeScores: scoresPro
   return (
     <div className="min-w-0 max-w-full space-y-6">
       <SectionHeader
+        as="h2"
         title="Optimiser une page"
         description="Lecture d'une page déjà publiée de votre site, puis corrections proposées pour mieux la positionner dans Google."
       />
       {api.demo && <DemoBanner what="L'analyse ci-dessous est simulée : aucune page n'est lue et aucun coût n'est appliqué." />}
 
-      <form onSubmit={(event) => void analyze(event)} noValidate aria-busy={running || undefined} className="min-w-0 space-y-4 rounded-lg border border-border bg-card p-4">
+      <form onSubmit={(event) => void analyze(event)} noValidate aria-busy={running || undefined} className="w-full min-w-0 max-w-3xl space-y-4 rounded-xl border border-border bg-card p-4">
         <div className="space-y-1.5">
           <Label htmlFor={`${ids}-url`}>Adresse de la page</Label>
           <Input
@@ -209,7 +210,7 @@ export function OptimizeScreen({ context, api: apiProp, computeScores: scoresPro
             aria-invalid={errors.url ? true : undefined}
             aria-describedby={`${ids}-url-help${errors.url ? ` ${ids}-url-error` : ""}`}
             onChange={(event) => setUrl(event.target.value)}
-            className="pointer-coarse:h-10"
+
           />
           <p id={`${ids}-url-help`} className="text-xs text-muted-foreground">
             {expectedDomainNote(context.siteDomain)}
@@ -220,7 +221,7 @@ export function OptimizeScreen({ context, api: apiProp, computeScores: scoresPro
             </p>
           )}
           {warning && (
-            <p role="status" className="text-sm text-amber-500">
+            <p role="status" className="text-sm text-warning">
               <span aria-hidden>! </span>
               {warning}
             </p>
@@ -238,7 +239,7 @@ export function OptimizeScreen({ context, api: apiProp, computeScores: scoresPro
             aria-invalid={errors.keyword ? true : undefined}
             aria-describedby={`${ids}-keyword-help${errors.keyword ? ` ${ids}-keyword-error` : ""}`}
             onChange={(event) => setKeyword(event.target.value)}
-            className="pointer-coarse:h-10"
+
           />
           <p id={`${ids}-keyword-help`} className="text-xs text-muted-foreground">
             Conseillé : les corrections sont plus précises quand on sait quelle recherche la page vise.
@@ -255,12 +256,12 @@ export function OptimizeScreen({ context, api: apiProp, computeScores: scoresPro
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" aria-disabled={running || undefined} className={cn("pointer-coarse:h-10 aria-disabled:cursor-not-allowed aria-disabled:opacity-50")}>
+          <Button type="submit" aria-disabled={running || undefined} className={cn("aria-disabled:cursor-not-allowed aria-disabled:opacity-50")}>
             {running ? <Loader2 aria-hidden className="animate-spin" data-icon="inline-start" /> : <Search aria-hidden data-icon="inline-start" />}
             Analyser la page
           </Button>
           {running && (
-            <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={cancel}>
+            <Button type="button" variant="outline" onClick={cancel}>
               Annuler
             </Button>
           )}

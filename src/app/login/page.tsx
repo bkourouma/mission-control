@@ -14,7 +14,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const sp = await searchParams;
   const next = safeNext(Array.isArray(sp.next) ? sp.next[0] : sp.next);
   return (
-    <AuthCard title="Mission Control" subtitle="Connecte-toi pour accéder à ton tableau de bord.">
+    <AuthCard title="Mission Control" subtitle="Connectez-vous pour accéder à votre tableau de bord.">
       <LoginForm next={next} />
     </AuthCard>
   );

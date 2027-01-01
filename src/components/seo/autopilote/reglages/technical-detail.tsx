@@ -1,4 +1,4 @@
-/** Petit bloc repliable « Détail technique » : seul endroit où le nom exact d'un réglage du serveur peut apparaître. */
+/** Petit bloc repliable « Détail technique » : précision destinée à la personne qui installe l'application. */
 export function TechnicalDetail({ text }: { text: string | null | undefined }) {
   if (!text) return null;
   return (

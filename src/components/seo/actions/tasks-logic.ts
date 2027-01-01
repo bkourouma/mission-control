@@ -178,23 +178,12 @@ export function statusActions(status: TaskStatus): StatusAction[] {
 // Présentation
 // ─────────────────────────────────────────────────────────────
 
-/** Teintes lisibles en thème sombre ; le libellé du type est toujours écrit à côté. */
-export const TASK_TYPE_STYLES: Record<TaskType, string> = {
-  strategy: "border-violet-500/30 bg-violet-500/15 text-violet-300",
-  content: "border-sky-500/30 bg-sky-500/15 text-sky-300",
-  semantic: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
-  technical: "border-amber-500/30 bg-amber-500/15 text-amber-300",
-  ux: "border-pink-500/30 bg-pink-500/15 text-pink-300",
-  serp_features: "border-cyan-500/30 bg-cyan-500/15 text-cyan-300",
-  links: "border-indigo-500/30 bg-indigo-500/15 text-indigo-300",
-  other: "border-slate-500/30 bg-slate-500/15 text-slate-300",
-};
-
-export const TASK_PRIORITY_CLASSES: Record<TaskPriority, string> = {
-  URGENT: "font-semibold text-urgent",
-  HIGH: "font-medium text-amber-300",
-  NORMAL: "text-foreground",
-  LOW: "text-muted-foreground",
+/** Variante de `Badge` par priorité ; le mot (et une icône) accompagne toujours la couleur. */
+export const TASK_PRIORITY_VARIANTS: Record<TaskPriority, "urgent" | "warning" | "secondary" | "outline"> = {
+  URGENT: "urgent",
+  HIGH: "warning",
+  NORMAL: "secondary",
+  LOW: "outline",
 };
 
 // ─────────────────────────────────────────────────────────────

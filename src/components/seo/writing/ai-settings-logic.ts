@@ -43,7 +43,7 @@ export function levelLabel(level: AiSpendLevel): string {
 
 /** Classes de la barre selon le niveau (jetons du thème sombre). */
 export function levelBarClass(level: AiSpendLevel): string {
-  return level === "reached" ? "bg-destructive" : level === "warning" ? "bg-amber-500" : "bg-primary";
+  return level === "reached" ? "bg-destructive" : level === "warning" ? "bg-warning" : "bg-primary";
 }
 
 /** Classes de la pastille selon le niveau. */
@@ -51,7 +51,7 @@ export function levelBadgeClass(level: AiSpendLevel): string {
   return level === "reached"
     ? "border-destructive/50 text-destructive"
     : level === "warning"
-      ? "border-amber-500/50 text-amber-500"
+      ? "border-warning/50 text-warning"
       : "border-border text-muted-foreground";
 }
 

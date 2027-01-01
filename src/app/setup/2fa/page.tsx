@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default function Setup2faPage() {
   return (
-    <AuthCard title="Protège ton accès" subtitle="Dernière étape : un code à 6 chiffres en plus du mot de passe.">
+    <AuthCard title="Protégez votre accès" subtitle="Dernière étape : un code à 6 chiffres en plus du mot de passe.">
       <Setup2fa />
     </AuthCard>
   );

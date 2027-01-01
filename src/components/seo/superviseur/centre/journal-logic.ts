@@ -14,6 +14,7 @@ import {
   type CentreStatutExecution,
 } from "@/lib/seo/superviseur/centre/types";
 import { echecNonRelancable } from "@/lib/seo/superviseur/centre/types";
+import { messageLisible, texteSansReglage } from "../messages-lisibles";
 
 export const LIMITE_INITIALE = 50;
 export const LIMITE_MAX = 200;
@@ -245,13 +246,14 @@ const USD_COURT = new Intl.NumberFormat("fr-FR", { style: "currency", currency: 
 export function messageResultatRelance(r: CentreLancementResultat | undefined, siteNom: string): MessageRelance {
   if (!r) return { ton: "erreur", titre: "Réponse inattendue du serveur", detail: "Aucun résultat reçu. Vérifiez le journal puis réessayez." };
   const action = libelleActionJournal(r.actionId);
-  if (r.ok) return { ton: "succes", titre: `Relance lancée pour « ${action} » sur ${siteNom}`, detail: r.message };
+  if (r.ok) return { ton: "succes", titre: `Relance lancée pour « ${action} » sur ${siteNom}`, detail: r.message && texteSansReglage(r.message) };
+  const detail = r.message && messageLisible(r.message);
   switch (r.code) {
     case "DEVIS_REQUIS":
       return {
         ton: "erreur",
         titre: "Un devis est nécessaire avant de relancer",
-        detail: r.message ?? "Cette action payante doit d'abord être chiffrée depuis l'onglet Pilotage.",
+        detail: detail ?? "Cette action payante doit d'abord être chiffrée depuis l'onglet Pilotage.",
         versPilotage: true,
       };
     case "PLAFOND": {
@@ -259,15 +261,15 @@ export function messageResultatRelance(r: CentreLancementResultat | undefined, s
       return {
         ton: "erreur",
         titre: cout != null ? `Le coût estimé (${USD_COURT.format(cout)}) dépasse votre plafond` : "Le coût estimé dépasse votre plafond",
-        detail: r.message ?? "Relevez le plafond puis relancez.",
+        detail: detail ?? "Relevez le plafond puis relancez.",
       };
     }
     case "DEJA_EN_COURS":
-      return { ton: "erreur", titre: "Cette action est déjà en cours sur ce site", detail: r.message };
+      return { ton: "erreur", titre: "Cette action est déjà en cours sur ce site", detail };
     case "INDISPONIBLE":
-      return { ton: "erreur", titre: "Action indisponible pour ce site", detail: r.message };
+      return { ton: "erreur", titre: "Action indisponible pour ce site", detail };
     default:
-      return { ton: "erreur", titre: "La relance a échoué", detail: r.message };
+      return { ton: "erreur", titre: "La relance a échoué", detail };
   }
 }
 

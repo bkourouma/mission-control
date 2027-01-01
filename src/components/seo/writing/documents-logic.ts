@@ -103,7 +103,7 @@ export interface StatusBadgeInfo {
 const STATUS_BADGES: Record<WritingDocStatus, { tone: StatusTone; symbol: string; className: string }> = {
   GENERATING: { tone: "info", symbol: "…", className: "border-info/40 bg-info/10 text-info" },
   DRAFT: { tone: "neutral", symbol: "○", className: "border-border bg-muted text-muted-foreground" },
-  IN_REVIEW: { tone: "warning", symbol: "◐", className: "border-amber-500/40 bg-amber-500/10 text-amber-500" },
+  IN_REVIEW: { tone: "warning", symbol: "◐", className: "border-warning/40 bg-warning/10 text-warning" },
   VALIDATED: { tone: "ok", symbol: "✓", className: "border-ok/40 bg-ok/10 text-ok" },
 };
 

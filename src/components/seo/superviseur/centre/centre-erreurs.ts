@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/api-client";
+import { messageLisible } from "../messages-lisibles";
 
 export const TEXTE_RESEAU = "Le serveur ne répond pas. Vérifiez votre connexion.";
 
@@ -7,7 +8,7 @@ export const TEXTE_RESEAU = "Le serveur ne répond pas. Vérifiez votre connexio
  * réseau (`TypeError` du navigateur, en anglais), sinon le texte de repli. Un message d'une autre erreur n'est jamais repris.
  */
 export function messageErreur(err: unknown, repli = "Une erreur est survenue. Réessayez."): string {
-  if (err instanceof ApiError) return err.message || repli;
+  if (err instanceof ApiError) return err.message ? messageLisible(err.message) : repli;
   if (err instanceof TypeError) return TEXTE_RESEAU;
   return repli;
 }

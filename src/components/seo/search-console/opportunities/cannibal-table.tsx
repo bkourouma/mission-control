@@ -1,10 +1,12 @@
 "use client";
 
+import { STICKY_ACTION } from "@/components/seo/search-console/sticky-action";
 import { Download } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { csvBlob, toCsv, type LogicColumn } from "@/components/seo/ui/data-table-logic";
 import { DataTable, type DataColumn } from "@/components/seo/ui/data-table";
+import { TableSortRow } from "../table-sort-row";
 import { formatCount, formatPercent, formatPosition } from "@/components/seo/ui/format";
 import type { CannibalRow } from "@/lib/seo/gsc-opportunities";
 import { cannibalCsvLines, cannibalEmptyText, reasonLabel, type CannibalCsvLine } from "./logic";
@@ -82,19 +84,23 @@ export function CannibalTable({ siteId, rows }: { siteId: string; rows: Cannibal
     [siteId],
   );
   return (
-    <DataTable
-      columns={columns}
-      rows={rows}
-      getRowId={(r) => r.query}
-      defaultSort={{ key: "impressions", direction: "desc" }}
-      searchable={{ placeholder: "Rechercher une requête…", keys: ["query"] }}
-      caption="Requêtes disputées par plusieurs pages"
-      emptyLabel={cannibalEmptyText()}
-      toolbar={
-        <Button type="button" variant="outline" size="sm" onClick={() => exportCsv(rows)} disabled={rows.length === 0} className="ml-auto pointer-coarse:h-10">
-          <Download aria-hidden /> Exporter en CSV
-        </Button>
-      }
-    />
+    <TableSortRow>
+      <DataTable
+        stickyFirstColumn
+          className={STICKY_ACTION}
+        columns={columns}
+        rows={rows}
+        getRowId={(r) => r.query}
+        defaultSort={{ key: "impressions", direction: "desc" }}
+        searchable={{ placeholder: "Rechercher une requête…", keys: ["query"] }}
+        caption="Requêtes disputées par plusieurs pages"
+        emptyLabel={cannibalEmptyText()}
+        toolbar={
+          <Button type="button" variant="outline" size="sm" onClick={() => exportCsv(rows)} disabled={rows.length === 0} className="ml-auto">
+            <Download aria-hidden /> Exporter en CSV
+          </Button>
+        }
+      />
+    </TableSortRow>
   );
 }

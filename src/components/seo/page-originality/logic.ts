@@ -5,6 +5,7 @@
 import type { OriginalityLevel } from "@/lib/seo/originality/types";
 import { SCORE_THRESHOLDS } from "@/lib/seo/originality/types";
 import type { PageOriginalityItem, PageOriginalityScan, PageScanStatus } from "@/lib/seo/page-originality/types";
+import { plainMessage } from "@/components/seo/ai-visibility/masked-message";
 
 export const POLL_INTERVAL_MS = 2000;
 
@@ -28,7 +29,7 @@ export const ORIGIN_LABELS: Record<PageOriginalityScan["origin"], string> = {
 
 const LEVEL_CLASSES: Record<OriginalityLevel, string> = {
   good: "border-ok/40 bg-ok/10 text-ok",
-  watch: "border-amber-500/40 bg-amber-500/10 text-amber-500",
+  watch: "border-warning/40 bg-warning/10 text-warning",
   low: "border-destructive/40 bg-destructive/10 text-destructive",
 };
 
@@ -215,7 +216,11 @@ export function duplicateHref(siteId: string, d: { kind: "PAGE" | "DOCUMENT"; ur
 /** Message affiché pour une analyse échouée ou annulée (null sinon). */
 export function scanStatusMessage(scan: Pick<PageOriginalityScan, "status" | "error"> | null): string | null {
   if (!scan) return null;
-  if (scan.status === "FAILED") return scan.error ? `L'analyse a échoué : ${scan.error}` : "L'analyse a échoué.";
+  if (scan.status === "FAILED") {
+    const reason = plainMessage(scan.error);
+    if (!reason) return "L'analyse a échoué.";
+    return reason.startsWith("L'analyse a échoué") ? reason : `L'analyse a échoué : ${reason}`;
+  }
   if (scan.status === "CANCELED") return "L'analyse a été annulée. Les pages déjà notées sont conservées ci-dessous.";
   return null;
 }

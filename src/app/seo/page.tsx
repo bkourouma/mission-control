@@ -1,18 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { FolderCog, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { ProjectsBoard } from "@/components/seo/dashboard";
+import { ProjectsMenu } from "@/components/seo/sites/projects-menu";
 import { SupervisorBanner } from "@/components/seo/superviseur/supervisor-banner";
 import { UmamiImportButton } from "@/components/seo/sites";
 import { SpendSummarySection } from "@/components/seo/spend/spend-summary-section";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { buttonVariants } from "@/components/ui/button";
+import { PageShell } from "@/components/ui/page-shell";
+import { Skeleton } from "@/components/ui/skeleton";
 import { loadProjectsDashboard } from "@/lib/seo/dashboard";
 import { countByStatus } from "@/lib/seo/superviseur/store";
 import type { RecommendationStatus } from "@/lib/seo/superviseur/types";
 import type { ProjectsDashboard } from "@/lib/seo/dashboard-types";
-import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Projets" };
 // Les données changent à chaque collecte : jamais de mise en cache de la page.
@@ -33,35 +35,35 @@ export default async function SeoProjetsPage() {
     console.error("[seo] bandeau du superviseur : compteurs illisibles", error);
     return null;
   });
+  const hasSites = dashboard.activeCount + dashboard.archivedCount > 0;
 
   return (
-    <div className="space-y-6 p-4 md:p-6">
+    <PageShell size="wide">
       <SectionHeader
         title="Projets"
         description={describe(dashboard)}
         actions={
-          <>
-            <Link href="/seo/operations" className={cn(buttonVariants({ variant: "outline" }), "h-8 pointer-coarse:h-10")}>
-              Opérations SEO
-            </Link>
-            <Link href="/seo/dossiers" className={cn(buttonVariants({ variant: "ghost" }), "h-8 pointer-coarse:h-10")}>
-              <FolderCog aria-hidden />
-              Gérer les dossiers
-            </Link>
-            <UmamiImportButton className="pointer-coarse:h-10" />
-            <Link href="/seo/nouveau" className={cn(buttonVariants({ variant: "default" }), "h-8 pointer-coarse:h-10")}>
-              <Plus aria-hidden />
-              Nouveau site
-            </Link>
-          </>
+          hasSites ? (
+            <>
+              <ProjectsMenu />
+              <UmamiImportButton />
+              <Link href="/seo/nouveau" className={buttonVariants({ variant: "default" })}>
+                <Plus aria-hidden />
+                Nouveau site
+              </Link>
+            </>
+          ) : (
+            // Aucun site : l'accueil ci-dessous propose déjà l'import et la création.
+            <ProjectsMenu />
+          )
         }
       />
       <SupervisorBanner counts={supervisorCounts} />
       {/* Résumé de la dépense DataForSEO : chargé à part, une erreur de lecture n'affecte pas la page. */}
-      <Suspense fallback={<div aria-hidden className="h-[4.25rem] animate-pulse rounded-xl border border-border bg-muted/30" />}>
+      <Suspense fallback={<Skeleton className="h-[4.25rem] rounded-xl" />}>
         <SpendSummarySection />
       </Suspense>
       <ProjectsBoard dashboard={dashboard} />
-    </div>
+    </PageShell>
   );
 }

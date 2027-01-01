@@ -45,7 +45,7 @@ export function HistoryList({
                   disabled={loadingId !== null}
                   aria-label={`Voir l'analyse du ${formatDateTime(scan.startedAt)}`}
                   onClick={() => onView(scan.id)}
-                  className="min-h-11 min-w-16"
+                  className="min-w-16"
                 >
                   {loadingId === scan.id ? "Chargement…" : "Voir"}
                 </Button>

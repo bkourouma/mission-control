@@ -14,7 +14,7 @@ export interface CostLine {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
-export const NOT_CONFIGURED_COST_LINE = "DataForSEO n'est pas configuré : l'ajout ne lance aucun relevé payant pour l'instant.";
+export const NOT_CONFIGURED_COST_LINE = "Le service de relevé de positions n'est pas encore relié : l'ajout ne lance aucun relevé payant pour l'instant.";
 export const NOTHING_NEW_COST_LINE = "Aucun nouveau mot-clé à suivre : l'ajout ne lance aucun relevé.";
 
 /**

@@ -14,7 +14,7 @@ import type { CompetitorHistory } from "@/lib/seo/competitors-history";
 import { competitorsSettingsHref, domainViewHref } from "./empty-logic";
 import { firstReadingText, HISTORY_ESTIMATE_NOTE, HISTORY_METRICS, latestValue, metricSeries, metricSummary, type HistoryMetric } from "./history-logic";
 
-const linkClass = "inline-flex min-h-6 items-center font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10";
+const linkClass = "inline-flex min-h-6 items-center font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11";
 
 function MetricValue({ history, metric }: { history: DomainHistory; metric: HistoryMetric }) {
   const last = latestValue(history, metric.key);

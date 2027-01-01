@@ -1,13 +1,12 @@
 import { formatScore } from "@/components/seo/audit/health-gauge-logic";
 import { HEALTH_BAND_TEXT, SEVERITY_TEXT } from "@/components/seo/audit/tones";
-import { KpiCard } from "@/components/seo/ui/kpi-card";
+import { DeltaBadge } from "@/components/seo/ui/delta-badge";
 import { formatCount, pointsUnit } from "@/components/seo/ui/format";
 import { HEALTH_BAND_LABELS } from "@/lib/seo/audit/types";
 import type { OverviewLinks } from "@/lib/seo/dashboard-overview";
 import type { HealthBlock as HealthBlockData } from "@/lib/seo/dashboard-types";
-import { cn } from "@/lib/utils";
 import { HEALTH_NO_SCORE_TEXT, HealthBlock, bandLabelWithWarnings, healthNotes, optimizationLabel } from "./health-block";
-import { OverviewPanel } from "./overview-panel";
+import { OverviewMetric, OverviewPanel } from "./overview-panel";
 
 /**
  * Panneau « Santé du site » de la vue d'ensemble : score du dernier audit réussi et compteurs de problèmes.
@@ -26,22 +25,29 @@ export function OverviewHealth({ block, links }: { block: HealthBlockData | null
           <p className="text-xs text-muted-foreground">{healthNotes(block)}</p>
           {optimisation && <p className="text-sm font-medium tabular-nums">{optimisation}</p>}
           <div className="grid grid-cols-2 gap-3">
-            <KpiCard
+            <OverviewMetric
               label="Score de santé"
+              help="Note sur 100 de l'état technique du site au dernier audit. Plus haut = mieux."
               value={formatScore(block.score)}
-              change={block.change}
-              deltaMode="absolute"
-              deltaAbsolute={block.change}
-              deltaUnit={pointsUnit(block.change)}
-              deltaDecimals={block.change !== null && Number.isInteger(block.change) ? 0 : 1}
-              comparisonLabel="vs audit préc."
-              hint={block.band ? bandLabelWithWarnings(HEALTH_BAND_LABELS[block.band], block.warnings) : HEALTH_NO_SCORE_TEXT}
-              className={cn(block.band && HEALTH_BAND_TEXT[block.band])}
-            />
-            <KpiCard label="Erreurs" value={formatCount(block.errors)} hint="occurrences" className={SEVERITY_TEXT.ERROR} />
-            <KpiCard label="Avertissements" value={formatCount(block.warnings)} hint="occurrences" className={SEVERITY_TEXT.WARNING} />
-            <KpiCard label="Remarques" value={formatCount(block.notices)} hint="occurrences" className={SEVERITY_TEXT.NOTICE} />
+              valueClassName={block.band ? HEALTH_BAND_TEXT[block.band] : undefined}
+            >
+              <p className="type-caption flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground">
+                <DeltaBadge change={block.change} mode="absolute" absolute={block.change} unit={pointsUnit(block.change)} decimals={block.change !== null && Number.isInteger(block.change) ? 0 : 1} />
+                <span>vs audit préc.</span>
+              </p>
+              <p className="type-caption text-muted-foreground">{block.band ? bandLabelWithWarnings(HEALTH_BAND_LABELS[block.band], block.warnings) : HEALTH_NO_SCORE_TEXT}</p>
+            </OverviewMetric>
+            <OverviewMetric label="Erreurs" help="Problèmes graves, à corriger en premier." value={formatCount(block.errors)} valueClassName={SEVERITY_TEXT.ERROR}>
+              <p className="type-caption text-muted-foreground">occurrences</p>
+            </OverviewMetric>
+            <OverviewMetric label="Avertissements" help="Points à améliorer, moins urgents que les erreurs." value={formatCount(block.warnings)} valueClassName={SEVERITY_TEXT.WARNING}>
+              <p className="type-caption text-muted-foreground">occurrences</p>
+            </OverviewMetric>
+            <OverviewMetric label="Remarques" help="Conseils facultatifs pour peaufiner le site." value={formatCount(block.notices)} valueClassName={SEVERITY_TEXT.NOTICE}>
+              <p className="type-caption text-muted-foreground">occurrences</p>
+            </OverviewMetric>
           </div>
+          {block.errors > 0 && <p className="type-caption text-muted-foreground">À faire : ouvrez « Voir l&apos;audit » et corrigez d&apos;abord les erreurs.</p>}
           {block.running && (
             <p role="status" className="text-sm font-medium">
               Un nouvel audit est en cours…
@@ -49,7 +55,7 @@ export function OverviewHealth({ block, links }: { block: HealthBlockData | null
           )}
         </div>
       ) : (
-        <HealthBlock block={block} href={links.audit} />
+        <HealthBlock block={block} />
       )}
     </OverviewPanel>
   );

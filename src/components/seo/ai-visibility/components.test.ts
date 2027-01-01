@@ -23,7 +23,7 @@ const o = demoOverview();
 describe("VisibilityScreen", () => {
   it("avec un aperçu initial : toutes les sections, sans chargement", () => {
     const h = html(createElement(VisibilityScreen, { siteId: "s", initialOverview: o, api }));
-    for (const text of ["Visibilité IA", "Relevé de visibilité", "Score global", "Évolution du score", "Réponses par invite et par modèle", "Part de voix", "Invites", "Exporter en CSV", "peuvent être inexactes"]) {
+    for (const text of ["Visibilité IA", "Relevé de visibilité", "Score global", "Évolution du score", "Réponses par question et par modèle", "Part de voix", "Questions", "Exporter en CSV", "peuvent être inexactes"]) {
       expect(h).toContain(text);
     }
     // L'écran principal n'est pas en chargement ; seuls les panneaux autonomes (planification, AI Overviews, visites IA),
@@ -102,7 +102,7 @@ describe("MatrixTable", () => {
     expect(h).toContain("Désactivée");
   });
   it("aucune ligne : message", () => {
-    expect(html(createElement(MatrixTable, { rows: [], models: o.models, onOpen: () => undefined }))).toContain("Aucune invite pour le moment");
+    expect(html(createElement(MatrixTable, { rows: [], models: o.models, onOpen: () => undefined }))).toContain("Aucune question pour le moment");
   });
 });
 
@@ -174,7 +174,7 @@ describe("PromptsPanel", () => {
     expect(h).toContain("8/50");
     expect(h).toContain("Désactivée");
     expect(h).toContain("Importer depuis les mots-clés suivis");
-    expect(h).toContain("Supprimer l&#x27;invite");
+    expect(h).toContain("Supprimer la question");
     expect(h).toMatch(/<label[^>]*for="[^"]+-new"/);
   });
   it("limite atteinte : ajout et import désactivés avec explication", () => {
@@ -187,7 +187,7 @@ describe("PromptsPanel", () => {
   it("site archivé : lecture seule", () => {
     const h = html(createElement(PromptsPanel, { ...props, prompts: o.prompts, archived: true }));
     expect(h).toContain("archivé");
-    expect(h).not.toContain("Ajouter une invite");
+    expect(h).not.toContain("Ajouter une question");
   });
 });
 
@@ -315,16 +315,16 @@ describe("CitedDomains", () => {
 });
 
 describe("PromptSuggestions et profil", () => {
-  it("bouton « Proposer des invites » et rappel qu'rien n'est ajouté sans accord", () => {
+  it("bouton « Proposer des questions » et rappel qu'rien n'est ajouté sans accord", () => {
     const h = html(createElement(PromptSuggestions, { api, onAdded: () => undefined }));
-    expect(h).toContain("Proposer des invites");
+    expect(h).toContain("Proposer des questions");
     expect(h).toContain("Rien n&#x27;est ajouté sans votre accord");
   });
   it("panneau des invites : champ de profil facultatif et profil affiché", () => {
     const h = html(createElement(PromptsPanel, { maxPrompts: 50, api, onChange: () => undefined, prompts: o.prompts }));
     expect(h).toContain("Profil de l&#x27;internaute (facultatif)");
     expect(h).toContain("un responsable de PME à Abidjan");
-    expect(h).toContain("Proposer des invites");
+    expect(h).toContain("Proposer des questions");
   });
 });
 

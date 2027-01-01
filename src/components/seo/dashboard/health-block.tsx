@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TriangleAlert } from "lucide-react";
 import { formatScore } from "@/components/seo/audit/health-gauge-logic";
 import { HEALTH_BAND_TEXT } from "@/components/seo/audit/tones";
 import { DeltaBadge } from "@/components/seo/ui/delta-badge";
@@ -7,9 +8,9 @@ import { HEALTH_BAND_LABELS } from "@/lib/seo/audit/types";
 import type { HealthBlock as HealthBlockData } from "@/lib/seo/dashboard-types";
 import { cn } from "@/lib/utils";
 
-/** Lien d'un bloc : posé AU-DESSUS du lien étiré d'une carte (z-10), cible tactile d'au moins 40 px. */
+/** Lien d'un bloc : posé AU-DESSUS du lien étiré d'une carte (z-10), cible tactile de 44 px au doigt. */
 const HEALTH_LINK =
-  "relative z-10 inline-flex min-h-10 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+  "relative z-10 inline-flex min-h-10 pointer-coarse:min-h-11 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
 
 export type OkHealth = Extract<HealthBlockData, { state: "OK" }>;
 
@@ -116,7 +117,8 @@ export function HealthBlock({ block, href }: { block: HealthBlockData; href?: st
           <p className="text-xs tabular-nums text-muted-foreground">{healthCountsLine(block)}</p>
           <p className="text-xs text-muted-foreground">{healthNotes(block)}</p>
           {block.recentFailureMessage && (
-            <p role="status" className="text-xs font-medium text-amber-600 dark:text-amber-400">
+            <p role="status" className="flex items-start gap-1 text-xs font-medium text-warning">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               Dernière tentative en échec : {block.recentFailureMessage}
             </p>
           )}

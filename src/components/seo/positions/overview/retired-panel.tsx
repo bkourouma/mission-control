@@ -18,7 +18,7 @@ export function RetiredPanel({ siteId, retired, tracked, maxKeywords, readOnly }
   return (
     <section aria-label="Mots-clés retirés du suivi" className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4">
       <details>
-        <summary className="cursor-pointer py-1 text-lg font-semibold tracking-tight pointer-coarse:py-2.5">Mots-clés retirés du suivi ({retired.length})</summary>
+        <summary className="cursor-pointer py-1 text-sm font-medium pointer-coarse:py-2.5">Mots-clés retirés du suivi ({retired.length})</summary>
         <p className="mt-1 max-w-prose text-sm text-muted-foreground">
           {readOnly
             ? "Ce site est archivé : ces mots-clés ne peuvent plus être remis en suivi."
@@ -37,7 +37,7 @@ export function RetiredPanel({ siteId, retired, tracked, maxKeywords, readOnly }
                 <Button
                   size="xs"
                   variant="ghost"
-                  className="pointer-coarse:h-9"
+
                   disabled={full || busy !== null}
                   onClick={() => void run(k.id, () => patchKeyword(siteId, k.id, { status: "TRACKED" }), `${quotedQueryWithPlace(k.query, k.place)} est de nouveau suivi`)}
                   aria-label={`Suivre à nouveau ${quotedQueryWithPlace(k.query, k.place)}`}

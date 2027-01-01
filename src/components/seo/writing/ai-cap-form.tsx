@@ -6,10 +6,12 @@ import { Input } from "@/components/ui/input";
 import type { AiSpendStatus } from "@/lib/seo/ai/types";
 import { saveAiMonthlyCap } from "./ai-settings-api";
 import { CAP_SAVE_FALLBACK_ERROR, capSavedMessage, formatCapField, isCapUnchanged, parseCapInput } from "./ai-settings-logic";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
+import { errorStatus } from "./service-error";
 
 /** Message d'une erreur d'enregistrement : celui du serveur s'il existe, sinon un repli français. */
 function errorMessage(e: unknown): string {
-  return e instanceof Error && e.message.trim() ? e.message : CAP_SAVE_FALLBACK_ERROR;
+  return e instanceof Error && e.message.trim() ? readableMessage("redaction", errorStatus(e), e.message) : CAP_SAVE_FALLBACK_ERROR;
 }
 
 /**
@@ -85,13 +87,13 @@ export function AiCapForm({
             }}
             aria-invalid={error ? true : undefined}
             aria-describedby={messageId}
-            className="w-36 tabular-nums pointer-coarse:h-10"
+            className="w-36 tabular-nums"
           />
           <span aria-hidden className="text-sm text-muted-foreground">
             $ par mois
           </span>
         </div>
-        <Button type="submit" disabled={busy || unchanged} className="pointer-coarse:h-10">
+        <Button type="submit" disabled={busy || unchanged}>
           {busy ? "Enregistrement…" : "Enregistrer"}
         </Button>
       </div>

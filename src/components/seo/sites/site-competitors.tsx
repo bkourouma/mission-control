@@ -77,7 +77,6 @@ export function SiteCompetitors({ siteId, initial }: { siteId: string; initial: 
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                className="pointer-coarse:size-10"
                 disabled={removing === c.id}
                 aria-label={`Retirer le concurrent ${c.domain}`}
                 title="Retirer"

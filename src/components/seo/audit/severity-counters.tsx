@@ -27,16 +27,16 @@ export function SeverityCounters({
   className?: string;
 }) {
   return (
-    <ul className={cn("grid grid-cols-1 gap-3 sm:grid-cols-3", className)} aria-label="Problèmes par niveau">
+    <ul className={cn("grid grid-cols-3 gap-2 sm:gap-3", className)} aria-label="Problèmes par niveau">
       {AUDIT_SEVERITIES.map((severity) => {
         const c = counts[severity];
         const delta = countDelta(c);
         const label = AUDIT_SEVERITY_LABELS[severity];
         const name = c.value > 1 ? `${label}s` : label;
         const interactive = Boolean(hrefFor || onSelect);
-        const stretch = "outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50 pointer-coarse:after:min-h-10";
+        const stretch = "outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring";
         const heading = (
-          <span className={cn("flex items-center gap-1.5 text-sm font-medium", SEVERITY_TEXT[severity])}>
+          <span className={cn("flex flex-wrap items-center gap-1 text-xs font-medium max-sm:flex-col max-sm:items-start max-sm:wrap-anywhere sm:gap-1.5 sm:text-sm", SEVERITY_TEXT[severity])}>
             <SeverityIcon severity={severity} />
             {name}
           </span>
@@ -44,7 +44,7 @@ export function SeverityCounters({
         return (
           <li
             key={severity}
-            className={cn("relative flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-4", interactive && "transition-colors hover:bg-muted/40")}
+            className={cn("relative flex min-w-0 flex-col gap-1.5 rounded-xl border border-border bg-card p-2.5 sm:p-4", interactive && "transition-colors hover:bg-muted/40")}
           >
             {hrefFor ? (
               <Link href={hrefFor(severity)} className={stretch}>
@@ -57,7 +57,7 @@ export function SeverityCounters({
             ) : (
               heading
             )}
-            <p className="text-3xl font-semibold tracking-tight tabular-nums">{formatCount(c.value)}</p>
+            <p className="mt-auto text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">{formatCount(c.value)}</p>
             <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
               <DeltaBadge change={delta} mode="absolute" absolute={delta} decimals={0} invert />
               <span>vs audit préc.</span>

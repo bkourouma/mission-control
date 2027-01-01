@@ -3,7 +3,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * En-tête d'une section ou d'une page SEO : titre, description et zone d'actions.
- * Sur téléphone, les actions passent sous le titre.
+ * Le titre garde une largeur lisible (20 rem, ou toute la ligne sur petit écran) ; quand les actions ne tiennent
+ * plus à côté, elles passent à la ligne suivante au lieu d'écraser le titre.
  */
 export function SectionHeader({
   title,
@@ -20,12 +21,12 @@ export function SectionHeader({
 }) {
   const Heading = as;
   return (
-    <header className={cn("flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4", className)}>
-      <div className="min-w-0">
-        <Heading className={cn("font-semibold tracking-tight text-balance", as === "h1" ? "text-2xl" : "text-lg")}>{title}</Heading>
-        {description && <p className="mt-1 max-w-prose text-sm text-muted-foreground">{description}</p>}
+    <header className={cn("flex flex-wrap items-start justify-between gap-x-4 gap-y-3", className)}>
+      <div className="min-w-0 flex-1 basis-[min(100%,20rem)]">
+        <Heading className={cn("break-words text-balance", as === "h1" ? "type-page-title" : "type-section-title")}>{title}</Heading>
+        {description && <p className="type-body mt-1 max-w-prose text-pretty text-muted-foreground">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }

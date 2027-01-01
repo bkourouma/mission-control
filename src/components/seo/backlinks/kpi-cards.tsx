@@ -41,7 +41,19 @@ export function KpiCards({
   return (
     <section aria-label="Indicateurs du dernier relevé" className="space-y-2">
       <p className="text-xs text-muted-foreground">Dernier relevé : {formatDay(latest.date)}</p>
-      <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <KpiCard
+          label="Sites qui font un lien"
+          value={formatCount(latest.referringDomains)}
+          help="Appelés « domaines référents » : le nombre de sites différents qui font au moins un lien vers le vôtre."
+          {...(hasPrevious ? { change: domainsChange, comparisonLabel: COMPARISON } : {})}
+        />
+        <KpiCard
+          label="Liens entrants"
+          value={formatCount(latest.totalBacklinks)}
+          help="Appelés « backlinks » : tous les liens d'autres sites vers le vôtre, selon DataForSEO."
+          {...(hasPrevious ? { change: linksChange, comparisonLabel: COMPARISON } : {})}
+        />
         <KpiCard
           label={AUTHORITY_LABEL}
           value={authority === null ? "—" : `${authority} / 100`}
@@ -50,26 +62,14 @@ export function KpiCards({
           {...(hasPrevious ? { change: delta, deltaMode: "absolute" as const, deltaAbsolute: delta, deltaUnit: " pts", deltaDecimals: 0, comparisonLabel: COMPARISON } : {})}
         />
         <KpiCard
-          label="Liens entrants"
-          value={formatCount(latest.totalBacklinks)}
-          help="Nombre total de liens externes pointant vers votre domaine, selon DataForSEO."
-          {...(hasPrevious ? { change: linksChange, comparisonLabel: COMPARISON } : {})}
-        />
-        <KpiCard
-          label="Domaines référents"
-          value={formatCount(latest.referringDomains)}
-          help="Nombre de sites différents qui font au moins un lien vers votre domaine."
-          {...(hasPrevious ? { change: domainsChange, comparisonLabel: COMPARISON } : {})}
-        />
-        <KpiCard
-          label="Dofollow / Nofollow"
-          value={share === null ? "—" : `${formatShare(share)} / ${formatShare(noShare)}`}
-          help="Un lien dofollow transmet de l'autorité ; un lien nofollow demande aux moteurs de ne pas la transmettre."
-          hint={share === null ? undefined : `${formatCount(latest.dofollow)} dofollow, ${formatCount(latest.nofollow)} nofollow`}
+          label="Liens qui comptent (dofollow)"
+          value={formatShare(share)}
+          help="Un lien « dofollow » transmet de l'autorité à votre site ; un lien « nofollow » demande aux moteurs de ne pas la transmettre."
+          hint={share === null ? undefined : `${formatCount(latest.dofollow)} dofollow, ${formatCount(latest.nofollow)} nofollow (${formatShare(noShare)})`}
         />
       </div>
       {distributions !== undefined && (
-        <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <KpiCard
             label="Score de spam moyen des liens"
             value={formatSpamScore(distributions?.spamScore ?? null, true)}

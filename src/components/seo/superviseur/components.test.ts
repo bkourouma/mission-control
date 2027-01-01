@@ -33,7 +33,7 @@ const header = (props: Partial<Parameters<typeof PassHeader>[0]> = {}) =>
 describe("PassHeader", () => {
   it("dernier passage : heure relative, résumé et déclencheur", () => {
     const h = header();
-    expect(h).toContain("Superviseur SEO");
+    expect(h).toContain("Analyse de vos sites");
     expect(h).toContain("Tout relancer");
     expect(h).toContain("il y a 2 h");
     expect(h).toContain("4 sites inspectés, 7 nouvelles recommandations, aucune erreur");
@@ -166,6 +166,7 @@ describe("Création manuelle de tâche de blog (mot-clé)", () => {
   it("PassHeader affiche le bouton « + Ajouter un blog (mot-clé) »", () => {
     const h = header({ onAddBlog: noop });
     expect(h).toContain("+ Ajouter un blog (mot-clé)");
+    expect(h).not.toContain("<h1");
   });
 
   it("parseKeywordsInput découpe par virgule, point-virgule ou retour à la ligne et dédoublonne", () => {

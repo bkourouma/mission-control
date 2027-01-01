@@ -1,19 +1,30 @@
 "use client";
 
-import { Activity, ArrowLeft, Building, Calendar, Clock, Edit2, Flame, Loader2, Mail, Phone, Plus, Tag, Trash2 } from "lucide-react";
+import { elementActions } from "@/components/element-actions";
+import { failureMessage } from "@/components/ui/failure-message";
+import { useElementBusy, useElementSheet } from "@/components/use-element-actions";
+import { Activity, Building, Calendar, Clock, Ellipsis, Flame, Mail, Pencil, Phone, Plus, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { ConfirmDialog } from "@/components/crm/confirm-dialog";
+import { compte } from "@/components/crm/crm-format";
 import { ContactFormDialog } from "@/components/crm/contact-form";
-import { GuestBadge, Page, PageHeader, StatusBadge } from "@/components/crm/parts";
-import { Button } from "@/components/ui/button";
+import { Field, GuestBadge, Page, PageHeader, StatusBadge, plannedDate } from "@/components/crm/parts";
+import { Avatar } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api-client";
+import { api, ApiError } from "@/lib/api-client";
 import {
   ACTIVITY_LABEL,
   MANUAL_ACTIVITY_KINDS,
@@ -22,46 +33,84 @@ import {
 } from "@/lib/crm/core";
 import { useContactDetail, useInvalidateCrm, useProducts } from "@/lib/crm-hooks";
 import { ago, shortDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 export function ContactDetailView({ id }: { id: string }) {
   const router = useRouter();
-  const { data, isPending } = useContactDetail(id);
+  const { data, isPending, isFetching, error, refetch } = useContactDetail(id);
   const products = useProducts();
   const invalidate = useInvalidateCrm();
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [optOutOpen, setOptOutOpen] = useState(false);
+  // Action figée à l'ouverture de la boîte : un rechargement des données ne la fait jamais basculer vers l'inverse.
+  const [optOutNext, setOptOutNext] = useState(true);
   const [activityOpen, setActivityOpen] = useState(false);
   const [actKind, setActKind] = useState<ActivityKindKey>("NOTE");
   const [actSummary, setActSummary] = useState("");
   const [busy, setBusy] = useState(false);
+  const key = `contact:${id}`;
+  const deleting = useElementBusy(key);
+  useElementSheet(key, () => router.push("/crm/contacts"));
 
   if (isPending) {
     return (
       <Page wide>
         <div className="space-y-4" role="status" aria-busy="true" aria-label="Chargement du prospect">
-          <Skeleton className="h-6 w-32" />
+          <Skeleton className="h-4 w-48" />
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-10 rounded-full" />
+            <Skeleton className="h-8 w-56" />
+          </div>
           <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-64 w-full rounded-xl" />
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Skeleton className="h-72 rounded-xl" />
+            <Skeleton className="h-72 rounded-xl lg:col-span-2" />
+          </div>
         </div>
       </Page>
     );
   }
 
   if (!data?.contact) {
+    const gone = !error || (error instanceof ApiError && error.status === 404);
     return (
       <Page wide>
-        <div className="py-12 text-center text-sm text-muted-foreground space-y-3">
-          <p>Ce prospect est introuvable ou a été supprimé.</p>
-          <Link href="/crm/contacts" className="inline-flex items-center justify-center rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10 pointer-coarse:items-center">
-            Retour aux prospects
-          </Link>
-        </div>
+        {gone ? (
+          <>
+            <h1 className="sr-only">Prospect introuvable</h1>
+            <EmptyState
+              bordered
+              icon={<Users />}
+              title="Prospect introuvable"
+              description="Il a peut-être été supprimé, ou le lien est incomplet."
+              action={
+                <Link href="/crm/contacts" className={buttonVariants({ variant: "outline" })}>
+                  Retour aux prospects
+                </Link>
+              }
+            />
+          </>
+        ) : (
+          <ErrorState
+            title="Impossible de charger ce prospect"
+            description={error.message}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+            action={
+              <Link href="/crm/contacts" className={buttonVariants({ variant: "ghost" })}>
+                Retour aux prospects
+              </Link>
+            }
+          />
+        )}
       </Page>
     );
   }
 
   const { contact, activities, participations, messages } = data;
+  const fullName = `${contact.firstName} ${contact.lastName ?? ""}`.trim();
 
   const handleAddActivity = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,281 +132,325 @@ export function ContactDetailView({ id }: { id: string }) {
     }
   };
 
+  // Les deux actions ci-dessous laissent remonter l'erreur : le dialogue de confirmation reste ouvert et l'affiche.
   const handleDelete = async () => {
-    setBusy(true);
-    try {
-      await api(`/api/crm/contacts/${contact.id}`, { method: "DELETE" });
-      toast.success("Prospect supprimé définitivement");
-      invalidate();
-      router.push("/crm/contacts");
-    } catch (err) {
-      toast.error((err as Error).message);
-      setBusy(false);
-    }
+    await elementActions.run(key, () => api(`/api/crm/contacts/${contact.id}`, { method: "DELETE" }));
+    toast.success("Prospect supprimé définitivement");
+    invalidate();
+    elementActions.leave(key); // pas de redirection si l'utilisateur est déjà parti
   };
 
   const handleToggleOptOut = async () => {
-    try {
-      await api(`/api/crm/contacts/${contact.id}`, {
-        method: "PATCH",
-        body: { optOut: !contact.optOutAt },
-      });
-      toast.info(contact.optOutAt ? "Prospect réabonné aux communications" : "Prospect désinscrit des invitations");
-      invalidate();
-    } catch (err) {
-      toast.error((err as Error).message);
-    }
+    await api(`/api/crm/contacts/${contact.id}`, {
+      method: "PATCH",
+      body: { optOut: optOutNext },
+    });
+    toast.success(optOutNext ? "Prospect désinscrit : il ne recevra plus aucun de vos messages d'événement" : "Prospect réabonné : les messages d'événement sont autorisés");
+    invalidate();
+    setOptOutOpen(false); // y compris une boîte rouverte pendant la requête
   };
 
   const interestedProductNames = (products.data?.products ?? [])
     .filter((p) => contact.productIds.includes(p.id))
     .map((p) => p.name);
 
+  const contactLink = "-mx-2 flex min-h-9 items-center gap-2.5 rounded-lg px-2 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11";
+
   return (
     <Page wide>
-      <div className="flex items-center gap-2">
-        <Link href="/crm/contacts" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10">
-          <ArrowLeft className="size-4" /> Tous les prospects
-        </Link>
-      </div>
-
       <PageHeader
-        title={`${contact.firstName} ${contact.lastName ?? ""}`.trim()}
-        subtitle={
-          <div className="flex flex-wrap items-center gap-2 mt-1">
+        breadcrumbs={[{ label: "CRM", href: "/crm" }, { label: "Prospects", href: "/crm/contacts" }, { label: fullName }]}
+        icon={<Avatar name={fullName} size="md" decorative />}
+        title={fullName}
+        description={
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <StatusBadge status={contact.status} />
-            <span className="text-muted-foreground">·</span>
-            <span>Origine : {SOURCE_LABEL[contact.source]}</span>
-            {contact.sourceDetail && <span className="text-muted-foreground">({contact.sourceDetail})</span>}
-            {contact.optOutAt && <span className="text-urgent font-medium">· Désinscrit</span>}
+            <span>
+              Origine : {SOURCE_LABEL[contact.source]}
+              {contact.sourceDetail && ` (${contact.sourceDetail})`}
+            </span>
+            {contact.optOutAt && <Badge variant="urgent">Désinscrit</Badge>}
           </div>
         }
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={() => setActivityOpen(true)} className="pointer-coarse:h-10">
+            <Button onClick={() => setActivityOpen(true)}>
               <Plus data-icon="inline-start" /> Noter une interaction
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} className="pointer-coarse:h-10">
-              <Edit2 data-icon="inline-start" /> Modifier
+            <Button variant="outline" onClick={() => setEditOpen(true)}>
+              <Pencil data-icon="inline-start" /> Modifier
             </Button>
-            <Button variant="ghost" size="icon-sm" onClick={() => setDeleteOpen(true)} title="Supprimer définitivement" aria-label="Supprimer ce prospect définitivement" className="pointer-coarse:size-10">
-              <Trash2 aria-hidden className="size-4 text-destructive" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Plus d'actions" />}>
+                <Ellipsis aria-hidden />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60">
+                <DropdownMenuItem variant="destructive" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 aria-hidden /> Supprimer définitivement
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Colonne gauche : coordonnées, infos & relances */}
-        <div className="space-y-6">
-          <div className="rounded-xl border border-border bg-card p-4 space-y-4">
-            <h2 className="text-sm font-semibold tracking-tight border-b border-border/60 pb-2">Coordonnées</h2>
-            <div className="space-y-2.5 text-sm">
-              <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Mail aria-hidden className="size-4 shrink-0 text-foreground" />
-                <span className="truncate">{contact.email ? <a href={`mailto:${contact.email}`} className="hover:underline focus-visible:outline-2 focus-visible:outline-ring">{contact.email}</a> : "Non renseigné"}</span>
-              </div>
-              <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Phone aria-hidden className="size-4 shrink-0 text-foreground" />
-                <span>{contact.phone ? <a href={`tel:${contact.phone}`} className="hover:underline focus-visible:outline-2 focus-visible:outline-ring">{contact.phone}</a> : "Non renseigné"}</span>
-              </div>
-              <div className="flex items-center gap-2.5 text-muted-foreground">
-                <Building aria-hidden className="size-4 shrink-0 text-foreground" />
-                <span>
-                  {contact.company ? (
-                    <>
-                      <strong className="text-foreground">{contact.company}</strong>
-                      {contact.jobTitle ? ` · ${contact.jobTitle}` : ""}
-                    </>
-                  ) : (
-                    "Entreprise non renseignée"
-                  )}
-                </span>
-              </div>
-              {contact.city && (
-                <div className="text-xs text-muted-foreground pl-6.5">
-                  Localisation : {contact.city} {contact.country ? `, ${contact.country}` : ""}
-                </div>
-              )}
-            </div>
+      <section aria-labelledby="ct-relance" className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-primary/40 bg-primary/5 p-4">
+        <Clock aria-hidden className="size-5 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1 basis-56 break-words">
+          <h2 id="ct-relance" className="type-caption text-muted-foreground">
+            Prochaine relance
+          </h2>
+          {contact.nextAction ? (
+            <p className="type-card-title">
+              {contact.nextAction}
+              {contact.nextActionAt && <span className="font-normal text-muted-foreground"> · échéance : {plannedDate(contact.nextActionAt)}</span>}
+            </p>
+          ) : (
+            <p className="type-body">Aucune relance programmée.</p>
+          )}
+        </div>
+        <Button variant="outline" onClick={() => setEditOpen(true)}>
+          {contact.nextAction ? "Modifier la relance" : "Définir une relance"}
+        </Button>
+      </section>
 
-            {contact.tags.length > 0 && (
-              <div className="pt-2 border-t border-border/60">
-                <p className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1">
-                  <Tag className="size-3" /> Étiquettes :
-                </p>
-                <div className="flex flex-wrap gap-1">
-                  {contact.tags.map((t) => (
-                    <span key={t} className="rounded-md bg-muted px-2 py-0.5 text-xs text-foreground">
-                      #{t}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Score d'engagement */}
-            {contact.score && (
-              <div className="pt-3 border-t border-border/60 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-foreground flex items-center gap-1">
-                    <Flame className={`size-3.5 ${contact.score.tier === "HOT" ? "text-urgent" : "text-high"}`} />
-                    Score d&apos;engagement :
+      <div className="grid items-start gap-4 lg:grid-cols-3">
+        <div className="min-w-0 space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <h2>Coordonnées</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div>
+                {contact.email ? (
+                  <a href={`mailto:${contact.email}`} className={contactLink}>
+                    <Mail aria-hidden className="size-4 shrink-0 text-primary" />
+                    <span className="min-w-0 break-all">{contact.email}</span>
+                  </a>
+                ) : (
+                  <p className="flex min-h-9 items-center gap-2.5 text-muted-foreground">
+                    <Mail aria-hidden className="size-4 shrink-0" /> E-mail non renseigné
+                  </p>
+                )}
+                {contact.phone ? (
+                  <a href={`tel:${contact.phone}`} className={contactLink}>
+                    <Phone aria-hidden className="size-4 shrink-0 text-primary" /> {contact.phone}
+                  </a>
+                ) : (
+                  <p className="flex min-h-9 items-center gap-2.5 text-muted-foreground">
+                    <Phone aria-hidden className="size-4 shrink-0" /> Téléphone non renseigné
+                  </p>
+                )}
+                <p className="flex min-h-9 items-center gap-2.5">
+                  <Building aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 break-words">
+                    {contact.company ? (
+                      <>
+                        <strong>{contact.company}</strong>
+                        {contact.jobTitle ? ` · ${contact.jobTitle}` : ""}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">Entreprise non renseignée</span>
+                    )}
                   </span>
-                  <strong className="text-sm font-bold tabular-nums text-foreground">{contact.score.score}/100</strong>
-                </div>
-                <div className="space-y-0.5">
-                  {contact.score.factors.map((f, i) => (
-                    <div key={i} className="flex justify-between text-[11px] text-muted-foreground">
-                      <span>{f.label}</span>
-                      <span className={f.points > 0 ? "text-ok font-medium" : "text-urgent font-medium"}>
-                        {f.points > 0 ? `+${f.points}` : f.points}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {interestedProductNames.length > 0 && (
-              <div className="pt-2 border-t border-border/60">
-                <p className="text-xs text-muted-foreground mb-1.5">Intéressé par :</p>
-                <div className="flex flex-wrap gap-1">
-                  {interestedProductNames.map((pn) => (
-                    <span key={pn} className="rounded-md bg-primary/10 text-primary px-2 py-0.5 text-xs font-medium">
-                      {pn}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Prochaine relance */}
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
-              <Clock className="size-4 text-primary" /> Prochaine relance
-            </h2>
-            {contact.nextAction ? (
-              <div className="text-sm space-y-1">
-                <p className="font-medium text-foreground">{contact.nextAction}</p>
-                {contact.nextActionAt && (
-                  <p className="text-xs text-muted-foreground">Échéance : {shortDate(contact.nextActionAt)}</p>
+                </p>
+                {contact.city && (
+                  <p className="type-caption pl-6.5 text-muted-foreground">
+                    Localisation : {contact.city}
+                    {contact.country ? `, ${contact.country}` : ""}
+                  </p>
                 )}
               </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">Aucune relance programmée.</p>
-            )}
-            <Button size="sm" variant="outline" className="w-full text-xs pointer-coarse:h-10" onClick={() => setEditOpen(true)}>
-              {contact.nextAction ? "Modifier la relance" : "Définir une relance"}
-            </Button>
-          </div>
 
-          {/* Notes internes */}
+              {contact.tags.length > 0 && (
+                <>
+                  <Separator />
+                  <div>
+                    <p className="type-caption mb-1.5 text-muted-foreground">Étiquettes</p>
+                    <div className="flex flex-wrap gap-1">
+                      {contact.tags.map((t) => (
+                        <Badge key={t} variant="secondary">
+                          #{t}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {contact.score && (
+                <>
+                  <Separator />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Flame aria-hidden className={cn("size-4", contact.score.tier === "HOT" ? "text-urgent" : "text-warning")} />
+                        Score d&apos;engagement
+                      </span>
+                      <strong className="tabular-nums">{contact.score.score}/100</strong>
+                    </div>
+                    <ul>
+                      {contact.score.factors.map((f, i) => (
+                        <li key={i} className="type-caption flex justify-between gap-2 text-muted-foreground">
+                          <span>{f.label}</span>
+                          <span className={cn("font-medium tabular-nums", f.points > 0 ? "text-success" : "text-urgent")}>{f.points > 0 ? `+${f.points}` : f.points}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
+              )}
+
+              {interestedProductNames.length > 0 && (
+                <>
+                  <Separator />
+                  <div>
+                    <p className="type-caption mb-1.5 text-muted-foreground">Intéressé par</p>
+                    <div className="flex flex-wrap gap-1">
+                      {interestedProductNames.map((pn) => (
+                        <Badge key={pn} variant="outline" className="h-auto whitespace-normal">
+                          {pn}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
+
           {contact.notes && (
-            <div className="rounded-xl border border-border bg-card p-4 space-y-2">
-              <h2 className="text-sm font-semibold tracking-tight">Notes & Contexte</h2>
-              <p className="text-xs text-muted-foreground whitespace-pre-wrap leading-relaxed">{contact.notes}</p>
-            </div>
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  <h2>Notes et contexte</h2>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="type-body break-words whitespace-pre-wrap">{contact.notes}</p>
+              </CardContent>
+            </Card>
           )}
 
-          {/* RGPD / Opt-out */}
-          <div className="rounded-xl border border-border/60 p-3 text-xs text-muted-foreground flex items-center justify-between">
-            <span>Statut communication : {contact.optOutAt ? "Désinscrit" : "Autorisé"}</span>
-            <Button size="xs" variant="ghost" onClick={handleToggleOptOut} className="pointer-coarse:h-10" aria-label={contact.optOutAt ? "Réabonner ce prospect aux invitations" : "Désinscrire ce prospect des invitations"}>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3">
+            <span className="type-body text-muted-foreground">Messages d&apos;événement : {contact.optOutAt ? "bloqués" : "autorisés"}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setOptOutNext(!contact.optOutAt);
+                setOptOutOpen(true);
+              }}
+              aria-label={contact.optOutAt ? "Réabonner ce prospect aux messages d'événement" : "Désinscrire ce prospect des messages d'événement"}
+            >
               {contact.optOutAt ? "Réabonner" : "Désinscrire"}
             </Button>
           </div>
         </div>
 
-        {/* Colonne droite : historique des participations aux événements & interactions */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Événements & Invitations */}
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
-              <Calendar className="size-4 text-primary" /> Participations aux événements ({participations.length})
-            </h2>
-
-            {participations.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-4 text-center">
-                Ce prospect n&apos;a encore été invité à aucun événement.
-              </p>
-            ) : (
-              <div className="divide-y divide-border/60">
-                {participations.map((p) => (
-                  <div key={p.guestId} className="py-3 flex items-center justify-between gap-3 text-sm">
-                    <div>
-                      <Link href={`/events/${p.eventId}`} className="font-semibold text-foreground hover:underline">
-                        {p.eventTitle}
+        <div className="min-w-0 space-y-4 lg:col-span-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <h2 className="flex items-center gap-2">
+                  <Calendar aria-hidden className="size-4 text-muted-foreground" /> Participations aux événements ({participations.length})
+                </h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {participations.length === 0 ? (
+                <EmptyState
+                  className="py-4"
+                  title="Aucune invitation pour l'instant"
+                  description="Ce prospect n'a encore été invité à aucun événement."
+                  action={
+                    <Link href="/events" className={buttonVariants({ variant: "outline" })}>
+                      Voir les événements
+                    </Link>
+                  }
+                />
+              ) : (
+                <ul className="divide-y divide-border">
+                  {participations.map((p) => (
+                    <li key={p.guestId}>
+                      <Link href={`/events/${p.eventId}`} className="-mx-2 flex min-h-11 items-center justify-between gap-3 rounded-lg px-2 py-2.5 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50">
+                        <span className="min-w-0 break-words">
+                          <span className="block font-semibold">{p.eventTitle}</span>
+                          <span className="type-caption block text-muted-foreground">
+                            {plannedDate(p.startsAt)} {p.companions > 0 ? `· avec +${compte(p.companions, "accompagnant")}` : ""}
+                          </span>
+                        </span>
+                        <GuestBadge status={p.status} />
                       </Link>
-                      <div className="text-xs text-muted-foreground mt-0.5">
-                        {shortDate(p.startsAt)} {p.companions > 0 ? `· avec +${p.companions} accompagnant(s)` : ""}
-                      </div>
-                    </div>
-                    <GuestBadge status={p.status} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
 
-          {/* Journal des messages / outreach */}
           {messages.length > 0 && (
-            <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-              <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
-                <Mail className="size-4 text-primary" /> E-mails envoyés ({messages.length})
-              </h2>
-              <div className="divide-y divide-border/60 text-xs">
-                {messages.map((m) => (
-                  <div key={m.id} className="py-2.5 flex items-center justify-between gap-2">
-                    <div>
-                      <span className="font-medium text-foreground">{m.subject}</span>
-                      <div className="text-muted-foreground mt-0.5">
-                        {m.eventTitle ? `Événement : ${m.eventTitle}` : "Message direct"}
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  <h2 className="flex items-center gap-2">
+                    <Mail aria-hidden className="size-4 text-muted-foreground" /> E-mails envoyés ({messages.length})
+                  </h2>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ul className="divide-y divide-border">
+                  {messages.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0 break-words">
+                        <span className="font-medium">{m.subject}</span>
+                        <div className="type-caption text-muted-foreground">{m.eventTitle ? `Événement : ${m.eventTitle}` : "Message direct"}</div>
                       </div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <span className={m.status === "FAILED" ? "text-urgent font-medium" : "text-muted-foreground"}>
-                        {m.status === "SENT" ? "Envoyé" : m.status === "SIMULATED" ? "Simulé" : "Échec"}
-                      </span>
-                      <div className="text-[11px] text-muted-foreground">{shortDate(m.sentAt)}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+                      <div className="shrink-0 text-right">
+                        <Badge variant={m.status === "FAILED" ? "urgent" : "secondary"}>{m.status === "SENT" ? "Envoyé" : m.status === "SIMULATED" ? "Simulé" : "Échec"}</Badge>
+                        <div className="type-caption mt-0.5 text-muted-foreground">{shortDate(m.sentAt)}</div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
           )}
 
-          {/* Historique des interactions & activités */}
-          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold tracking-tight flex items-center gap-2">
-                <Activity className="size-4 text-primary" /> Journal d&apos;activité
-              </h2>
-              <Button size="xs" variant="outline" onClick={() => setActivityOpen(true)} className="pointer-coarse:h-10" aria-label="Ajouter une interaction au journal">
-                + Ajouter
-              </Button>
-            </div>
-
-            {activities.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-4 text-center">Aucune interaction consignée.</p>
-            ) : (
-              <div className="space-y-3 text-xs">
-                {activities.map((a) => (
-                  <div key={a.id} className="border-l-2 border-primary/40 pl-3 py-1 space-y-0.5">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="font-semibold text-foreground uppercase tracking-wider text-[10px]">
-                        {ACTIVITY_LABEL[a.kind]}
-                      </span>
-                      <span>{ago(a.createdAt)}</span>
-                    </div>
-                    <p className="text-foreground leading-normal">{a.summary}</p>
-                    {a.eventTitle && <p className="text-muted-foreground italic">Événement : {a.eventTitle}</p>}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                <h2 className="flex items-center gap-2">
+                  <Activity aria-hidden className="size-4 text-muted-foreground" /> Journal d&apos;activité
+                </h2>
+              </CardTitle>
+              <CardAction>
+                <Button size="sm" variant="outline" onClick={() => setActivityOpen(true)} aria-label="Ajouter une interaction au journal">
+                  <Plus data-icon="inline-start" /> Ajouter
+                </Button>
+              </CardAction>
+            </CardHeader>
+            <CardContent>
+              {activities.length === 0 ? (
+                <EmptyState className="py-4" title="Aucune interaction notée" description="Notez vos appels, e-mails et rendez-vous pour garder le fil de la relation." />
+              ) : (
+                <ol className="divide-y divide-border">
+                  {activities.map((a) => (
+                    <li key={a.id} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant="secondary">{ACTIVITY_LABEL[a.kind]}</Badge>
+                        <span className="type-caption text-muted-foreground">{ago(a.createdAt)}</span>
+                      </div>
+                      <p className="type-body break-words whitespace-pre-wrap">{a.summary}</p>
+                      {a.eventTitle && <p className="type-caption text-muted-foreground">Événement : {a.eventTitle}</p>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </CardContent>
+          </Card>
         </div>
       </div>
 
@@ -366,50 +459,60 @@ export function ContactDetailView({ id }: { id: string }) {
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="Supprimer ce prospect ?"
+        description="Toutes les données associées (interactions, participations, historique) seront effacées de Mission Control."
         confirmLabel="Supprimer définitivement"
         destructive
-        busy={busy}
+        errorMessage={failureMessage("La suppression du prospect a échoué.")}
+        confirmDisabled={deleting}
         onConfirm={handleDelete}
       >
-        Toutes les données associées (interactions, participations, historique) seront effacées de Mission Control.
+        {deleting && (
+          <p role="status" className="type-caption text-muted-foreground">
+            La suppression de ce prospect est en cours.
+          </p>
+        )}
       </ConfirmDialog>
+      <ConfirmDialog
+        open={optOutOpen}
+        onOpenChange={setOptOutOpen}
+        title={optOutNext ? "Désinscrire ce prospect ?" : "Réabonner ce prospect ?"}
+        description={
+          optOutNext
+            ? "Ce prospect ne recevra plus aucun de vos messages d'événement."
+            : "Ce prospect pourra de nouveau recevoir vos messages d'événement. À faire seulement s'il vous a donné son accord."
+        }
+        confirmLabel={optOutNext ? "Désinscrire" : "Réabonner"}
+        errorMessage={failureMessage(optOutNext ? "La désinscription du prospect a échoué." : "Le réabonnement du prospect a échoué.")}
+        onConfirm={handleToggleOptOut}
+      />
 
-      {/* Modal d'ajout d'activité */}
       <Dialog open={activityOpen} onOpenChange={setActivityOpen}>
         <DialogContent className="sm:max-w-md">
           <form onSubmit={handleAddActivity} className="space-y-4">
             <DialogHeader>
-              <DialogTitle>Consigner une interaction</DialogTitle>
+              <DialogTitle>Noter une interaction</DialogTitle>
               <DialogDescription>Note, appel téléphonique, e-mail envoyé ou rendez-vous en face-à-face.</DialogDescription>
             </DialogHeader>
 
-            <label htmlFor="act-kind" className="sr-only">Type d&apos;interaction</label>
-            <NativeSelect id="act-kind" value={actKind} onChange={(e) => setActKind(e.target.value as ActivityKindKey)}>
-              {MANUAL_ACTIVITY_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {ACTIVITY_LABEL[k]}
-                </option>
-              ))}
-            </NativeSelect>
+            <Field label="Type d'interaction" htmlFor="act-kind">
+              <NativeSelect id="act-kind" value={actKind} onChange={(e) => setActKind(e.target.value as ActivityKindKey)}>
+                {MANUAL_ACTIVITY_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {ACTIVITY_LABEL[k]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
 
-            <label htmlFor="act-summary" className="sr-only">Résumé de l&apos;échange</label>
-            <Textarea
-              id="act-summary"
-              autoFocus
-              maxLength={2000}
-              placeholder="Résumé de l'échange ou de la décision..."
-              value={actSummary}
-              onChange={(e) => setActSummary(e.target.value)}
-              rows={4}
-              required
-            />
+            <Field label="Résumé de l'échange" htmlFor="act-summary" hint="Ce qui a été dit ou décidé.">
+              <Textarea id="act-summary" autoFocus maxLength={2000} value={actSummary} onChange={(e) => setActSummary(e.target.value)} rows={4} required />
+            </Field>
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setActivityOpen(false)} disabled={busy} className="pointer-coarse:h-10">
+              <Button type="button" variant="outline" onClick={() => setActivityOpen(false)} disabled={busy}>
                 Annuler
               </Button>
-              <Button type="submit" disabled={busy || !actSummary.trim()} className="pointer-coarse:h-10">
-                {busy && <Loader2 className="animate-spin" data-icon="inline-start" />}
+              <Button type="submit" loading={busy} disabled={!actSummary.trim()}>
                 Enregistrer
               </Button>
             </DialogFooter>

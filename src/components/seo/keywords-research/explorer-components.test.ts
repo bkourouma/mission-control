@@ -143,6 +143,12 @@ describe("SearchBar", () => {
     expect(h).toContain("Rechercher");
     expect(h).not.toContain('role="alert"');
   });
+  it("quatre colonnes seulement à partir de « xl », champ « Mot-clé » d'au moins 15rem ; sur sa propre ligne en dessous", () => {
+    const h = html(createElement(SearchBar, { defaultLocationCode: 2250, defaultLanguageCode: "fr", onSubmit: () => undefined }));
+    expect(h).toContain("xl:grid-cols-[minmax(15rem,1fr)_");
+    expect(h).toMatch(/class="[^"]*sm:col-span-3 xl:col-span-1[^"]*"><label[^>]*>Mot-clé/);
+    expect(h).not.toMatch(/\blg:(grid-cols|col-span)/);
+  });
   it("libellé du bouton et zone supplémentaire", () => {
     const h = html(
       createElement(SearchBar, {

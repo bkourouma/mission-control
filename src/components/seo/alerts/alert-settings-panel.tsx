@@ -1,9 +1,14 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Panel } from "@/components/seo/rank/panel";
 import { isAbortError } from "@/components/seo/writing/service-error";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -27,8 +32,6 @@ const LOAD_ERROR = "Les réglages des alertes n'ont pas pu être chargés. Rées
 const EMAIL_LOAD_ERROR = "Les réglages des alertes par e-mail n'ont pas pu être chargés. Réessayez dans un instant.";
 const EMAIL_SAVE_ERROR = "Les réglages des alertes par e-mail n'ont pas pu être enregistrés. Réessayez dans un instant.";
 const SAVE_ERROR = "Les réglages n'ont pas pu être enregistrés. Réessayez dans un instant.";
-
-const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
 /** Un interrupteur avec son libellé, sa description et, dessous, ses éventuels seuils. */
 function SwitchRow({
@@ -93,11 +96,7 @@ function NumberField({ field, value, error, disabled, onChange }: { field: Setti
       <p id={`${id}-h`} className="text-xs text-muted-foreground">
         {meta.hint} {bounds}
       </p>
-      {error && (
-        <p id={`${id}-e`} role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <FieldError id={`${id}-e`}>{error}</FieldError>
     </div>
   );
 }
@@ -107,6 +106,7 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const lock = useActionLock();
   const tagId = useId();
   const diff = useMemo(() => diffSettings(saved, form), [saved, form]);
   const off = !form.enabled;
@@ -118,7 +118,7 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
   };
 
   async function save() {
-    if (!diff.canSave || saving) return;
+    if (!diff.canSave || saving || !lock.acquire()) return;
     setSaving(true);
     setNotice("");
     setError("");
@@ -128,8 +128,9 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
       setForm(settingsToForm(result));
       setNotice("Réglages enregistrés.");
     } catch (e) {
-      if (!isAbortError(e)) setError(messageOf(e, SAVE_ERROR));
+      if (!isAbortError(e)) setError(messageEchec(e, SAVE_ERROR));
     } finally {
+      lock.release();
       setSaving(false);
     }
   }
@@ -159,6 +160,11 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
         void save();
       }}
     >
+      <Alert variant="info" role="none" title="Ce que font ces réglages">
+        Ils choisissent les alertes créées pour ce site. Ces alertes peuvent vous être envoyées par WhatsApp et, si vous l&apos;activez plus bas, par e-mail.
+        Vos changements ne prennent effet qu&apos;après « Enregistrer ».{off ? " Les réglages grisés se modifient quand « Alertes de ce site » est activé." : ""}
+      </Alert>
+
       <Panel title="Activation" description="Choisissez les alertes que ce site peut déclencher. Les valeurs des autres réglages sont conservées quand vous coupez ce bouton.">
         <div className="divide-y divide-border">
           <SwitchRow label="Alertes de ce site" description={form.enabled ? "Les alertes sont actives." : "Les alertes sont coupées : aucune alerte n'est créée ni envoyée pour ce site."} checked={form.enabled} onChange={(v) => set("enabled", v)} />
@@ -185,11 +191,7 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
             <p id={`${tagId}-h`} className="text-sm text-muted-foreground">
               Les mots-clés portant cette étiquette sont les mots-clés prioritaires. À défaut, ce sont les 10 premiers du relevé précédent.
             </p>
-            {diff.errors.priorityTag && (
-              <p id={`${tagId}-e`} role="alert" className="text-sm text-destructive">
-                {diff.errors.priorityTag}
-              </p>
-            )}
+            <FieldError id={`${tagId}-e`}>{diff.errors.priorityTag}</FieldError>
           </div>
         </div>
       </Panel>
@@ -205,11 +207,11 @@ export function AlertSettingsForm({ saved, api, onSaved }: { saved: SiteAlertSet
       </Panel>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <Button type="submit" disabled={!diff.canSave || saving} className="sm:w-auto">
+        <Button type="submit" loading={saving} disabled={!diff.canSave} className="sm:w-auto">
           {saving ? "Enregistrement…" : "Enregistrer"}
         </Button>
         <div className="min-w-0 text-sm" role="status" aria-live="polite">
-          {notice ? <span className="text-ok">{notice}</span> : !diff.changed ? <span className="text-muted-foreground">Aucune modification.</span> : null}
+          {notice ? <span className="text-success">{notice}</span> : !diff.changed ? <span className="text-muted-foreground">Aucune modification.</span> : null}
         </div>
         {error && (
           <p role="alert" className="min-w-0 text-sm break-words text-destructive">
@@ -228,6 +230,7 @@ export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSetti
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const lock = useActionLock();
   const addressId = useId();
   const diff = useMemo(() => diffEmail(saved, form), [saved, form]);
   // Le message près du champ n'apparaît qu'après une première saisie, un enregistrement tenté ou une activation.
@@ -241,7 +244,7 @@ export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSetti
 
   async function save() {
     setTouched(true);
-    if (!diff.canSave || !diff.update || saving) return;
+    if (!diff.canSave || !diff.update || saving || !lock.acquire()) return;
     setSaving(true);
     setNotice("");
     setError("");
@@ -252,8 +255,9 @@ export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSetti
       setTouched(false);
       setNotice("Réglages e-mail enregistrés.");
     } catch (e) {
-      if (!isAbortError(e)) setError(messageOf(e, EMAIL_SAVE_ERROR));
+      if (!isAbortError(e)) setError(messageEchec(e, EMAIL_SAVE_ERROR));
     } finally {
+      lock.release();
       setSaving(false);
     }
   }
@@ -295,11 +299,7 @@ export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSetti
             <p id={`${addressId}-h`} className="text-sm text-muted-foreground">
               Une seule adresse. Sans adresse valide, aucun e-mail n&apos;est envoyé, même si la case est cochée.
             </p>
-            {fieldError && (
-              <p id={`${addressId}-e`} role="alert" className="text-sm text-destructive">
-                {fieldError}
-              </p>
-            )}
+            <FieldError id={`${addressId}-e`}>{fieldError}</FieldError>
           </div>
           <div className="min-w-0 space-y-1 py-3 text-sm text-muted-foreground">
             <p>Les e-mails partent du compte expéditeur utilisé pour les rapports de ce site. Sans rapport configuré, aucun e-mail n&apos;est envoyé.</p>
@@ -314,11 +314,11 @@ export function AlertEmailForm({ saved, api, onSaved }: { saved: AlertEmailSetti
         </div>
       </Panel>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <Button type="submit" disabled={!diff.canSave || saving} className="sm:w-auto">
+        <Button type="submit" variant="outline" loading={saving} disabled={!diff.canSave} className="sm:w-auto">
           {saving ? "Enregistrement…" : "Enregistrer l'e-mail"}
         </Button>
         <div className="min-w-0 text-sm" role="status" aria-live="polite">
-          {notice ? <span className="text-ok">{notice}</span> : !diff.changed ? <span className="text-muted-foreground">Aucune modification.</span> : null}
+          {notice ? <span className="text-success">{notice}</span> : !diff.changed ? <span className="text-muted-foreground">Aucune modification.</span> : null}
         </div>
         {error && (
           <p role="alert" className="min-w-0 text-sm break-words text-destructive">
@@ -344,7 +344,7 @@ export function AlertEmailSection({ api }: { api: AlertSettingsApi }) {
         if (current) setSaved(s);
       })
       .catch((e: unknown) => {
-        if (current && !isAbortError(e)) setError(messageOf(e, EMAIL_LOAD_ERROR));
+        if (current && !isAbortError(e)) setError(messageEchec(e, EMAIL_LOAD_ERROR));
       });
     return () => {
       current = false;
@@ -353,21 +353,17 @@ export function AlertEmailSection({ api }: { api: AlertSettingsApi }) {
 
   if (error) {
     return (
-      <div role="alert" className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-        <p className="break-words">{error}</p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            setError(null);
-            setReload((n) => n + 1);
-          }}
-        >
-          Réessayer
-        </Button>
-      </div>
+      <ErrorState
+        title="Les réglages des e-mails n'ont pas pu être chargés"
+        description={error}
+        onRetry={() => {
+          setError(null);
+          setReload((n) => n + 1);
+        }}
+      />
     );
   }
+
   if (!saved) {
     return (
       <div role="status" aria-busy="true" aria-label="Chargement des réglages des alertes par e-mail" className="space-y-3">
@@ -392,7 +388,7 @@ export function AlertSettingsPanel({ api }: { api: AlertSettingsApi }) {
         if (current) setSaved(s);
       })
       .catch((e: unknown) => {
-        if (current && !isAbortError(e)) setError(messageOf(e, LOAD_ERROR));
+        if (current && !isAbortError(e)) setError(messageEchec(e, LOAD_ERROR));
       });
     return () => {
       current = false;
@@ -401,15 +397,14 @@ export function AlertSettingsPanel({ api }: { api: AlertSettingsApi }) {
 
   if (error) {
     return (
-      <div role="alert" className="flex flex-col gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-        <p className="break-words">{error}</p>
-        <Button type="button" variant="outline" onClick={() => {
-            setError(null);
-            setReload((n) => n + 1);
-          }}>
-          Réessayer
-        </Button>
-      </div>
+      <ErrorState
+        title="Les réglages n'ont pas pu être chargés"
+        description={error}
+        onRetry={() => {
+          setError(null);
+          setReload((n) => n + 1);
+        }}
+      />
     );
   }
 

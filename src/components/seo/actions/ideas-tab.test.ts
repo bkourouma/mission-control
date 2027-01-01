@@ -17,8 +17,10 @@ const base: SeoIdeaDto = {
 
 describe("IdeasTab (premier rendu)", () => {
   const h = html(createElement(IdeasTab, { api: createDemoIdeasApi({ now: new Date("2026-10-20T12:00:00Z") }) }));
-  it("filtres étiquetés et bouton Actualiser", () => {
-    expect(h).toContain(">Type</label>");
+  it("filtres étiquetés (type : pastilles) et bouton Actualiser", () => {
+    // Le filtre « Type » n'est plus une liste déroulante : un groupe de pastilles, étiqueté de la même façon.
+    expect(h).toContain('role="group" aria-label="Filtrer par type d&#x27;idée"');
+    expect(h).toContain("Tous les types");
     expect(h).toContain(">Priorité</label>");
     expect(h).toContain(">Statut</label>");
     expect(h).toContain("Nouvelles");
@@ -31,6 +33,10 @@ describe("IdeasTab (premier rendu)", () => {
   it("pastilles-boutons de type avec aria-pressed et libellés", () => {
     for (const t of IDEA_TYPES) expect(h).toContain(IDEA_TYPE_LABELS[t]);
     expect(h.match(/aria-pressed="/g)?.length).toBe(8);
+  });
+  it("pastilles à la ligne à partir de « sm » : aucune n'est cachée hors du téléphone", () => {
+    expect(h).toContain("sm:flex-wrap");
+    expect(h).toContain("sm:w-full");
   });
   it("état de chargement accessible", () => {
     expect(h).toContain('aria-busy="true"');
@@ -63,7 +69,9 @@ describe("IdeaCard : score d'opportunité", () => {
   it("idée sans score : « Score non calculé », sans détail", () => {
     const h = html(createElement(IdeaCard, { idea: base }));
     expect(h).toContain("Score non calculé");
-    expect(h).not.toContain("<summary");
+    expect(h).not.toContain("gagnables");
+    // Sans score ni autres chiffres à déplier, aucun bloc de détail.
+    expect(html(createElement(IdeaCard, { idea: { ...base, rationale: { position_moyenne: 8.4 } } }))).not.toContain("<summary");
   });
   it("la priorité reste affichée avec le score", () => {
     const h = html(createElement(IdeaCard, { idea: { ...base, opportunityScore: 3 } }));
@@ -83,6 +91,19 @@ describe("IdeaCard : lien « Optimiser cette page »", () => {
     expect(html(createElement(IdeaCard, { idea: { ...optimize, pageUrl: null } }))).not.toContain("Optimiser cette page");
     expect(html(createElement(IdeaCard, { idea: { ...optimize, rule: "striking-distance" } }))).not.toContain("Optimiser cette page");
     expect(html(createElement(IdeaCard, { idea: { ...optimize, status: "TASKED" } }))).not.toContain("Optimiser cette page");
+  });
+});
+
+describe("IdeaCard : chiffres", () => {
+  it("les chiffres utiles restent visibles, les autres se déplient sans rien perdre", () => {
+    const h = html(createElement(IdeaCard, { idea: { ...base, rationale: { ...base.rationale, exemples: "location appartement abidjan, studio meublé cocody, villa à vendre" } } }));
+    const [visible, folded] = h.split("<details");
+    expect(visible).toContain("Position moyenne");
+    expect(visible).toContain("1 250");
+    expect(visible).not.toContain("Rebond total");
+    expect(folded).toContain("Rebond total");
+    expect(folded).toContain("studio meublé cocody");
+    expect(folded).toContain("sm:col-span-2");
   });
 });
 

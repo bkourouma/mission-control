@@ -13,7 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { formatCount } from "@/components/seo/ui/format";
 import { formatUsd } from "@/lib/seo/backlinks/cost";
-import { LINK_GAP_LIMIT_PER_COMPETITOR, LINK_GAP_SHAPE_NOTE, type LinkGapData, type LinkGapEnvelope, type LinkGapRunResult } from "@/lib/seo/backlinks/link-gap";
+import { LINK_GAP_LIMIT_PER_COMPETITOR, type LinkGapData, type LinkGapEnvelope, type LinkGapRunResult } from "@/lib/seo/backlinks/link-gap";
 import type { LaunchBody } from "@/lib/seo/backlinks/types";
 import { cn } from "@/lib/utils";
 import {
@@ -30,14 +30,14 @@ import {
   rowSummary,
   truncatedCompetitors,
 } from "./link-gap-logic";
-import { ErrorBlock, Pager, SkeletonRows, TableFrame, Th } from "./parts";
+import { ErrorBlock, HIDE_ON_MOBILE, Pager, SkeletonRows, TableFrame, Th } from "./parts";
 import { DASH, fetchJson, formatIsoDay } from "./table-logic";
 import { useFetched } from "./use-fetched";
 
 function Notice({ icon, title, children, warn }: { icon: ReactNode; title: string; children?: ReactNode; warn?: boolean }) {
   return (
-    <div className={cn("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm", warn ? "border-high/40 bg-high/10" : "border-border bg-card")}>
-      <span className={cn("mt-0.5 shrink-0", warn ? "text-high" : "text-muted-foreground")} aria-hidden>
+    <div className={cn("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm", warn ? "border-warning/40 bg-warning/10" : "border-border bg-card")}>
+      <span className={cn("mt-0.5 shrink-0", warn ? "text-warning" : "text-muted-foreground")} aria-hidden>
         {icon}
       </span>
       <div className="min-w-0 space-y-1">
@@ -54,13 +54,13 @@ function GapTable({ data, loading }: { data: LinkGapData; loading?: boolean }) {
   const current = pageOf(data.rows, page);
   return (
     <div className="space-y-2">
-      <TableFrame caption="Sites qui font un lien vers vos concurrents mais pas vers votre site" minWidth="min-w-[46rem]" busy={loading}>
+      <TableFrame caption="Sites qui font un lien vers vos concurrents mais pas vers votre site" minWidth="md:min-w-[46rem]" busy={loading}>
         <thead className="bg-card shadow-[0_1px_0_var(--border)]">
           <tr>
             <Th>Domaine source</Th>
-            <Th title="Concurrents suivis vers lesquels ce site fait un lien">Concurrents liés</Th>
+            <Th className={HIDE_ON_MOBILE} title="Concurrents suivis vers lesquels ce site fait un lien">Concurrents liés</Th>
             <Th numeric title="Nombre de vos concurrents vers lesquels ce site fait un lien">Nombre</Th>
-            <Th numeric className="min-w-32">
+            <Th numeric className="md:min-w-32">
               <span className="inline-flex items-center gap-1">
                 Autorité (0-100)
                 <InfoTip
@@ -69,7 +69,7 @@ function GapTable({ data, loading }: { data: LinkGapData; loading?: boolean }) {
                 />
               </span>
             </Th>
-            <Th numeric className="min-w-32">
+            <Th numeric className="md:min-w-32">
               <span className="inline-flex items-center gap-1">
                 Score de spam
                 <InfoTip
@@ -78,20 +78,20 @@ function GapTable({ data, loading }: { data: LinkGapData; loading?: boolean }) {
                 />
               </span>
             </Th>
-            <Th title="Première fois que DataForSEO a vu un lien de ce site vers un concurrent">Première vue</Th>
+            <Th className={HIDE_ON_MOBILE} title="Première fois que DataForSEO a vu un lien de ce site vers un concurrent">Première vue</Th>
           </tr>
         </thead>
         <tbody>
           {current.items.map((row) => (
             <tr key={row.domain} className="border-t border-border">
               <td className="max-w-[16rem] px-3 py-2 font-medium break-all">{row.domain}</td>
-              <td className="max-w-[18rem] px-3 py-2 text-muted-foreground break-words">{row.competitors.join(", ")}</td>
+              <td className={cn("max-w-[18rem] px-3 py-2 text-muted-foreground break-words", HIDE_ON_MOBILE)}>{row.competitors.join(", ")}</td>
               <td className="px-3 py-2 text-right tabular-nums" title={rowSummary(row, analyzed)}>
                 {row.competitorCount}
               </td>
               <td className="px-3 py-2 text-right tabular-nums">{row.authority === null ? <span className="text-muted-foreground">{DASH}</span> : row.authority}</td>
               <td className="px-3 py-2 text-right tabular-nums">{formatSpamScore(row.spamScore)}</td>
-              <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.firstSeen)}</td>
+              <td className={cn("px-3 py-2 whitespace-nowrap", HIDE_ON_MOBILE)}>{formatIsoDay(row.firstSeen)}</td>
             </tr>
           ))}
         </tbody>
@@ -150,7 +150,7 @@ export function LinkGapPanel({ siteId }: { siteId: string }) {
           </p>
         </div>
         {data ? (
-          <a href={linkGapExportUrl(siteId)} download className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-coarse:min-h-10")}>
+          <a href={linkGapExportUrl(siteId)} download className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
             <Download aria-hidden /> Exporter en CSV
           </a>
         ) : null}
@@ -162,14 +162,14 @@ export function LinkGapPanel({ siteId }: { siteId: string }) {
           <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             <p className="min-w-0">{launchError.message}</p>
             {launchError.costChanged ? (
-              <Button type="button" variant="outline" size="sm" onClick={retry} disabled={loading} className="pointer-coarse:min-h-10">
+              <Button type="button" variant="outline" size="sm" onClick={retry} disabled={loading}>
                 <RefreshCw aria-hidden /> Relire le devis
               </Button>
             ) : null}
           </div>
         ) : null}
         {lastCost !== null ? (
-          <p role="status" className="rounded-xl border border-ok/40 bg-ok/10 px-4 py-3 text-sm">
+          <p role="status" className="rounded-xl border border-success/40 bg-success/10 px-4 py-3 text-sm">
             Analyse terminée.{" "}
             {lastCost > 0 ? `Dépense réelle : ${formatUsd(lastCost)}.` : "Rien n'a été facturé : tout venait du cache."}
           </p>
@@ -194,8 +194,8 @@ export function LinkGapPanel({ siteId }: { siteId: string }) {
       ) : null}
 
       {envelope?.status === "not_configured" ? (
-        <Notice icon={<Ban className="size-4" />} title="Les identifiants DataForSEO ne sont pas renseignés" warn>
-          <p>Demandez à la personne qui administre le serveur de les renseigner : aucune analyse ne peut être lancée d&apos;ici là. Les données déjà collectées restent consultables.</p>
+        <Notice icon={<Ban className="size-4" />} title="Le service de mesure DataForSEO n’est pas connecté" warn>
+          <p>Demandez à la personne qui administre l’application de le connecter : aucune analyse ne peut être lancée d&apos;ici là. Les données déjà collectées restent consultables.</p>
         </Notice>
       ) : null}
 
@@ -221,7 +221,7 @@ export function LinkGapPanel({ siteId }: { siteId: string }) {
                   {line.label}
                   <span className="text-muted-foreground"> ({formatCount(line.rows)} sites au plus)</span>
                 </span>
-                <span className={cn("shrink-0", line.cached ? "text-ok" : "text-muted-foreground")}>
+                <span className={cn("shrink-0", line.cached ? "text-success" : "text-muted-foreground")}>
                   {line.cached ? `en cache depuis le ${formatIsoDay(line.cachedAt)}` : formatUsd(line.estimateUsd)}
                 </span>
               </li>
@@ -246,20 +246,20 @@ export function LinkGapPanel({ siteId }: { siteId: string }) {
               variant={offer.kind === "refresh" ? "outline" : "default"}
               disabled={!offer.enabled || launching}
               onClick={() => setConfirming(true)}
-              className="w-full min-[480px]:w-auto pointer-coarse:min-h-10"
+              className="w-full min-[480px]:w-auto"
             >
               {launching ? <Loader2 className="animate-spin" aria-hidden /> : offer.kind === "refresh" ? <RefreshCw aria-hidden /> : <Play aria-hidden />}
               {offer.kind === "refresh" ? "Actualiser l'analyse" : "Lancer l'analyse"} ({formatUsd(offer.costUsd)})
             </Button>
           ) : (
-            <div role="alertdialog" aria-label="Confirmer le coût" className="space-y-3 rounded-xl border border-high/40 bg-high/10 px-4 py-3 text-sm">
+            <div role="alertdialog" aria-label="Confirmer le coût" className="space-y-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
               <p>{linkGapConfirmationText(offer)}</p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" onClick={() => void launch()} disabled={launching} className="pointer-coarse:min-h-10">
+                <Button type="button" onClick={() => void launch()} disabled={launching}>
                   {launching ? <Loader2 className="animate-spin" aria-hidden /> : null}
                   {launching ? "Analyse en cours…" : `Confirmer (${formatUsd(offer.costUsd)})`}
                 </Button>
-                <Button type="button" variant="outline" onClick={() => setConfirming(false)} disabled={launching} className="pointer-coarse:min-h-10">
+                <Button type="button" variant="outline" onClick={() => setConfirming(false)} disabled={launching}>
                   Annuler
                 </Button>
               </div>
@@ -297,7 +297,7 @@ export function LinkGapPanel({ siteId }: { siteId: string }) {
       ) : null}
 
       <p className="rounded-xl border border-border bg-card px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-        Les données viennent de DataForSEO (un appel payant par concurrent, lancé uniquement sur votre demande). L&apos;autorité est une estimation, pas une mesure officielle de Google. {LINK_GAP_SHAPE_NOTE}
+        Les données viennent de DataForSEO (un appel payant par concurrent, lancé uniquement sur votre demande). L&apos;autorité est une estimation, pas une mesure officielle de Google.
       </p>
     </section>
   );

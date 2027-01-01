@@ -1,12 +1,17 @@
-import { AlertTriangle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { ScrollText } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageHeader } from "@/components/ui/page-header";
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
-import { KpiCard, SectionHeader } from "@/components/seo/ui";
+import { KpiCard } from "@/components/seo/ui";
 import { EventCard } from "./event-card";
-import { countLabel, formatMonthCost } from "./logic";
+import { countLabel, formatMonthCost, groupByDay } from "./logic";
 import type { JournalEventDto } from "./types";
 
-/** Présentation pure du journal (sans état) : en-tête, indicateurs, liste ou état vide / erreur / chargement, bouton « Voir plus ». */
+/** Présentation pure du journal (sans état) : en-tête, indicateurs, liste groupée par jour ou état vide / erreur / chargement, bouton « Voir plus ». */
 export interface JournalViewProps {
   loaded: boolean;
   error: string | null;
@@ -28,10 +33,20 @@ export function JournalView(props: JournalViewProps) {
   const { loaded, error, items, total, monthCostUsd, hasMore, loadingMore, moreError, filtered } = props;
   const showSkeleton = !loaded && !error;
   return (
-    <div className="min-w-0 space-y-6 p-4 md:p-6">
-      <SectionHeader
+    <PageShell>
+      <PageHeader
         title="Journal des actions"
-        description="Les décisions et exécutions automatiques de l'autopilote SEO, du plus récent au plus ancien, pour tous vos sites."
+        description="Ce que l'autopilote SEO a décidé et fait tout seul, sur tous vos sites, du plus récent au plus ancien."
+        actions={
+          <>
+            <Link href="/seo/operations" className={buttonVariants({ variant: "outline" })}>
+              Opérations, preuves et effets mesurés
+            </Link>
+            <Link href="/seo/autopilote/reglages" className={buttonVariants({ variant: "outline" })}>
+              Réglages de l&apos;autopilote
+            </Link>
+          </>
+        }
       />
 
       <div className="grid grid-cols-2 gap-3 lg:max-w-xl">
@@ -42,43 +57,52 @@ export function JournalView(props: JournalViewProps) {
       {props.filtersSlot}
 
       {error ? (
-        <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-urgent/40 bg-urgent/5 px-6 py-10 text-center">
-          <AlertTriangle className="size-6 text-urgent" aria-hidden />
-          <p className="text-base font-semibold">Le journal n&apos;a pas pu être chargé</p>
-          <p className="max-w-md text-sm text-muted-foreground">{error} Vos filtres sont conservés : réessayez dans un instant.</p>
-          <Button type="button" variant="outline" onClick={props.onRetry}>
-            Réessayer
-          </Button>
-        </div>
+        <ErrorState title="Le journal n'a pas pu être chargé" description={`${error} Vos filtres sont conservés : réessayez dans un instant.`} onRetry={props.onRetry} />
       ) : showSkeleton ? (
         <div className="space-y-3" aria-busy="true" role="status" aria-label="Chargement du journal">
           <span className="sr-only">Chargement du journal des actions…</span>
+          <Skeleton className="h-5 w-48" />
           {Array.from({ length: 4 }, (_, i) => (
             <Skeleton key={i} className="h-28 w-full rounded-xl" />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-6 py-12 text-center">
-          <p className="text-base font-semibold">Aucune action enregistrée pour ces filtres</p>
-          <p className="max-w-md text-sm text-muted-foreground">
-            {filtered ? "Élargissez la période ou retirez un filtre pour voir davantage d'actions." : "L'autopilote n'a encore rien journalisé : ses décisions apparaîtront ici dès son premier passage."}
-          </p>
-          {filtered && (
-            <Button type="button" variant="outline" onClick={props.onReset}>
-              Réinitialiser les filtres
-            </Button>
-          )}
-        </div>
+        <EmptyState
+          bordered
+          icon={<ScrollText />}
+          title={filtered ? "Aucune action enregistrée pour ces filtres" : "Aucune action enregistrée pour l'instant"}
+          description={
+            filtered
+              ? "Élargissez la période ou retirez un filtre pour voir davantage d'actions."
+              : "L'autopilote n'a encore rien journalisé : ses décisions apparaîtront ici dès son premier passage."
+          }
+          action={
+            filtered ? (
+              <Button type="button" variant="outline" onClick={props.onReset}>
+                Réinitialiser les filtres
+              </Button>
+            ) : (
+              <Link href="/seo/autopilote/reglages" className={buttonVariants({ variant: "outline" })}>
+                Voir les réglages de l&apos;autopilote
+              </Link>
+            )
+          }
+        />
       ) : (
-        <section aria-labelledby="journal-liste" className="space-y-3">
-          <h2 id="journal-liste" role="status" aria-live="polite" className="text-sm font-medium text-muted-foreground">
+        <section aria-labelledby="journal-liste" className="space-y-4">
+          <h2 id="journal-liste" role="status" aria-live="polite" className="type-caption font-medium text-muted-foreground">
             {countLabel(total)} — {items.length < total ? `${items.length} affichées` : "toutes affichées"}
           </h2>
-          <ul className="space-y-3">
-            {items.map((e) => (
-              <EventCard key={e.id} event={e} />
-            ))}
-          </ul>
+          {groupByDay(items).map((g) => (
+            <div key={g.day || g.title} className="space-y-2">
+              <h3 className="type-section-title">{g.title}</h3>
+              <ul className="space-y-3">
+                {g.items.map((e) => (
+                  <EventCard key={e.id} event={e} />
+                ))}
+              </ul>
+            </div>
+          ))}
           {moreError && (
             <p role="alert" className="text-sm text-urgent">
               {moreError} Les actions déjà affichées sont conservées ; cliquez sur « Voir plus » pour réessayer.
@@ -93,6 +117,6 @@ export function JournalView(props: JournalViewProps) {
           )}
         </section>
       )}
-    </div>
+    </PageShell>
   );
 }

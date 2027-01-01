@@ -5,12 +5,12 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Mission Control",
     short_name: "Mission",
-    description: "Emails, projets, sites et alertes : ton centre de pilotage.",
+    description: "Emails, projets, sites et alertes : votre centre de pilotage.",
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: "#14161f",
-    theme_color: "#14161f",
+    background_color: "#0c0f16",
+    theme_color: "#0c0f16",
     lang: "fr",
     icons: [
       { src: "/pwa-icon/192", sizes: "192x192", type: "image/png", purpose: "any" },

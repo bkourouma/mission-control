@@ -1,11 +1,15 @@
 "use client";
 
-import { AlertTriangle, ArrowRight, Gauge, Loader2, RefreshCw, Search } from "lucide-react";
+import { ArrowRight, Gauge, Loader2, RefreshCw, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/seo/ui/empty-state";
 import { cn } from "@/lib/utils";
@@ -17,19 +21,27 @@ import { PilotageCartes } from "./pilotage-cartes";
 import { PilotageGrille } from "./pilotage-grille";
 import {
   FILTRES_PAR_DEFAUT,
+  LIBELLES_FILTRE_COMPTEUR,
+  RUBRIQUE_TOUTES,
   actionsOrdonnees,
+  affichagePilotage,
+  basculerFiltreCompteur,
   compterCellules,
+  filtreCompteurActif,
   filtrerSites,
   filtresActifs,
+  groupesAffiches,
   regrouperParRubrique,
+  type CleCompteur,
   type FiltresPilotage,
 } from "./pilotage-logic";
 import { useCentreEtat } from "./use-centre-etat";
 import { vueHref } from "./vues";
 
 const CARTE =
-  "flex min-w-0 flex-col gap-1 rounded-xl border bg-card p-3 text-left outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10";
+  "flex min-w-0 flex-col items-start gap-0.5 rounded-xl border bg-card p-3 text-left shadow-xs outline-none transition-colors hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none";
 
+/** Chiffre du haut : un clic n'affiche que les sites concernés. Il ne lance rien. */
 function Compteur({
   label,
   valeur,
@@ -41,32 +53,26 @@ function Compteur({
   label: string;
   valeur: number;
   ton?: "danger" | "info";
-  actif?: boolean;
-  onClick?: () => void;
+  actif: boolean;
+  onClick: () => void;
   aide: string;
 }) {
   const couleur = valeur > 0 ? (ton === "danger" ? "text-destructive" : ton === "info" ? "text-info" : "") : "";
-  const contenu = (
-    <>
-      <span className="text-xs leading-snug text-muted-foreground">{label}</span>
-      <span className={cn("text-2xl font-semibold tracking-tight tabular-nums", couleur)}>{valeur}</span>
-      <span className="text-xs leading-snug text-muted-foreground">{aide}</span>
-    </>
-  );
-  return onClick ? (
+  return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={actif}
-      aria-label={`${label} : ${valeur}. ${aide}`}
-      className={cn(CARTE, "w-full hover:bg-muted/40", actif ? "border-primary ring-2 ring-primary/40" : "border-border")}
+      aria-label={`${label} : ${valeur}. ${aide} ${actif ? "Filtre actif : cliquer pour l'effacer." : "Cliquer pour n'afficher que les sites concernés."}`}
+      className={cn(CARTE, actif ? "border-primary ring-2 ring-primary/40" : "border-border")}
     >
-      {contenu}
+      <span className="flex w-full items-center justify-between gap-1 text-sm font-medium">
+        {label}
+        {actif ? <Badge variant="outline">Filtre actif</Badge> : null}
+      </span>
+      <span className={cn("type-metric", couleur)}>{valeur}</span>
+      <span className="text-xs leading-snug text-muted-foreground">{aide}</span>
     </button>
-  ) : (
-    <div className={cn(CARTE, "border-border")} role="group" aria-label={`${label} : ${valeur}`}>
-      {contenu}
-    </div>
   );
 }
 
@@ -90,9 +96,11 @@ export function PilotageScreen() {
   const { actions, sites, index, loading, error, sitesError, pollError, refreshing, lastUpdated, enAttente, refresh, refreshEtat } = centre;
   const [filtres, setFiltres] = useState<FiltresPilotage>(FILTRES_PAR_DEFAUT);
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
+  const [rubrique, setRubrique] = useState(RUBRIQUE_TOUTES);
 
   const groupes = useMemo(() => regrouperParRubrique(actions ?? []), [actions]);
-  const listeActions = useMemo(() => actionsOrdonnees(groupes), [groupes]);
+  const groupesVus = useMemo(() => groupesAffiches(groupes, rubrique), [groupes, rubrique]);
+  const listeActions = useMemo(() => actionsOrdonnees(groupesVus), [groupesVus]);
   const visibles = useMemo(() => filtrerSites(sites, filtres, listeActions, index), [sites, filtres, listeActions, index]);
   const compteurs = useMemo(() => compterCellules(sites, listeActions, index), [sites, listeActions, index]);
   const noms = useMemo(() => new Map(sites.map((s) => [s.id, s.name])), [sites]);
@@ -102,7 +110,7 @@ export function PilotageScreen() {
   const idsSelectionnes = useMemo(() => sites.filter((s) => selection.has(s.id)).map((s) => s.id), [sites, selection]);
   const selectionVisible = useMemo(() => new Set(visibles.filter((s) => selection.has(s.id)).map((s) => s.id)), [visibles, selection]);
 
-  const { demander, occupe, dialogues } = useLancement({ actions, index, nomSite, refreshEtat });
+  const { demander, occupe, enLancement, dialogues } = useLancement({ actions, index, nomSite, refreshEtat });
 
   const basculerSite = useCallback((id: string) => {
     setSelection((prev) => {
@@ -126,28 +134,25 @@ export function PilotageScreen() {
 
   const lancerCellule = useCallback((actionId: CentreActionId, siteId: string) => demander(actionId, [siteId]), [demander]);
   const lancerColonne = useCallback((actionId: CentreActionId) => demander(actionId, visibles.map((s) => s.id)), [demander, visibles]);
-  const lancerSelection = useCallback((actionId: CentreActionId) => demander(actionId, idsSelectionnes), [demander, idsSelectionnes]);
+  const lancerSelection = useCallback(
+    (actionId: CentreActionId) => demander(actionId, idsSelectionnes, idsSelectionnes.filter((id) => !selectionVisible.has(id))),
+    [demander, idsSelectionnes, selectionVisible],
+  );
 
   if (loading) return <Chargement />;
 
   if (error || actions === null) {
-    return (
-      <EmptyState
-        tone="error"
-        title="Le pilotage n'a pas pu être chargé"
-        description={error ?? "Réessayez dans un instant."}
-        action={
-          <Button type="button" variant="outline" size="sm" onClick={refresh}>
-            <RefreshCw aria-hidden /> Réessayer
-          </Button>
-        }
-      />
-    );
+    return <ErrorState title="Le pilotage n'a pas pu être chargé" description={error ?? "Réessayez dans un instant."} onRetry={refresh} retrying={refreshing} />;
   }
 
   const href = vueHref("recommandations", new URLSearchParams());
   const aucunSite = sites.length === 0;
   const effacerFiltres = () => setFiltres(FILTRES_PAR_DEFAUT);
+  const filtreActif = filtreCompteurActif(filtres);
+  const basculer = (cle: CleCompteur) => setFiltres((f) => basculerFiltreCompteur(f, cle));
+  const nbMasques = idsSelectionnes.length - selectionVisible.size;
+  const rubriqueChoisie = groupesVus.length === 1 && groupes.length > 1 ? groupesVus[0].libelle : null;
+  const affichage = affichagePilotage(listeActions.length);
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -159,35 +164,27 @@ export function PilotageScreen() {
           </p>
           <div className="flex flex-wrap items-center gap-2">
             {enAttente !== null && (
-              <Button variant="outline" size="sm" nativeButton={false} render={<Link href={href} />} className="pointer-coarse:min-h-10">
+              <Button variant="outline" size="sm" nativeButton={false} render={<Link href={href} />}>
                 {enAttente > 0 ? `${enAttente} recommandation${enAttente > 1 ? "s" : ""} à décider` : "Recommandations"}
                 <ArrowRight aria-hidden />
               </Button>
             )}
-            <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={refreshing} className="pointer-coarse:min-h-10">
+            <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={refreshing}>
               {refreshing ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw aria-hidden />}
               Tout rafraîchir
             </Button>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <Compteur label="En cours" valeur={compteurs.enCours} ton="info" aide="En file ou en train de tourner" />
-          <Compteur
-            label="En échec"
-            valeur={compteurs.echecs}
-            ton="danger"
-            aide={filtres.problemesSeulement ? "Afficher tous les sites" : "Afficher les sites à problème"}
-            actif={filtres.problemesSeulement}
-            onClick={() => setFiltres((f) => ({ ...f, problemesSeulement: !f.problemesSeulement }))}
-          />
-          <Compteur label="Jamais lancées" valeur={compteurs.jamais} aide="Aucune exécution connue" />
-          <Compteur label="Indisponibles" valeur={compteurs.indisponibles} aide="Prérequis manquant pour le site" />
+          <Compteur label="En cours" valeur={compteurs.enCours} ton="info" aide="Actions en attente ou en train de tourner." actif={filtreActif === "enCours"} onClick={() => basculer("enCours")} />
+          <Compteur label="En échec" valeur={compteurs.echecs} ton="danger" aide="La dernière exécution a échoué : à relancer ou vérifier." actif={filtreActif === "echecs"} onClick={() => basculer("echecs")} />
+          <Compteur label="Jamais lancées" valeur={compteurs.jamais} aide="Aucune exécution connue pour ces actions." actif={filtreActif === "jamais"} onClick={() => basculer("jamais")} />
+          <Compteur label="Indisponibles" valeur={compteurs.indisponibles} aide="Il manque un réglage sur le site pour les lancer." actif={filtreActif === "indisponibles"} onClick={() => basculer("indisponibles")} />
         </div>
         {pollError && (
-          <p role="alert" className="flex items-start gap-2 rounded-lg border border-urgent/40 bg-urgent/5 px-3 py-2 text-sm">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-urgent" aria-hidden />
-            <span>{pollError} Les dernières données connues restent affichées.</span>
-          </p>
+          <Alert variant="warning">
+            {pollError} Les dernières données connues restent affichées.
+          </Alert>
         )}
         {sitesError && (
           <p role="status" className="text-xs text-muted-foreground">
@@ -204,39 +201,50 @@ export function PilotageScreen() {
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative w-full max-w-sm">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input
-                type="search"
-                value={filtres.texte}
-                onChange={(e) => setFiltres((f) => ({ ...f, texte: e.target.value }))}
-                placeholder="Filtrer les sites (nom, domaine, dossier)"
-                aria-label="Filtrer les sites"
-                className="pl-8"
-              />
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative w-full max-w-sm">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input
+                  type="search"
+                  value={filtres.texte}
+                  onChange={(e) => setFiltres((f) => ({ ...f, texte: e.target.value }))}
+                  placeholder="Rechercher un site"
+                  aria-label="Filtrer les sites (nom, domaine, dossier)"
+                  className="pl-8"
+                />
+              </div>
+              <p className="text-sm text-muted-foreground" aria-live="polite">
+                {visibles.length} site{visibles.length > 1 ? "s" : ""} sur {sites.length}
+                {filtreActif ? ` · filtre : ${LIBELLES_FILTRE_COMPTEUR[filtreActif]}` : ""}
+                {rubriqueChoisie ? ` · rubrique : ${rubriqueChoisie}` : ""}
+              </p>
+              {filtresActifs(filtres) && (
+                <Button type="button" variant="ghost" size="sm" onClick={effacerFiltres}>
+                  <X aria-hidden /> Effacer le filtre
+                </Button>
+              )}
             </div>
-            <label className="flex cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-10">
-              <Checkbox
-                checked={filtres.problemesSeulement}
-                onCheckedChange={(v) => setFiltres((f) => ({ ...f, problemesSeulement: v === true }))}
-              />
-              Seulement les problèmes
-            </label>
-            {filtresActifs(filtres) && (
-              <Button type="button" variant="ghost" size="sm" onClick={effacerFiltres}>
-                Effacer les filtres
-              </Button>
-            )}
-            <p className="text-xs text-muted-foreground" aria-live="polite">
-              {visibles.length} site{visibles.length > 1 ? "s" : ""} sur {sites.length}
+            <div className="flex w-full max-w-sm items-center gap-2">
+              <Label htmlFor="pilotage-rubrique">Rubrique</Label>
+              <NativeSelect id="pilotage-rubrique" value={rubriqueChoisie ? groupesVus[0].id : RUBRIQUE_TOUTES} onChange={(e) => setRubrique(e.target.value)} className="min-w-0 flex-1">
+                <option value={RUBRIQUE_TOUTES}>Toutes</option>
+                {groupes.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.libelle}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Touchez une case pour lancer l&apos;action ou ouvrir sa rubrique. Les actions marquées « payant » affichent un devis avant toute dépense.
             </p>
           </div>
 
           {visibles.length === 0 ? (
             <EmptyState
               title="Aucun site ne correspond"
-              description={filtres.problemesSeulement ? "Aucun site n'a d'échec à signaler avec ces filtres." : "Essayez un autre nom ou effacez le filtre."}
+              description={filtreActif ? "Aucun site n'est concerné par ce filtre. Effacez-le pour revoir tous les sites." : "Essayez un autre nom ou effacez le filtre."}
               action={
                 <Button type="button" variant="outline" size="sm" onClick={effacerFiltres}>
                   Effacer les filtres
@@ -244,14 +252,16 @@ export function PilotageScreen() {
               }
             />
           ) : (
-            <>
-              <div className="hidden lg:block">
+            // La grille n'apparaît que si toutes ses colonnes tiennent sans défilement horizontal ; sinon les cartes.
+            <div className="@container min-w-0">
+              <div className={cn("hidden", affichage.grille)}>
                 <PilotageGrille
                   sites={visibles}
-                  groupes={groupes}
+                  groupes={groupesVus}
                   index={index}
                   selection={selectionVisible}
                   occupe={occupe}
+                  enLancement={enLancement}
                   onToggleSite={basculerSite}
                   onToggleTous={basculerTous}
                   onLancer={lancerCellule}
@@ -259,13 +269,14 @@ export function PilotageScreen() {
                   maintenant={lastUpdated?.getTime() ?? 0}
                 />
               </div>
-              <div className="lg:hidden">
+              <div className={affichage.cartes}>
                 <PilotageCartes
                   sites={visibles}
-                  groupes={groupes}
+                  groupes={groupesVus}
                   index={index}
                   selection={selectionVisible}
                   occupe={occupe}
+                  enLancement={enLancement}
                   onToggleSite={basculerSite}
                   onToggleTous={basculerTous}
                   onLancer={lancerCellule}
@@ -273,11 +284,12 @@ export function PilotageScreen() {
                   maintenant={lastUpdated?.getTime() ?? 0}
                 />
               </div>
-            </>
+            </div>
           )}
           <LancementBarre
             groupes={groupes}
             nbSites={idsSelectionnes.length}
+            nbMasques={nbMasques}
             occupe={occupe}
             onLancer={lancerSelection}
             onEffacer={() => setSelection(new Set())}

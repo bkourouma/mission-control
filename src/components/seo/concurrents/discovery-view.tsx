@@ -44,7 +44,7 @@ export function DiscoveryView({ siteId, state, report }: { siteId: string; state
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <Link
             href={toggleHref}
-            className="inline-flex min-h-7 items-center gap-2 rounded-md border border-border px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10"
+            className="inline-flex min-h-7 items-center gap-2 rounded-md border border-border px-2.5 py-1 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11"
           >
             <span aria-hidden className="inline-flex size-3.5 items-center justify-center rounded-sm border border-border text-[0.65rem] leading-none">
               {state.generiques ? "✓" : ""}

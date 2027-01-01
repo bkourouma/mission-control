@@ -1,5 +1,6 @@
 "use client";
 
+import { logHidden, readableMessage } from "@/components/seo/backlinks/hidden-message";
 import { Loader2, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -25,10 +26,11 @@ export function BingSyncButton({ siteId, disabled, label = "Mettre à jour depui
       const res = await fetch(`/api/seo/${encodeURIComponent(siteId)}/bing/sync`, { method: "POST" });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        setError(body?.error ?? `La collecte a échoué (HTTP ${res.status}).`);
+        setError(`La collecte a échoué. ${readableMessage("bing", res.status, body?.error ?? "")}`);
       }
       router.refresh();
-    } catch {
+    } catch (err) {
+      logHidden("bing", err);
       setError("Le serveur ne répond pas : réessayez dans un instant.");
     } finally {
       setBusy(false);
@@ -155,6 +157,7 @@ export function BingStatsTable({ rows, kind, domain }: { rows: BingRowStat[]; ki
   const columns = useMemo(() => statColumns(kind === "queries" ? "Requête" : "Page", kind === "pages"), [kind]);
   return (
     <DataTable
+      stickyFirstColumn
       columns={columns}
       rows={rows}
       getRowId={(r) => r.key}
@@ -179,13 +182,14 @@ const ISSUE_COLUMNS: DataColumn<BingIssueDto>[] = [
     ),
   },
   { key: "labels", header: "Problème", accessor: (r) => r.labels.join(", "), render: (r) => <span className="text-sm">{r.labels.join(" · ") || "—"}</span> },
-  { key: "httpCode", header: "Code HTTP", numeric: true, accessor: (r) => r.httpCode || null },
+  { key: "httpCode", header: "Code HTTP", title: "Réponse du site à Bing : 404 = page introuvable, 500 = erreur du serveur, 301 = page déplacée.", numeric: true, accessor: (r) => r.httpCode || null },
   { key: "inLinks", header: "Liens entrants", numeric: true, hideOnMobile: true, accessor: (r) => r.inLinks, title: "Plus une adresse en erreur reçoit de liens, plus il est utile de la corriger." },
 ];
 
 export function BingIssuesTable({ rows, domain }: { rows: BingIssueDto[]; domain: string }) {
   return (
     <DataTable
+      stickyFirstColumn
       columns={ISSUE_COLUMNS}
       rows={rows}
       getRowId={(r) => r.url}
@@ -275,7 +279,7 @@ const SITE_COLUMNS: DataColumn<BingSiteSummary>[] = [
     hideOnMobile: true,
     accessor: (r) => STATUS_LABEL[r.state.status] ?? r.state.status,
     render: (r) => (
-      <span className={r.state.status === "error" || r.state.status === "no-site" ? "text-urgent" : "text-muted-foreground"} title={r.state.error ?? undefined}>
+      <span className={r.state.status === "error" || r.state.status === "no-site" ? "text-urgent" : "text-muted-foreground"} title={r.state.error ? readableMessage("bing", null, r.state.error) : undefined}>
         {STATUS_LABEL[r.state.status] ?? r.state.status}
         {r.state.lastSuccessAt ? <span className="block text-xs">{new Date(r.state.lastSuccessAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> : null}
       </span>
@@ -284,5 +288,5 @@ const SITE_COLUMNS: DataColumn<BingSiteSummary>[] = [
 ];
 
 export function BingSitesTable({ rows }: { rows: BingSiteSummary[] }) {
-  return <DataTable columns={SITE_COLUMNS} rows={rows} getRowId={(r) => r.siteId} defaultSort={{ key: "clicks", direction: "desc" }} pageSize={25} exportFileName="bing-tous-les-sites" emptyLabel="Aucun site suivi." />;
+  return <DataTable stickyFirstColumn columns={SITE_COLUMNS} rows={rows} getRowId={(r) => r.siteId} defaultSort={{ key: "clicks", direction: "desc" }} pageSize={25} exportFileName="bing-tous-les-sites" emptyLabel="Aucun site suivi." />;
 }

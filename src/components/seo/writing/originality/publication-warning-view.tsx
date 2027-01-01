@@ -11,9 +11,9 @@ export function PublicationWarningView({ warning, className }: { warning: Public
   return (
     <div
       role="note"
-      className={cn("flex min-w-0 max-w-full items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm", className)}
+      className={cn("flex min-w-0 max-w-full items-start gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm", className)}
     >
-      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden />
+      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
       <div className="min-w-0 space-y-1 break-words">
         <p className="font-medium">{warning.title}</p>
         <p>{warning.message}</p>

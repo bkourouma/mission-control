@@ -37,7 +37,7 @@ export function Sparkline({
   if (values.length < 2) {
     return (
       <svg viewBox={`0 0 ${W} ${height}`} preserveAspectRatio="none" className={cn("block", SEO_CHART_VARS, className)} style={style} {...a11y}>
-        <line x1={0} x2={W} y1={height / 2} y2={height / 2} stroke="var(--border)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+        <line x1={0} x2={W} y1={height / 2} y2={height / 2} stroke="var(--border-strong)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
       </svg>
     );
   }
@@ -61,7 +61,7 @@ export function Sparkline({
           <stop offset="100%" stopColor={color} stopOpacity={0} />
         </linearGradient>
       </defs>
-      {prev && <path d={linePath(prev)} fill="none" stroke={color} strokeOpacity={0.45} strokeWidth={1.25} strokeDasharray="3 3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
+      {prev && <path d={linePath(prev)} fill="none" stroke={color} strokeOpacity={0.6} strokeWidth={1.25} strokeDasharray="3 3" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
       {fill && <path d={areaPath(cur, height)} fill={`url(#${uid}-g)`} />}
       <path d={linePath(cur)} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>

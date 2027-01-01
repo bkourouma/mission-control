@@ -1,5 +1,5 @@
 /**
- * Logique pure de l'onglet « Idées » : justification chiffrée lisible, couleurs des types, filtres, compteurs, tri,
+ * Logique pure de l'onglet « Idées » : justification chiffrée lisible, priorités, filtres, compteurs, tri,
  * date relative et validation du formulaire de création de tâche.
  */
 import {
@@ -23,24 +23,14 @@ import { describeRationale } from "@/lib/seo/actions/rationale-labels";
 import type { IdeasFilter } from "./api-types";
 
 // ─────────────────────────────────────────────────────────────
-// Couleurs des types (thème sombre ; le libellé accompagne toujours la pastille)
+// Priorité
 // ─────────────────────────────────────────────────────────────
 
-export const IDEA_TYPE_STYLES: Record<IdeaType, string> = {
-  strategy: "bg-violet-500/15 text-violet-300 border-violet-500/30",
-  content: "bg-sky-500/15 text-sky-300 border-sky-500/30",
-  semantic: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  technical: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  ux: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-  serp_features: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
-  links: "bg-lime-500/15 text-lime-300 border-lime-500/30",
-};
-
-/** Style de la priorité : texte seul, la couleur n'est qu'un renfort. */
-export const IDEA_PRIORITY_CLASSES: Record<IdeaPriority, string> = {
-  high: "text-urgent",
-  medium: "text-foreground",
-  low: "text-muted-foreground",
+/** Variante de `Badge` par priorité ; le mot (et une icône) accompagne toujours la couleur. */
+export const IDEA_PRIORITY_VARIANTS: Record<IdeaPriority, "urgent" | "secondary" | "outline"> = {
+  high: "urgent",
+  medium: "secondary",
+  low: "outline",
 };
 
 export function ideaPriorityText(priority: IdeaPriority): string {
@@ -100,6 +90,43 @@ function gainClicksText(gainClicks: number): string {
   const clicks = Math.round(gainClicks);
   if (clicks < 1) return LESS_THAN_ONE_CLICK;
   return `≈ ${formatScore(clicks)} ${clicks > 1 ? "clics" : "clic"} par mois`;
+}
+
+/** Chiffres gardés visibles sur la carte, par ordre d'intérêt ; le reste se déplie. */
+const KEY_FIGURES: readonly string[] = ["gain_clics_estime", "clics_manquants", "position_moyenne", "position_actuelle", "impressions", "clics"];
+const LONG_VALUE = 32;
+
+/** Une valeur trop longue pour tenir à côté de son libellé (liste de mots-clés, adresses). */
+export function isLongValue(row: RationaleRow): boolean {
+  return row.value.length > LONG_VALUE;
+}
+
+/**
+ * Sépare les chiffres d'une idée : 4 au plus restent visibles (gain, position, impressions, clics), complétés jusqu'à 3 par les
+ * premiers chiffres courts quand ceux-là manquent. `rest` reçoit tous les autres : aucune ligne n'est perdue.
+ */
+export function splitRationaleRows(rows: readonly RationaleRow[]): { main: RationaleRow[]; rest: RationaleRow[] } {
+  const rank = (r: RationaleRow) => KEY_FIGURES.indexOf(r.key);
+  const main = rows.filter((r) => rank(r) >= 0 && !isLongValue(r)).sort((a, b) => rank(a) - rank(b)).slice(0, 4);
+  for (const r of rows) {
+    if (main.length >= 3) break;
+    if (!main.includes(r) && !isLongValue(r)) main.push(r);
+  }
+  return { main, rest: rows.filter((r) => !main.includes(r)) };
+}
+
+/** Nombre d'idées affichées d'un coup. */
+export const IDEAS_PAGE = 20;
+
+/** « 20 sur 112 idées » ; « 1 sur 1 idée ». */
+export function ideasShownText(visible: number, total: number): string {
+  return `${visible} sur ${total} idée${total > 1 ? "s" : ""}`;
+}
+
+/** « Afficher 20 idées de plus » (ou le reste, s'il y en a moins) ; null quand tout est affiché. */
+export function moreIdeasLabel(visible: number, total: number): string | null {
+  const n = Math.min(IDEAS_PAGE, total - visible);
+  return n > 0 ? `Afficher ${n} idée${n > 1 ? "s" : ""} de plus` : null;
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -3,6 +3,9 @@
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useActionLock, useShownRef } from "@/components/seo/actions/action-lock";
+import { SendingNote, exitLabel } from "@/components/seo/actions/sending-note";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -32,6 +35,9 @@ export function SuspensionControl({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const lock = useActionLock();
+  const shown = useShownRef(open);
+
   const openDialog = () => {
     setFrozenPaused(paused);
     setMotif("");
@@ -40,6 +46,7 @@ export function SuspensionControl({
   };
 
   const confirm = async () => {
+    if (!lock.acquire()) return;
     setBusy(true);
     setError(null);
     try {
@@ -48,18 +55,26 @@ export function SuspensionControl({
       setOpen(false);
       onChanged(resp);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "L'opération a échoué. Réessayez dans un instant.");
+      const message = messageEchec(err, "L'opération a échoué. Réessayez dans un instant.");
+      if (shown.current) setError(message);
+      else toast.error(`${frozenPaused ? "Les fusions n'ont pas été reprises" : "Les fusions n'ont pas été suspendues"} : ${message}`);
     } finally {
+      lock.release();
       setBusy(false);
     }
   };
 
   return (
     <>
-      <Button type="button" variant={paused ? "default" : "outline"} className="w-full sm:w-auto pointer-coarse:h-11" disabled={archived} onClick={openDialog}>
+      <Button type="button" variant={paused ? "default" : "outline"} className="w-full sm:w-auto" disabled={archived} loading={busy} onClick={openDialog}>
         {buttonCopy.buttonLabel}
       </Button>
-      <Dialog open={open} onOpenChange={(o) => !o && !busy && setOpen(false)}>
+      <p className="max-w-prose text-sm text-muted-foreground">
+        {paused
+          ? "Concerne ce site seulement : les modifications vérifiées pourront de nouveau être mises en ligne sans vous. Une confirmation vous sera demandée."
+          : "Concerne ce site seulement : plus rien n'y serait mis en ligne sans vous, les propositions et les vérifications continuent. Une confirmation vous sera demandée."}
+      </p>
+      <Dialog open={open} onOpenChange={(o) => !o && setOpen(false)}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{copy.title}</DialogTitle>
@@ -87,19 +102,15 @@ export function SuspensionControl({
               <p className="text-xs text-muted-foreground">Il est conservé avec la suspension, pour vous rappeler pourquoi.</p>
             </div>
           )}
-          {busy && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Enregistrement en cours…
-            </p>
-          )}
+          <SendingNote active={busy} />
           {error && (
             <p role="alert" className="break-words text-sm text-destructive">
               {error} Rien n&apos;a été modifié : vous pouvez réessayer.
             </p>
           )}
           <DialogFooter className="flex-col gap-2 sm:flex-row">
-            <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={() => setOpen(false)}>
-              Annuler
+            <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOpen(false)}>
+              {exitLabel(busy)}
             </Button>
             <Button type="button" className="w-full sm:w-auto" disabled={busy} onClick={() => void confirm()}>
               {busy && <Loader2 className="animate-spin" aria-hidden />}

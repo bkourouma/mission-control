@@ -70,8 +70,8 @@ export function PromptSuggestions({
 
   return (
     <div className="mt-3">
-      <Button type="button" variant="outline" disabled={disabled || state.phase === "loading"} onClick={() => void load()} className="pointer-coarse:h-10">
-        {state.phase === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />} Proposer des invites
+      <Button type="button" variant="outline" disabled={disabled || state.phase === "loading"} onClick={() => void load()}>
+        {state.phase === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />} Proposer des questions
       </Button>
       <p className="mt-1 text-xs text-muted-foreground">Propose des questions à partir de vos mots-clés suivis, de vos concurrents et de la fiche du site. Rien n&apos;est ajouté sans votre accord.</p>
 
@@ -96,19 +96,19 @@ export function PromptSuggestions({
           {state.data.suggestions.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               {state.data.room === 0
-                ? `Limite atteinte : ${state.data.maxPrompts} invites au plus par site. Supprimez-en une pour en ajouter.`
-                : "Aucune nouvelle proposition : toutes les idées possibles sont déjà dans vos invites. Ajoutez des mots-clés suivis ou des concurrents pour en obtenir d'autres."}
+                ? `Limite atteinte : ${state.data.maxPrompts} questions au plus par site. Supprimez-en une pour en ajouter.`
+                : "Aucune nouvelle proposition : toutes les idées possibles sont déjà dans vos questions. Ajoutez des mots-clés suivis ou des concurrents pour en obtenir d'autres."}
             </p>
           ) : (
             <>
               <fieldset>
                 <legend className="text-sm font-medium">
-                  Cochez les invites à ajouter ({state.data.suggestions.length} proposition{state.data.suggestions.length > 1 ? "s" : ""}, {state.data.room} place{state.data.room > 1 ? "s" : ""} restante{state.data.room > 1 ? "s" : ""})
+                  Cochez les questions à ajouter ({state.data.suggestions.length} proposition{state.data.suggestions.length > 1 ? "s" : ""}, {state.data.room} place{state.data.room > 1 ? "s" : ""} restante{state.data.room > 1 ? "s" : ""})
                 </legend>
                 <ul className="mt-2 space-y-1.5">
                   {state.data.suggestions.map((s, i) => (
                     <li key={s.text}>
-                      <label htmlFor={`${uid}-s${i}`} className="flex items-start gap-2 rounded-md p-1 text-sm hover:bg-muted/50 pointer-coarse:min-h-10">
+                      <label htmlFor={`${uid}-s${i}`} className="flex items-start gap-2 rounded-md p-1 text-sm hover:bg-muted/50 pointer-coarse:min-h-11">
                         <input id={`${uid}-s${i}`} type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary pointer-coarse:size-5" checked={checked.has(i)} onChange={() => toggle(i)} />
                         <span className="min-w-0 break-words">
                           {s.text}
@@ -123,19 +123,18 @@ export function PromptSuggestions({
                 </ul>
               </fieldset>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button type="button" size="sm" className="pointer-coarse:h-10" disabled={adding || checked.size === 0} onClick={() => void addSelected(state.data)}>
+                <Button type="button" size="sm" variant="secondary" disabled={adding || checked.size === 0} onClick={() => void addSelected(state.data)}>
                   Ajouter la sélection ({checked.size})
                 </Button>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="pointer-coarse:h-10"
                   onClick={() => setChecked(checked.size === state.data.suggestions.length ? new Set() : new Set(state.data.suggestions.map((_, i) => i)))}
                 >
                   {checked.size === state.data.suggestions.length ? "Tout décocher" : "Tout cocher"}
                 </Button>
-                <Button type="button" variant="ghost" size="sm" className="pointer-coarse:h-10" onClick={() => setState({ phase: "idle" })}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setState({ phase: "idle" })}>
                   Fermer
                 </Button>
               </div>

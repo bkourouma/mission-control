@@ -14,7 +14,7 @@ export function HistoryList({ history, currentId, timeZone }: { history: Origina
           <span className={cn("font-medium tabular-nums", levelClasses(e.level).text)}>{e.score}/100</span>
           <span className="text-muted-foreground">{LEVEL_LABELS[e.level]}</span>
           {e.current && <span className="rounded-full border border-border px-2 py-0.5 text-xs">courant</span>}
-          {e.stale && <span className="rounded-full border border-amber-500/40 px-2 py-0.5 text-xs text-amber-500">périmé</span>}
+          {e.stale && <span className="rounded-full border border-warning/40 px-2 py-0.5 text-xs text-warning">périmé</span>}
         </li>
       ))}
     </ul>

@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { RatingBadge } from "@/components/seo/audit/speed/rating-badge";
-import { formatVital } from "@/components/seo/audit/speed/speed-logic";
+import { formatVital, plainSpeedMessage } from "@/components/seo/audit/speed/speed-logic";
 import { DASH, formatShortDate } from "@/components/seo/ui/format";
 import type { SpeedBlock as SpeedBlockData } from "@/lib/seo/dashboard-types";
 
-/** Lien d'un bloc : posé AU-DESSUS du lien étiré d'une carte (z-10), cible tactile d'au moins 40 px. */
+/** Lien d'un bloc : posé AU-DESSUS du lien étiré d'une carte (z-10), cible tactile de 44 px au doigt. */
 const SPEED_LINK =
-  "relative z-10 inline-flex min-h-10 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+  "relative z-10 inline-flex min-h-10 pointer-coarse:min-h-11 items-center rounded-md text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
 
 type OkSpeed = Extract<SpeedBlockData, { state: "OK" }>;
 
@@ -49,7 +49,7 @@ export function SpeedBlock({ block, href }: { block: SpeedBlockData; href?: stri
       return (
         <div className="space-y-0.5">
           <p className="text-sm text-muted-foreground">Pas encore mesuré. La première mesure a lieu après le prochain audit.</p>
-          <p className="text-xs text-muted-foreground">Clé PageSpeed non configurée : quota réduit de Google.</p>
+          <p className="text-xs text-muted-foreground">Clé PageSpeed non configurée : Google limite le nombre de mesures. Votre prestataire technique peut l&apos;ajouter.</p>
           {href && (
             <Link href={href} className={SPEED_LINK}>
               Voir la vitesse
@@ -72,7 +72,7 @@ export function SpeedBlock({ block, href }: { block: SpeedBlockData; href?: stri
       return (
         <div className="space-y-0.5">
           <p className="text-sm font-medium">La dernière mesure a échoué</p>
-          <p className="break-words text-xs text-muted-foreground">{block.message}</p>
+          <p className="break-words text-xs text-muted-foreground">{plainSpeedMessage(block.message)}</p>
           {href && (
             <Link href={href} className={SPEED_LINK}>
               Voir la vitesse
@@ -87,7 +87,9 @@ export function SpeedBlock({ block, href }: { block: SpeedBlockData; href?: stri
             <span className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{speedHeadline(block)}</span>
             {block.rating && <RatingBadge rating={block.rating} />}
           </p>
-          <p className="text-xs tabular-nums text-muted-foreground">{speedDetailLine(block)}</p>
+          <p className="text-xs tabular-nums text-muted-foreground" title="Note labo : note sur 100 donnée par le test automatique de Google">
+            {speedDetailLine(block)}
+          </p>
           <p className="text-xs text-muted-foreground">{speedNotes(block)}</p>
         </div>
       );

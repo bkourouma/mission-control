@@ -3,6 +3,9 @@
 import { ChevronDown, Loader2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -66,6 +69,7 @@ export function OverrideForm({ siteId, data, archived, onSaved }: OverrideFormPr
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const advancedId = useId();
+  const lock = useActionLock();
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const dirty = hasDraftChanges(initial, draft);
@@ -91,6 +95,7 @@ export function OverrideForm({ siteId, data, archived, onSaved }: OverrideFormPr
       if (ADVANCED_KEYS.some((k) => found[k])) setShowAdvanced(true);
       return;
     }
+    if (!lock.acquire()) return;
     setBusy(true);
     setServerError(null);
     try {
@@ -100,8 +105,9 @@ export function OverrideForm({ siteId, data, archived, onSaved }: OverrideFormPr
       onSaved(resp);
     } catch (err) {
       // La saisie est conservée : seul le message est affiché.
-      setServerError(err instanceof Error && err.message ? err.message : "L'enregistrement a échoué. Réessayez dans un instant.");
+      setServerError(messageEchec(err, "L'enregistrement a échoué. Réessayez dans un instant."));
     } finally {
+      lock.release();
       setBusy(false);
     }
   };
@@ -109,6 +115,7 @@ export function OverrideForm({ siteId, data, archived, onSaved }: OverrideFormPr
   /** Bloc d'un réglage oui/non. */
   const boolField = (key: "enabled" | "mergeEnabled" | "weeklyAnalysis", yes: string, no: string, hint?: string) => (
     <OverrideShell
+      risky={key === "mergeEnabled"}
       anchorId={key === "enabled" ? ENABLED_ANCHOR : undefined}
       label={FIELD_LABELS[key]}
       hint={hint}
@@ -166,12 +173,18 @@ export function OverrideForm({ siteId, data, archived, onSaved }: OverrideFormPr
         </p>
       )}
 
-      <p className="text-sm text-muted-foreground">
-        Chaque réglage suit le réglage général, sauf si vous le personnalisez pour ce site.
-      </p>
+      <div className="space-y-2">
+        <h3 className="type-section-title">Réglages propres à ce site</h3>
+        <p className="text-sm text-muted-foreground">
+          Chaque réglage suit le réglage général, sauf si vous le personnalisez pour ce site.
+        </p>
+        <Alert variant="warning" role="none" title="Ces réglages décident de ce que l'autopilote fait sans vous">
+          Ils ne concernent que ce site et ne s&apos;appliquent qu&apos;après « Enregistrer les réglages du site ».
+        </Alert>
+      </div>
 
       {boolField("enabled", "Activé pour ce site", "Coupé pour ce site", "Coupé, l'autopilote ne fait plus rien sur ce site (la surveillance des fusions déjà faites continue).")}
-      {boolField("mergeEnabled", "Fusions autorisées", "Fusions interdites", "Interdites, les modifications restent à fusionner par vous.")}
+      {boolField("mergeEnabled", "Fusions autorisées", "Fusions interdites", "Autorisées, et si les fusions sont en marche dans les réglages généraux, une modification vérifiée est mise en ligne sur ce site public sans vous demander. Interdites, les modifications restent à fusionner par vous.")}
 
       <OverrideShell
         label={FIELD_LABELS.autoApproveKinds}
@@ -281,11 +294,11 @@ export function OverrideForm({ siteId, data, archived, onSaved }: OverrideFormPr
       )}
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <Button type="submit" className="w-full sm:w-auto pointer-coarse:h-11" disabled={!dirty || disabled}>
+        <Button type="submit" className="w-full sm:w-auto" disabled={!dirty || disabled}>
           {busy && <Loader2 className="animate-spin" aria-hidden />}
           Enregistrer les réglages du site
         </Button>
-        <Button type="button" variant="outline" className="w-full sm:w-auto pointer-coarse:h-11" disabled={!dirty || disabled} onClick={reset}>
+        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={!dirty || disabled} onClick={reset}>
           Annuler les modifications
         </Button>
         {dirty && (

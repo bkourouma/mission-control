@@ -23,7 +23,7 @@ export function Attachments({ emailId, items }: { emailId: string; items: Attach
       const res = await fetch(`/api/emails/${emailId}/attachments/${a.index}`, { cache: "no-store" });
       if (!res.ok) {
         const message = ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
-        toast.error(message ?? `Téléchargement impossible (erreur ${res.status})`);
+        toast.error(message ?? "Téléchargement impossible. Réessayez dans un instant.");
         return;
       }
       const url = URL.createObjectURL(await res.blob());
@@ -36,7 +36,7 @@ export function Attachments({ emailId, items }: { emailId: string; items: Attach
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       toast.success(`« ${a.filename} » téléchargé`);
     } catch {
-      toast.error("Téléchargement impossible : connexion interrompue.");
+      toast.error("Téléchargement impossible : vérifiez votre connexion, puis réessayez.");
     } finally {
       setBusy(null);
     }
@@ -51,7 +51,7 @@ export function Attachments({ emailId, items }: { emailId: string; items: Attach
         {items.map((a) => {
           const Icon = iconFor(a.mimeType);
           return (
-            <li key={a.index}>
+            <li key={a.index} className="min-w-0 max-w-full">
               <button
                 type="button"
                 onClick={() => void download(a)}

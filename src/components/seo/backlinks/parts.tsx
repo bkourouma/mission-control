@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, RefreshC
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Table } from "@/components/ui/table";
 import { safeHttpUrl } from "@/lib/seo/safe-url";
 import type { SortOrder } from "@/lib/seo/backlinks/types";
 import { cn } from "@/lib/utils";
@@ -40,7 +41,7 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
       <p className="min-w-0">{message}</p>
       {onRetry ? (
-        <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={onRetry}>
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
           <RefreshCw aria-hidden /> Réessayer
         </Button>
       ) : null}
@@ -72,13 +73,13 @@ export function Pager({
         {label}
       </p>
       <div className="flex items-center gap-1">
-        <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page précédente" disabled={disabled || page <= 1} onClick={() => onPage(page - 1)}>
+        <Button type="button" variant="outline" size="icon-sm" aria-label="Page précédente" disabled={disabled || page <= 1} onClick={() => onPage(page - 1)}>
           <ChevronLeft aria-hidden />
         </Button>
         <span className="min-w-16 text-center tabular-nums">
           {page} / {count}
         </span>
-        <Button type="button" variant="outline" size="icon-sm" className="pointer-coarse:size-10" aria-label="Page suivante" disabled={disabled || page >= count} onClick={() => onPage(page + 1)}>
+        <Button type="button" variant="outline" size="icon-sm" aria-label="Page suivante" disabled={disabled || page >= count} onClick={() => onPage(page + 1)}>
           <ChevronRight aria-hidden />
         </Button>
       </div>
@@ -117,7 +118,7 @@ export function Th({
           type="button"
           onClick={onSort}
           className={cn(
-            "-my-2 inline-flex items-center gap-1 rounded-sm py-2 outline-none pointer-coarse:min-h-10 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
+            "-my-2 inline-flex items-center gap-1 rounded-sm py-2 outline-none pointer-coarse:min-h-11 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60",
             numeric && "flex-row-reverse",
             active && "text-foreground",
           )}
@@ -149,15 +150,27 @@ export function SkeletonRows({ cols, rows = 6 }: { cols: number; rows?: number }
   );
 }
 
-/** Cadre défilable d'un tableau (mobile : défilement horizontal). */
-export function TableFrame({ caption, minWidth = "min-w-[40rem]", busy, children }: { caption: string; minWidth?: string; busy?: boolean; children: ReactNode }) {
+/** Colonne secondaire : masquée sur téléphone (à poser sur l'en-tête et la cellule). */
+export const HIDE_ON_MOBILE = "max-md:hidden";
+
+/** La première colonne reste visible pendant le défilement ; sur téléphone elle ne recouvre pas tout le tableau. */
+const FIRST_COLUMN =
+  "[&_tr>:first-child:not([colspan])]:sticky [&_tr>:first-child:not([colspan])]:left-0 [&_tr>:first-child:not([colspan])]:z-1 [&_tr>:first-child:not([colspan])]:bg-card [&_tr>:first-child:not([colspan])]:shadow-[inset_-1px_0_0_var(--border)] max-md:[&_tr>td:first-child:not([colspan])]:max-w-[45vw] max-md:[&_tr>td:first-child:not([colspan])]:min-w-36 max-md:[&_tr>td:first-child:not([colspan])]:wrap-anywhere";
+
+/** Largeur plancher de la première colonne (min-width est ignoré sur une cellule : un bloc vide de 9,5 rem l'impose). */
+const FIRST_COLUMN_FLOOR = "[&_tr>td:first-child:not([colspan])]:after:block [&_tr>td:first-child:not([colspan])]:after:w-38 [&_tr>td:first-child:not([colspan])]:after:content-['']";
+
+/** Sur ordinateur, la dernière colonne (action) reste visible sans défilement. */
+const LAST_COLUMN =
+  "lg:[&_tr>:last-child:not([colspan])]:sticky lg:[&_tr>:last-child:not([colspan])]:right-0 lg:[&_tr>:last-child:not([colspan])]:z-1 lg:[&_tr>:last-child:not([colspan])]:bg-card lg:[&_tr>:last-child:not([colspan])]:shadow-[inset_1px_0_0_var(--border)]";
+
+/** Cadre d'un tableau large : première colonne figée, défilement au clavier. `minWidth` s'écrit avec le préfixe `md:`. */
+export function TableFrame({ caption, minWidth = "md:min-w-[40rem]", busy, stickyAction, children }: { caption: string; minWidth?: string; busy?: boolean; stickyAction?: boolean; children: ReactNode }) {
   return (
-    <div className="max-w-full overflow-x-auto rounded-lg border border-border bg-card" tabIndex={0} role="region" aria-label={caption}>
-      <table className={cn("w-full border-collapse text-sm", minWidth)} aria-busy={busy || undefined}>
-        <caption className="sr-only">{caption}</caption>
-        {children}
-      </table>
-    </div>
+    <Table stickyFirstColumn zebra={false} scrollLabel={caption} className={cn(FIRST_COLUMN, FIRST_COLUMN_FLOOR, stickyAction && LAST_COLUMN, minWidth)} aria-busy={busy || undefined}>
+      <caption className="sr-only">{caption}</caption>
+      {children}
+    </Table>
   );
 }
 

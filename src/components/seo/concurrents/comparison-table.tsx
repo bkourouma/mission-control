@@ -17,7 +17,7 @@ export function ComparisonTable({ rows, siteDomain }: { rows: ComparisonRow[]; s
         accessor: (r) => r.domain,
         render: (r) => (
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="min-w-0 break-all font-medium">{r.domain}</span>
+            <span className="min-w-40 break-all font-medium">{r.domain}</span>
             {r.isSite && <span className="rounded-md bg-primary/15 px-1.5 py-0.5 text-[0.7rem] font-medium text-primary">Votre site</span>}
           </div>
         ),
@@ -83,6 +83,7 @@ export function ComparisonTable({ rows, siteDomain }: { rows: ComparisonRow[]; s
 
   return (
     <DataTable
+      stickyFirstColumn
       columns={columns}
       rows={rows}
       getRowId={(r) => r.domain}

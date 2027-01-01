@@ -1,13 +1,18 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Mail, XCircle } from "lucide-react";
-import { useState } from "react";
+import { Mail } from "lucide-react";
+import { cloneElement, useState } from "react";
 import { toast } from "sonner";
+import { fieldErrorsFrom, type FieldErrors } from "@/components/accounts/form-logic";
+import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, ApiError } from "@/lib/api-client";
@@ -48,17 +53,46 @@ const EMPTY: FormState = {
   smtpSaveToSent: true,
 };
 
-const MSG_ID = "acc-form-msg";
-
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
+/** Champ du formulaire : libellé visible, aide, erreur reliée au champ (`aria-invalid` et `aria-describedby`). */
+function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: React.ReactElement<React.AriaAttributes> }) {
+  const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-err` : null].filter(Boolean).join(" ") || undefined;
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {cloneElement(children, { "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })}
+      {hint && (
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      )}
+      <FieldError id={`${id}-err`}>{error}</FieldError>
     </div>
   );
 }
+
+/** Interrupteur avec son libellé cliquable. */
+function Toggle({ id, checked, onChange, children }: { id: string; checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 pointer-coarse:min-h-11">
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <Label htmlFor={id} className="py-2 text-xs leading-snug font-normal">
+        {children}
+      </Label>
+    </div>
+  );
+}
+
+/** Champ à corriger en premier : clé d'erreur → identifiant du champ. */
+const FIELD_IDS: Record<string, string> = {
+  label: "i-label",
+  email: "i-email",
+  username: "i-user",
+  password: "i-pass",
+  "imap.host": "i-host",
+  "imap.port": "i-port",
+  "smtp.host": "s-host",
+  "smtp.port": "s-port",
+};
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; unseen: number } | { kind: "error"; message: string };
 
@@ -70,7 +104,7 @@ type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; unseen: 
 export function AddAccountDialog({ open, onOpenChange, reconnect }: { open: boolean; onOpenChange: (o: boolean) => void; reconnect?: AccountDto | null }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg">
         {/* Le contenu du dialogue est démonté à la fermeture : le formulaire repart donc vierge (ou prérempli) à chaque ouverture. */}
         <AccountForm reconnect={reconnect ?? null} onDone={() => onOpenChange(false)} />
       </DialogContent>
@@ -98,9 +132,11 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
   const [f, setF] = useState<FormState>(() => initialForm(reconnect));
   const [test, setTest] = useState<TestState>({ kind: "idle" });
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setF((cur) => ({ ...cur, [key]: value }));
     setTest({ kind: "idle" }); // toute modification invalide le test précédent
+    setErrors({});
   };
 
   const preset = IMAP_PRESETS.find((p) => p.id === f.preset);
@@ -119,6 +155,7 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
       smtpSaveToSent: p ? !p.savesSent : cur.smtpSaveToSent,
     }));
     setTest({ kind: "idle" });
+    setErrors({});
   };
 
   const buildPayload = () =>
@@ -131,12 +168,27 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
       smtp: f.smtpEnabled ? { host: f.smtpHost, port: f.smtpPort, secure: f.smtpSecure, saveToSent: f.smtpSaveToSent } : undefined,
     });
 
-  const runTest = async () => {
+  /** Formulaire validé, ou `null` après avoir signalé chaque champ à corriger. */
+  const validate = () => {
     const parsed = buildPayload();
-    if (!parsed.success) return setTest({ kind: "error", message: parsed.error.issues[0]?.message ?? "Formulaire incomplet." });
+    if (parsed.success) {
+      setErrors({});
+      return parsed.data;
+    }
+    const next = fieldErrorsFrom(parsed.error.issues);
+    setErrors(next);
+    setTest({ kind: "idle" });
+    const first = Object.keys(next).find((key) => FIELD_IDS[key]);
+    if (first) document.getElementById(FIELD_IDS[first])?.focus();
+    return null;
+  };
+
+  const runTest = async () => {
+    const data = validate();
+    if (!data) return;
     setTest({ kind: "testing" });
     try {
-      const res = await api<{ unseen: number }>("/api/accounts/test", { method: "POST", body: parsed.data });
+      const res = await api<{ unseen: number }>("/api/accounts/test", { method: "POST", body: data });
       setTest({ kind: "ok", unseen: res.unseen });
       toast.success("Connexion réussie.");
     } catch (err) {
@@ -147,11 +199,11 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
   };
 
   const save = async () => {
-    const parsed = buildPayload();
-    if (!parsed.success) return setTest({ kind: "error", message: parsed.error.issues[0]?.message ?? "Formulaire incomplet." });
+    const data = validate();
+    if (!data) return;
     setSaving(true);
     try {
-      await api<AccountDto>("/api/accounts", { method: "POST", body: parsed.data });
+      await api<AccountDto>("/api/accounts", { method: "POST", body: data });
       toast.success(`Compte « ${f.label} » ajouté — première synchronisation en cours…`);
       void qc.invalidateQueries({ queryKey: STATS_KEY });
       onDone();
@@ -170,13 +222,13 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
     <>
         <DialogHeader>
           <DialogTitle>{reconnect ? `Reconnecter « ${reconnect.label} »` : "Ajouter un compte email"}</DialogTitle>
-          <DialogDescription>Tes identifiants sont chiffrés (AES-256) avant d&apos;être enregistrés. Mission Control ne les affiche jamais.</DialogDescription>
+          <DialogDescription>Vos identifiants sont chiffrés avant d&apos;être enregistrés. Mission Control ne les affiche jamais.</DialogDescription>
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={(v) => setTab(v as "gmail" | "imap")}>
           <TabsList className="w-full">
-            <TabsTrigger value="gmail">Gmail (OAuth)</TabsTrigger>
-            <TabsTrigger value="imap">IMAP / SMTP</TabsTrigger>
+            <TabsTrigger value="gmail">Gmail</TabsTrigger>
+            <TabsTrigger value="imap">Autre (IMAP / SMTP)</TabsTrigger>
           </TabsList>
 
           {/* ── Gmail ── */}
@@ -184,8 +236,8 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
             <Field id="g-label" label="Nom du compte" hint="Ex. « Gmail Pro » — sert à le repérer dans la boîte globale.">
               <Input id="g-label" value={f.label} onChange={(e) => set("label", e.target.value)} placeholder="Gmail Pro" maxLength={60} />
             </Field>
-            <p className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
-              Tu seras redirigé vers Google pour autoriser la lecture et le classement de tes emails. Aucun mot de passe ne passe par Mission Control, et tu peux révoquer l&apos;accès à tout moment depuis ton compte Google.
+            <p className="rounded-lg bg-surface-sunken p-3 text-xs text-muted-foreground">
+              Vous serez redirigé vers Google pour autoriser la lecture et le classement de vos emails. Aucun mot de passe ne passe par Mission Control, et vous pouvez révoquer l&apos;accès à tout moment depuis votre compte Google.
             </p>
             <a href={googleHref} className={buttonVariants({ className: "w-full", size: "lg" })}>
               <Mail data-icon="inline-start" /> Se connecter avec Google
@@ -193,138 +245,114 @@ function AccountForm({ reconnect, onDone }: { reconnect: AccountDto | null; onDo
           </TabsContent>
 
           {/* ── IMAP / SMTP ── */}
-          <TabsContent value="imap" className="space-y-4 pt-3">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="i-label" label="Nom du compte">
-                <Input id="i-label" value={f.label} onChange={(e) => set("label", e.target.value)} placeholder="IMAP Entreprise" maxLength={60} />
-              </Field>
-              <Field id="i-email" label="Adresse email">
-                <Input id="i-email" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="moi@entreprise.com" autoComplete="off" />
-              </Field>
-            </div>
+          <TabsContent value="imap" className="pt-3">
+            <form
+              noValidate
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!saving && test.kind !== "testing") void save();
+              }}
+            >
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="i-label" error={errors.label} label="Nom du compte">
+                  <Input id="i-label" value={f.label} onChange={(e) => set("label", e.target.value)} placeholder="IMAP Entreprise" maxLength={60} />
+                </Field>
+                <Field id="i-email" error={errors.email} label="Adresse email">
+                  <Input id="i-email" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="moi@entreprise.com" autoComplete="off" />
+                </Field>
+              </div>
 
-            <Field id="i-preset" label="Fournisseur" hint={preset?.hint}>
-              <select
-                id="i-preset"
-                value={f.preset}
-                onChange={(e) => applyPreset(e.target.value)}
-                className="h-8 pointer-coarse:h-10 w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&>option]:bg-popover"
-              >
-                <option value="" disabled>
-                  Choisir pour préremplir les serveurs…
-                </option>
-                {IMAP_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
+              <Field id="i-preset" label="Fournisseur" hint={preset?.hint}>
+                <NativeSelect id="i-preset" value={f.preset} onChange={(e) => applyPreset(e.target.value)}>
+                  <option value="" disabled>
+                    Choisir pour préremplir les serveurs…
                   </option>
-                ))}
-              </select>
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="i-user" label="Identifiant" hint="Laisse vide si c'est l'adresse email.">
-                <Input id="i-user" value={f.username} onChange={(e) => set("username", e.target.value)} placeholder={f.email || "identique à l'adresse"} autoComplete="off" />
+                  {IMAP_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </NativeSelect>
               </Field>
-              <Field id="i-pass" label={reconnect ? "Nouveau mot de passe" : "Mot de passe"}>
-                <Input id="i-pass" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} type="password" value={f.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" />
-              </Field>
-            </div>
 
-            <fieldset className="space-y-3 rounded-lg border border-border p-3">
-              <legend className="px-1 text-xs font-medium text-muted-foreground">Réception (IMAP)</legend>
-              <div className="grid grid-cols-[1fr_5.5rem] gap-3">
-                <Field id="i-host" label="Serveur">
-                  <Input id="i-host" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} value={f.imapHost} onChange={(e) => set("imapHost", e.target.value)} placeholder="imap.exemple.com" autoComplete="off" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field id="i-user" error={errors.username} label="Identifiant" hint="Laissez vide si c'est l'adresse email.">
+                  <Input id="i-user" value={f.username} onChange={(e) => set("username", e.target.value)} placeholder={f.email || "identique à l'adresse"} autoComplete="off" />
                 </Field>
-                <Field id="i-port" label="Port">
-                  <Input id="i-port" inputMode="numeric" value={f.imapPort} onChange={(e) => set("imapPort", e.target.value)} />
+                <Field id="i-pass" error={errors.password} label={reconnect ? "Nouveau mot de passe" : "Mot de passe"}>
+                  <Input id="i-pass" type="password" value={f.password} onChange={(e) => set("password", e.target.value)} autoComplete="new-password" />
                 </Field>
               </div>
-              <div className="flex items-center gap-2">
-                <Switch id="i-secure" size="sm" checked={f.imapSecure} onCheckedChange={(v) => set("imapSecure", v)} />
-                <Label htmlFor="i-secure" className="text-xs font-normal">
-                  SSL/TLS direct (port 993)
-                </Label>
-              </div>
-            </fieldset>
 
-            <fieldset className="space-y-3 rounded-lg border border-border p-3">
-              <legend className="px-1 text-xs font-medium text-muted-foreground">Envoi (SMTP) — optionnel</legend>
-              <div className="flex items-center gap-2">
-                <Switch id="s-on" size="sm" checked={f.smtpEnabled} onCheckedChange={(v) => set("smtpEnabled", v)} />
-                <Label htmlFor="s-on" className="text-xs font-normal">
+              <fieldset className="space-y-3 rounded-lg border border-border p-3">
+                <legend className="px-1 text-xs font-medium text-muted-foreground">Réception (IMAP)</legend>
+                <div className="grid grid-cols-[1fr_5.5rem] gap-3">
+                  <Field id="i-host" error={errors["imap.host"]} label="Serveur">
+                    <Input id="i-host" value={f.imapHost} onChange={(e) => set("imapHost", e.target.value)} placeholder="imap.exemple.com" autoComplete="off" />
+                  </Field>
+                  <Field id="i-port" error={errors["imap.port"]} label="Port">
+                    <Input id="i-port" inputMode="numeric" value={f.imapPort} onChange={(e) => set("imapPort", e.target.value)} />
+                  </Field>
+                </div>
+                <Toggle id="i-secure" checked={f.imapSecure} onChange={(v) => set("imapSecure", v)}>
+                  Connexion chiffrée directe (SSL/TLS, port 993)
+                </Toggle>
+              </fieldset>
+
+              <fieldset className="space-y-3 rounded-lg border border-border p-3">
+                <legend className="px-1 text-xs font-medium text-muted-foreground">Envoi (SMTP) — optionnel</legend>
+                <Toggle id="s-on" checked={f.smtpEnabled} onChange={(v) => set("smtpEnabled", v)}>
                   Configurer l&apos;envoi (pour répondre plus tard depuis le dashboard)
-                </Label>
-              </div>
-              {f.smtpEnabled && (
-                <>
-                  <div className="grid grid-cols-[1fr_5.5rem] gap-3">
-                    <Field id="s-host" label="Serveur">
-                      <Input id="s-host" aria-describedby={test.kind === "error" ? MSG_ID : undefined} aria-invalid={test.kind === "error" ? true : undefined} value={f.smtpHost} onChange={(e) => set("smtpHost", e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" />
-                    </Field>
-                    <Field id="s-port" label="Port">
-                      <Input id="s-port" inputMode="numeric" value={f.smtpPort} onChange={(e) => set("smtpPort", e.target.value)} />
-                    </Field>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch id="s-secure" size="sm" checked={f.smtpSecure} onCheckedChange={(v) => set("smtpSecure", v)} />
-                    <Label htmlFor="s-secure" className="text-xs font-normal">
-                      SSL/TLS direct (465) — désactivé = STARTTLS (587)
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch id="s-sent" size="sm" checked={f.smtpSaveToSent} onCheckedChange={(v) => set("smtpSaveToSent", v)} />
-                    <Label htmlFor="s-sent" className="text-xs font-normal">
+                </Toggle>
+                {f.smtpEnabled && (
+                  <>
+                    <div className="grid grid-cols-[1fr_5.5rem] gap-3">
+                      <Field id="s-host" error={errors["smtp.host"]} label="Serveur">
+                        <Input id="s-host" value={f.smtpHost} onChange={(e) => set("smtpHost", e.target.value)} placeholder="smtp.exemple.com" autoComplete="off" />
+                      </Field>
+                      <Field id="s-port" error={errors["smtp.port"]} label="Port">
+                        <Input id="s-port" inputMode="numeric" value={f.smtpPort} onChange={(e) => set("smtpPort", e.target.value)} />
+                      </Field>
+                    </div>
+                    <Toggle id="s-secure" checked={f.smtpSecure} onChange={(v) => set("smtpSecure", v)}>
+                      Connexion chiffrée directe (SSL/TLS, port 465). Désactivé : STARTTLS (port 587)
+                    </Toggle>
+                    <Toggle id="s-sent" checked={f.smtpSaveToSent} onChange={(v) => set("smtpSaveToSent", v)}>
                       Ranger une copie dans « Envoyés » (inutile chez Gmail, Outlook, Yahoo)
-                    </Label>
-                  </div>
-                </>
-              )}
-            </fieldset>
+                    </Toggle>
+                  </>
+                )}
+              </fieldset>
 
-            {test.kind !== "idle" && (
-              <p
-                id={MSG_ID}
-                role={test.kind === "error" ? "alert" : "status"}
-                className={
-                  test.kind === "ok"
-                    ? "flex items-start gap-2 rounded-lg bg-ok/10 p-3 text-sm text-ok ring-1 ring-ok/25"
-                    : test.kind === "error"
-                      ? "flex items-start gap-2 rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25"
-                      : "flex items-center gap-2 text-sm text-muted-foreground"
-                }
-              >
-                {test.kind === "testing" && (
-                  <>
-                    <Loader2 className="size-4 animate-spin" /> Connexion au serveur…
-                  </>
+              {test.kind === "testing" && (
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Spinner label="Connexion au serveur" /> Connexion au serveur…
+                  </p>
                 )}
-                {test.kind === "ok" && (
-                  <>
-                    <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> Connexion réussie — {test.unseen} message{test.unseen > 1 ? "s" : ""} non lu{test.unseen > 1 ? "s" : ""}.
-                  </>
+              {test.kind === "ok" && (
+                  <Alert variant="success" className="p-3">
+                    Connexion réussie — {test.unseen} message{test.unseen > 1 ? "s" : ""} non lu{test.unseen > 1 ? "s" : ""}.
+                  </Alert>
                 )}
-                {test.kind === "error" && (
-                  <>
-                    <XCircle className="mt-0.5 size-4 shrink-0" /> {test.message}
-                  </>
+              {test.kind === "error" && (
+                  <Alert variant="error" className="p-3" title="La connexion n'a pas abouti">
+                    <span className="[overflow-wrap:anywhere]">{test.message}</span>
+                  </Alert>
                 )}
-              </p>
-            )}
 
-            <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onDone()} disabled={saving}>
-                Annuler
-              </Button>
-              <Button type="button" variant="outline" onClick={runTest} disabled={test.kind === "testing" || saving}>
-                {test.kind === "testing" && <Loader2 className="animate-spin" data-icon="inline-start" />}
-                Tester la connexion
-              </Button>
-              <Button type="button" onClick={save} disabled={saving || test.kind === "testing"}>
-                {saving && <Loader2 className="animate-spin" data-icon="inline-start" />}
-                {saving ? "Enregistrement…" : reconnect ? "Enregistrer" : "Ajouter le compte"}
-              </Button>
-            </DialogFooter>
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => onDone()} disabled={saving}>
+                  Annuler
+                </Button>
+                <Button type="button" variant="outline" onClick={runTest} loading={test.kind === "testing"} disabled={saving}>
+                  Tester la connexion
+                </Button>
+                <Button type="submit" loading={saving} disabled={test.kind === "testing"}>
+                  {saving ? "Enregistrement…" : reconnect ? "Enregistrer" : "Ajouter le compte"}
+                </Button>
+              </DialogFooter>
+            </form>
           </TabsContent>
         </Tabs>
     </>

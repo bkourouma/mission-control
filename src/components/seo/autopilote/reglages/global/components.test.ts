@@ -20,6 +20,30 @@ const FORBIDDEN = /MC_SEO_|GITHUB_MERGE_TOKEN|jeton|pull request/i;
 
 const banner = (state: GeneralState, mergeState: MergeState = "ACTIVE") => html(createElement(GeneralBanner, { state, mergeState, onAction: noop }));
 
+describe("action immédiate sans réponse", () => {
+  const fusions = (over: object) => html(createElement(MergeCard, { policy: { mergeEnabled: true }, mergeState: "ACTIVE", onAction: noop, ...over }));
+  const general = (over: object) => html(createElement(GeneralBanner, { state: "ACTIVE", mergeState: "ACTIVE", onAction: noop, ...over }));
+  it("« Tout couper » n'est jamais désactivé par une autre demande", () => {
+    const h = general({ blocked: true });
+    expect(h).toContain("Tout couper");
+    expect(h).not.toMatch(/<button[^>]* disabled=/);
+    expect(h).not.toContain("Demande en cours…");
+  });
+  it("le bouton d'origine tourne, les autres actions sont désactivées et disent pourquoi", () => {
+    for (const rendu of [fusions, (over: object) => general({ state: "OFF_POLICY", ...over })]) {
+      const envoye = rendu({ busy: true });
+      expect(envoye).toMatch(/<button[^>]*aria-busy="true"/);
+      expect(envoye).toContain("animate-spin");
+      expect(envoye).toContain("Demande en cours…");
+      const autre = rendu({ blocked: true });
+      expect(autre).toMatch(/<button[^>]*disabled/);
+      expect(autre).not.toContain("animate-spin");
+      expect(autre).toContain("Demande en cours…");
+      expect(rendu({})).not.toContain("Demande en cours…");
+    }
+  });
+});
+
 describe("GeneralBanner", () => {
   it("actif : vert, bouton « Tout couper » et lien vers le journal", () => {
     const h = banner("ACTIVE");
@@ -62,14 +86,13 @@ describe("GeneralBanner", () => {
       expect(h).not.toContain("met en ligne seul");
     }
   });
-  it("éteint par le serveur : texte simple, nom du réglage seulement dans « Détail technique »", () => {
+  it("éteint par le serveur : texte simple, aucun nom de réglage du serveur", () => {
     const h = banner("OFF_ENV");
     expect(h).toContain("L'autopilote n'est pas encore mis en service sur le serveur");
     expect(h).toContain("<details");
     expect(h).toContain("Détail technique");
-    expect(h).toContain("MC_SEO_AUTONOMY_ENABLED");
-    expect(outsideDetails(h)).not.toContain("MC_SEO_");
-    expect(banner("OFF_SUPERVISOR")).toContain("MC_SEO_SUPERVISOR_ENABLED");
+    expect(h).not.toContain("MC_SEO_");
+    expect(banner("OFF_SUPERVISOR")).not.toContain("MC_SEO_");
     expect(banner("OFF_SUPERVISOR")).toContain("Le superviseur SEO, qui prépare les propositions, est éteint sur le serveur");
     expect(banner("ACTIVE")).not.toContain("<details");
   });
@@ -97,15 +120,14 @@ describe("ConfirmBody", () => {
 });
 
 describe("MergeCard (détail technique)", () => {
-  it("serveur : nom du réglage seulement dans « Détail technique »", () => {
+  it("serveur : précision repliée, sans nom de réglage", () => {
     const h = html(createElement(MergeCard, { policy: { mergeEnabled: true }, mergeState: "OFF_ENV", onAction: noop }));
     expect(h).toContain("Le serveur interdit les mises en ligne automatiques. Cela se règle à l'installation du serveur.");
-    expect(h).toContain("MC_SEO_AUTONOMY_MERGE_ENABLED");
-    expect(outsideDetails(h)).not.toMatch(FORBIDDEN);
+    expect(h).toContain("Détail technique");
+    expect(h).not.toMatch(FORBIDDEN);
     const t = html(createElement(MergeCard, { policy: { mergeEnabled: true }, mergeState: "NO_TOKEN", onAction: noop }));
     expect(t).toContain("l'autorisation de mise en ligne n'est pas configurée sur le serveur");
-    expect(t).toContain("GITHUB_MERGE_TOKEN");
-    expect(outsideDetails(t)).not.toMatch(FORBIDDEN);
+    expect(t).not.toMatch(FORBIDDEN);
   });
 });
 

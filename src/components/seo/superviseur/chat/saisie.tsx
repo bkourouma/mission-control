@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowUp, Paperclip, Square } from "lucide-react";
+import { ArrowUp, Paperclip, Square, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { CHAT_LIMITS } from "@/lib/seo/chat/types";
 import { compteurSaisie } from "./chat-formats";
 import { LIBELLES } from "./chat-libelles";
@@ -78,7 +79,7 @@ export function Saisie({ valeur, onChange, onEnvoyer, onArreter, enFlux, blocage
 
   return (
     <div
-      className={cn("mx-auto w-full max-w-3xl px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]", survol && "rounded-lg outline-2 outline-dashed outline-ring")}
+      className={cn("mx-auto w-full max-w-3xl shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]", survol && "rounded-lg outline-2 outline-dashed outline-ring")}
       onDragOver={(e) => {
         if (!peutJoindre || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -109,7 +110,8 @@ export function Saisie({ valeur, onChange, onEnvoyer, onArreter, enFlux, blocage
       <label htmlFor={`${id}-champ`} className="sr-only">
         {LIBELLES.saisieLabel}
       </label>
-      <div className="flex items-end gap-2">
+      {/* Téléphone : le champ prend toute la largeur, les boutons passent dessous. */}
+      <div className="flex flex-wrap items-end gap-2 sm:flex-nowrap">
         {onAjouterPieces ? (
           <>
             <input
@@ -137,7 +139,7 @@ export function Saisie({ valeur, onChange, onEnvoyer, onArreter, enFlux, blocage
             </Button>
           </>
         ) : null}
-        <textarea
+        <Textarea
           id={`${id}-champ`}
           ref={ref}
           value={valeur}
@@ -161,14 +163,10 @@ export function Saisie({ valeur, onChange, onEnvoyer, onArreter, enFlux, blocage
             }
           }}
           style={{ minHeight: HAUTEUR_MIN, maxHeight: HAUTEUR_MAX }}
-          className={cn(
-            "block min-w-0 flex-1 resize-none overflow-y-auto rounded-lg border border-input bg-transparent px-3 py-2.5 text-base leading-6 outline-none transition-colors motion-reduce:transition-none md:text-sm",
-            "placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
-            "disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-60 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-input/30",
-          )}
+          className="order-first block min-w-0 basis-full resize-none sm:order-none sm:flex-1 overflow-y-auto px-3 py-2.5 leading-6"
         />
         {enFlux ? (
-          <Button type="button" variant="destructive" size="lg" className="h-11 min-w-24 shrink-0 px-3" aria-label="Arrêter la réponse du superviseur" onClick={onArreter}>
+          <Button type="button" variant="destructive" size="lg" className="ml-auto h-11 shrink-0 px-3 sm:ml-0 sm:min-w-24" aria-label="Arrêter la réponse du superviseur" onClick={onArreter}>
             <Square aria-hidden className="fill-current" />
             {LIBELLES.arreter}
           </Button>
@@ -176,7 +174,7 @@ export function Saisie({ valeur, onChange, onEnvoyer, onArreter, enFlux, blocage
           <Button
             type="button"
             size="lg"
-            className="h-11 min-w-24 shrink-0 px-3"
+            className="ml-auto h-11 min-w-24 shrink-0 px-3 sm:ml-0"
             aria-label={LIBELLES_SAISIE.envoyerAria}
             disabled={!envoyable}
             onClick={envoyer}
@@ -188,12 +186,13 @@ export function Saisie({ valeur, onChange, onEnvoyer, onArreter, enFlux, blocage
       </div>
       <div className="mt-1.5 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-xs">
         <div className="min-w-0 flex-1 space-y-1">
-          <p id={idAide} className="text-muted-foreground">
+          <p id={idAide} className="text-muted-foreground pointer-coarse:sr-only">
             {LIBELLES.saisieAide}
           </p>
           {message && (
-            <p id={idBlocage} role="status" className="font-medium text-foreground">
-              {message}
+            <p id={idBlocage} role="status" className={cn("flex items-start gap-1.5 font-medium", blocage === "non_configure" ? "text-destructive" : "text-foreground")}>
+              {blocage === "non_configure" ? <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : null}
+              <span>{message}</span>
             </p>
           )}
         </div>

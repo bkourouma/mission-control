@@ -5,12 +5,16 @@
  */
 import type { AttenteDto, WaitAuthDto, WaitQueueDto } from "@/lib/seo/superviseur/attente";
 import { ageLabel } from "./logic";
+import { messageLisible } from "./messages-lisibles";
 import type { RecommendationDto } from "./types";
 
 export const MANUAL_LABEL = "À faire à la main";
 
 /** « 3 runs », « 1 run » : accord simple. */
 const plural = (n: number, one: string, many: string): string => `${n} ${n > 1 ? many : one}`;
+
+/** Message du serveur sans nom de réglage ni commande (voir messages-lisibles.ts). */
+export const plainMessage = messageLisible;
 
 /** Âge sans le « il y a » (« 3 h », « à l'instant » reste tel quel) pour les phrases « depuis ... ». */
 export function sinceLabel(iso: string | null | undefined, now?: Date): string {
@@ -31,10 +35,10 @@ export function rowWaitLabel(rec: Pick<RecommendationDto, "id" | "status" | "kin
 
 /** Phrase sur la file des runs Claude. */
 export function queueLine(queue: WaitQueueDto, now?: Date): string {
-  const running = queue.running > 0 ? ` ${plural(queue.running, "run est en cours", "runs sont en cours")}.` : "";
-  if (queue.queued <= 0) return `Aucun run en file d'attente.${running}`;
+  const running = queue.running > 0 ? ` ${plural(queue.running, "tâche Claude est en cours", "tâches Claude sont en cours")}.` : "";
+  if (queue.queued <= 0) return `Aucune tâche Claude en file d'attente.${running}`;
   const oldest = queue.oldestQueuedAt ? `, le plus ancien depuis ${sinceLabel(queue.oldestQueuedAt, now)}` : "";
-  return `${plural(queue.queued, "run", "runs")} en file${oldest}.${running}`;
+  return `${plural(queue.queued, "tâche Claude", "tâches Claude")} en file${oldest.replace("le plus ancien", "la plus ancienne")}.${running}`;
 }
 
 /** Phrase sur le mode d'authentification de l'IA, vu depuis le dashboard (le conteneur du serveur peut différer). */
@@ -46,7 +50,7 @@ export function authLine(auth: WaitAuthDto | null): string {
       : `IA : ${auth.modeLabel} : aucune tâche IA n'est lancée automatiquement.`;
   }
   if (auth.mode === "API") return `IA : ${auth.modeLabel} (le mode abonnement n'est pas requis).`;
-  return `IA : ${auth.modeLabel}, ${auth.subscriptionReady ? "jeton configuré" : "jeton non configuré"} (tel que vu par le dashboard).`;
+  return `IA : ${auth.modeLabel}, ${auth.subscriptionReady ? "jeton configuré" : "jeton non configuré"} (tel que vu par le tableau de bord).`;
 }
 
 /** « la plus ancienne depuis 3 jours » (ou chaîne vide sans date). */

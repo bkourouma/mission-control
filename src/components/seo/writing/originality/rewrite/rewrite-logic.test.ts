@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
+import { aiErrorFromHttp } from "@/lib/seo/ai/errors";
 import type { CopiedPassage, RewriteProposal } from "@/lib/seo/originality/types";
 import { makeReport } from "../fixtures";
 import {
@@ -90,7 +91,13 @@ describe("classifyRewriteError", () => {
   it("402 et 503 : lien vers Paramètres › IA", () => {
     const cap = classifyRewriteError(new ApiError(402, "Plafond atteint."));
     expect(cap).toMatchObject({ kind: "cap_reached", settingsAnchor: "ia" });
-    expect(classifyRewriteError(new ApiError(503, "Erreur 503"))).toMatchObject({ kind: "not_configured", settingsAnchor: "ia" });
+    const absent = "L'IA n'est pas configurée : ajoutez la clé OPENROUTER_API_KEY dans le fichier .env du serveur, puis redémarrez l'application.";
+    expect(classifyRewriteError(new ApiError(503, absent))).toMatchObject({ kind: "not_configured", settingsAnchor: "ia" });
+  });
+
+  it("503 sans message (intermédiaire) et crédit épuisé : ni réglage manquant, ni plafond", () => {
+    expect(classifyRewriteError(new ApiError(503, "Erreur 503"))).toMatchObject({ kind: "other", title: "Réécriture impossible", settingsAnchor: null });
+    expect(classifyRewriteError(new ApiError(402, aiErrorFromHttp(402).message))).toMatchObject({ kind: "other", title: "Crédit du service épuisé", settingsAnchor: null });
   });
 
   it("409 avec code", () => {

@@ -2,6 +2,7 @@
 
 import type { FormEvent, ReactNode } from "react";
 import { ChevronDown, Loader2 } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -30,9 +31,9 @@ export const hasAdvancedError = (errors: FormErrors) => ADVANCED_FIELDS.some((f)
 
 function Group({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-titre`} className="space-y-4">
+    <section aria-labelledby={`${id}-titre`} className="space-y-4 border-t pt-6">
       <div>
-        <h3 id={`${id}-titre`} className="text-base font-semibold">
+        <h3 id={`${id}-titre`} className="type-section-title">
           {title}
         </h3>
         {description && <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">{description}</p>}
@@ -75,7 +76,7 @@ export function PolicyForm(props: PolicyFormProps) {
   return (
     <form onSubmit={submit} noValidate aria-labelledby="formulaire-titre" className="space-y-8 rounded-xl border bg-card p-4 md:p-5">
       <div>
-        <h2 id="formulaire-titre" className="text-lg font-semibold">
+        <h2 id="formulaire-titre" className="type-section-title">
           Ce que l&apos;autopilote peut approuver seul
         </h2>
         <p className="mt-0.5 max-w-prose text-sm text-muted-foreground">
@@ -83,7 +84,12 @@ export function PolicyForm(props: PolicyFormProps) {
         </p>
       </div>
 
-      <Group id="criteres" title="Critères d'approbation">
+      <Alert variant="warning" role="none" title="Ces cases autorisent l'autopilote à agir sans vous">
+        Une recommandation qui remplit tous les critères cochés peut être approuvée puis traitée sans vous demander, sur tous les sites qui suivent ces réglages
+        généraux. Les changements ne s&apos;appliquent qu&apos;après « Enregistrer les réglages ».
+      </Alert>
+
+      <Group id="criteres" title="Critères d'approbation" description="Plus vous cochez de cases, plus l'autopilote agit seul.">
         <CheckGroup
           legend="Types d'actions"
           help={GROUP_HELP.kinds}
@@ -148,7 +154,7 @@ export function PolicyForm(props: PolicyFormProps) {
         </div>
       </Group>
 
-      <Group id="auth" title="Comment l'IA est payée">
+      <Group id="auth" title="Comment l'IA est payée" description="Choisissez d'où vient l'argent qui paie le travail de l'IA.">
         <div className="space-y-1.5">
           <Label htmlFor="ap-authMode">Mode de paiement de l&apos;IA</Label>
           <NativeSelect id="ap-authMode" value={draft.authMode} aria-describedby="ap-authMode-aide" className="md:max-w-md" onChange={(e) => onChange({ authMode: e.target.value as AuthMode })}>
@@ -186,18 +192,18 @@ export function PolicyForm(props: PolicyFormProps) {
         </p>
       </Group>
 
-      <Group id="rythme" title="Rythme">
+      <Group id="rythme" title="Rythme" description="À quelle fréquence l'autopilote repasse sur un site.">
         <NumberField id="ap-eventMinIntervalMinutes" label="Délai minimal entre deux passages déclenchés par un événement" help={FIELD_HELP.eventMinIntervalMinutes} unit="minutes" value={draft.eventMinIntervalMinutes} error={errors.eventMinIntervalMinutes} onChange={(v) => onChange({ eventMinIntervalMinutes: v })} />
       </Group>
 
-      <section aria-labelledby="avance-titre" className="space-y-4">
-        <h3 id="avance-titre" className="text-base font-semibold">
+      <section aria-labelledby="avance-titre" className="space-y-4 border-t pt-4">
+        <h3 id="avance-titre" className="type-section-title">
           <button
             type="button"
             aria-expanded={advancedOpen}
             aria-controls="avance-contenu"
             onClick={props.onToggleAdvanced}
-            className="flex min-h-10 w-full items-center gap-2 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="flex min-h-10 w-full items-center gap-2 rounded-lg text-left pointer-coarse:min-h-11 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <ChevronDown className={`size-4 shrink-0 transition-transform ${advancedOpen ? "" : "-rotate-90"}`} aria-hidden />
             Réglages avancés

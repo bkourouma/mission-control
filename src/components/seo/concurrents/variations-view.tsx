@@ -56,8 +56,8 @@ export function VariationsView({ report }: { report: VariationsReport }) {
             aria-pressed={filter === "all"}
             onClick={() => setFilter("all")}
             className={cn(
-              "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
-              filter === "all" ? "border-foreground/40 bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+              "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11",
+              filter === "all" ? "border-primary bg-primary/12 font-semibold text-foreground" : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
             Tous <span className="tabular-nums">{formatCount(total)}</span>
@@ -71,8 +71,8 @@ export function VariationsView({ report }: { report: VariationsReport }) {
                 aria-pressed={active}
                 onClick={() => setFilter(active ? "all" : p.id)}
                 className={cn(
-                  "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
-                  active ? "border-foreground/40 bg-muted font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+                  "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-3 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11",
+                  active ? "border-primary bg-primary/12 font-semibold text-foreground" : "border-border text-muted-foreground hover:text-foreground",
                 )}
               >
                 <span aria-hidden className={PILL_TONE[p.id]}>

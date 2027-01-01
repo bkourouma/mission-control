@@ -49,7 +49,7 @@ export function ExportButton({ siteId, auditId, view, disabled }: { siteId: stri
 
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
-      <Button type="button" variant="outline" className="pointer-coarse:min-h-10" onClick={onClick} disabled={disabled || busy} aria-busy={busy}>
+      <Button type="button" variant="outline" onClick={onClick} disabled={disabled || busy} aria-busy={busy}>
         {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Download aria-hidden="true" />}
         {busy ? "Export en cours…" : "Exporter en CSV"}
       </Button>

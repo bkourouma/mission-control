@@ -1,12 +1,16 @@
 "use client";
 
+import { failureMessage } from "@/components/ui/failure-message";
 import { ArrowDown, ArrowUp, Check, FolderOpen, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Alert } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api-client";
 import type { FolderDto, SiteDto } from "@/lib/seo/sites-types";
 
@@ -112,57 +116,66 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
   const confirmDelete = async () => {
     if (!toDelete) return;
     const f = toDelete;
-    const ok = await run(async () => {
+    // Sans `run` : un échec remonte à la confirmation, seule à l'afficher.
+    setBusy(true);
+    setError(null);
+    try {
       await api(`${BASE}/${f.id}`, { method: "DELETE" });
       setFolders((prev) => prev.filter((x) => x.id !== f.id));
       toast.success(`Dossier « ${f.name} » supprimé`);
-    });
-    if (ok) setToDelete(null);
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const iconBtn = "text-muted-foreground hover:text-foreground pointer-coarse:size-10";
+  const iconBtn = "text-muted-foreground hover:text-foreground";
 
   return (
     <div className="space-y-4">
-      <form onSubmit={create} className="flex gap-2">
-        <Input
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          placeholder="Nom du nouveau dossier"
-          aria-label="Nom du nouveau dossier"
-          maxLength={60}
-          disabled={busy}
-          className="min-w-0 flex-1 pointer-coarse:h-10"
-        />
-        <Button type="submit" disabled={busy || !newName.trim()}>
-          {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
-          Ajouter
-        </Button>
+      <form onSubmit={create} className="space-y-1.5">
+        <Label htmlFor="nouveau-dossier">Nom du nouveau dossier</Label>
+        <div className="flex gap-2">
+          <Input
+            id="nouveau-dossier"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Exemple : Immobilier"
+            aria-describedby="nouveau-dossier-aide"
+            maxLength={60}
+            disabled={busy}
+            className="min-w-0 flex-1"
+          />
+          <Button type="submit" disabled={busy || !newName.trim()}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
+            Ajouter
+          </Button>
+        </div>
+        <p id="nouveau-dossier-aide" className="text-xs text-muted-foreground">
+          Le rangement d&apos;un site se choisit ensuite dans ses paramètres, section « Dossier ».
+        </p>
       </form>
 
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <Alert variant="error">{error}</Alert>}
 
       {folders.length === 0 && (
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-card px-4 py-8 text-center">
-          <FolderOpen className="size-6 text-muted-foreground" aria-hidden />
-          <p className="text-sm font-medium">Aucun dossier pour l&apos;instant</p>
-          <p className="max-w-prose text-sm text-muted-foreground">Créez un premier dossier ci-dessus, par exemple par activité ou par marque, puis rangez-y vos sites.</p>
-        </div>
+        <EmptyState
+          bordered
+          icon={<FolderOpen />}
+          title="Aucun dossier pour l'instant"
+          description="Créez un premier dossier ci-dessus, par exemple par activité ou par marque, puis rangez-y vos sites."
+        />
       )}
 
-      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
+      <ul aria-label="Dossiers" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
         {folders.map((f, i) => {
           const inFolder = sitesByFolder.get(f.id) ?? [];
           const preview = inFolder.slice(0, PREVIEW_COUNT).map((s) => s.name);
           const more = inFolder.length - preview.length;
           const editing = editingId === f.id;
           return (
-            <li key={f.id} className="flex items-center gap-2 px-3 py-2 pointer-coarse:py-3">
-              <div className="min-w-0 flex-1">
+            <li key={f.id} className="flex flex-wrap items-center gap-2 px-3 py-2 pointer-coarse:py-3">
+              <div className="min-w-0 flex-1 basis-40">
                 {editing ? (
                   <Input
                     autoFocus
@@ -172,7 +185,6 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
                     aria-label={`Nouveau nom du dossier « ${f.name} »`}
                     maxLength={60}
                     disabled={busy}
-                    className="pointer-coarse:h-10"
                   />
                 ) : (
                   <>
@@ -189,7 +201,7 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
                   </>
                 )}
               </div>
-              <div className="flex shrink-0 items-center">
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 {editing ? (
                   <>
                     <Button variant="ghost" size="icon-sm" className={iconBtn} onClick={() => void saveEdit(f)} disabled={busy} aria-label={`Enregistrer le nom du dossier « ${f.name} »`}>
@@ -210,7 +222,7 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
                     <Button variant="ghost" size="icon-sm" className={iconBtn} onClick={() => startEdit(f)} disabled={busy} aria-label={`Renommer le dossier « ${f.name} »`} title="Renommer">
                       <Pencil aria-hidden />
                     </Button>
-                    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive pointer-coarse:size-10" onClick={() => setToDelete(f)} disabled={busy} aria-label={`Supprimer le dossier « ${f.name} »`} title="Supprimer">
+                    <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" onClick={() => setToDelete(f)} disabled={busy} aria-label={`Supprimer le dossier « ${f.name} »`} title="Supprimer">
                       <Trash2 aria-hidden />
                     </Button>
                   </>
@@ -227,29 +239,22 @@ export function FoldersManager({ initialFolders, sites }: { initialFolders: Fold
         </li>
       </ul>
 
-      <Dialog open={toDelete !== null} onOpenChange={(o) => !o && !busy && setToDelete(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Supprimer le dossier « {toDelete?.name} » ?</DialogTitle>
-            <DialogDescription>
-              {(toDelete?.siteCount ?? 0) > 1
-                ? `Ses ${toDelete?.siteCount} sites ne seront pas supprimés : ils passeront dans « Sans dossier ».`
-                : (toDelete?.siteCount ?? 0) === 1
-                  ? "Son site ne sera pas supprimé : il passera dans « Sans dossier »."
-                  : "Ce dossier ne contient aucun site."}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setToDelete(null)} disabled={busy}>
-              Annuler
-            </Button>
-            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={busy}>
-              {busy && <Loader2 className="animate-spin" aria-hidden />}
-              Supprimer
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        destructive
+        open={toDelete !== null}
+        onOpenChange={(o) => !o && setToDelete(null)}
+        title={`Supprimer le dossier « ${toDelete?.name ?? ""} » ?`}
+        description={
+          (toDelete?.siteCount ?? 0) > 1
+            ? `Ses ${toDelete?.siteCount} sites ne seront pas supprimés : ils passeront dans « Sans dossier ».`
+            : (toDelete?.siteCount ?? 0) === 1
+              ? "Son site ne sera pas supprimé : il passera dans « Sans dossier »."
+              : "Ce dossier ne contient aucun site."
+        }
+        confirmLabel="Supprimer le dossier"
+        onConfirm={confirmDelete}
+        errorMessage={failureMessage("La suppression du dossier a échoué.")}
+      />
     </div>
   );
 }

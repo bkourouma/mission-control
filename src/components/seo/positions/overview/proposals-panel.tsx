@@ -79,10 +79,10 @@ export function ProposalsPanel({
               </div>
               {!readOnly ? (
                 <div className="flex shrink-0 gap-2">
-                  <Button size="sm" className="pointer-coarse:h-10" aria-label={`Suivre ${quotedQueryWithPlace(k.query, k.place)}`} disabled={full || busy !== null} onClick={() => void decide(k, "TRACKED")}>
+                  <Button size="sm" variant="outline" aria-label={`Suivre ${quotedQueryWithPlace(k.query, k.place)}`} disabled={full || busy !== null} onClick={() => void decide(k, "TRACKED")}>
                     {busy === k.id ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />} Suivre
                   </Button>
-                  <Button size="sm" variant="ghost" className="pointer-coarse:h-10" aria-label={`Écarter ${quotedQueryWithPlace(k.query, k.place)}`} disabled={busy !== null} onClick={() => void decide(k, "REJECTED")}>
+                  <Button size="sm" variant="ghost" aria-label={`Écarter ${quotedQueryWithPlace(k.query, k.place)}`} disabled={busy !== null} onClick={() => void decide(k, "REJECTED")}>
                     Écarter
                   </Button>
                 </div>
@@ -108,7 +108,7 @@ export function ProposalsPanel({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    className="pointer-coarse:size-9"
+
                     disabled={busy !== null}
                     onClick={() => void decide(k, "PROPOSED")}
                     title={`Remettre ${quotedQueryWithPlace(k.query, k.place)} dans les propositions`}

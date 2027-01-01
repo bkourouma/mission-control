@@ -15,16 +15,16 @@ import { formatUsd } from "@/lib/seo/backlinks/cost";
 import type { AuthorityComparison, ComparisonEnvelope, LaunchBody } from "@/lib/seo/backlinks/types";
 import { cn } from "@/lib/utils";
 import { ExportButton } from "./export-button";
-import { ErrorBlock, SkeletonRows, TableFrame, Th } from "./parts";
+import { ErrorBlock, HIDE_ON_MOBILE, SkeletonRows, TableFrame, Th } from "./parts";
 import { DASH, apiErrorMessage, barWidth, comparisonUrl, fetchJson, formatGap, formatIsoDay, formatPercentValue, launchOffer } from "./table-logic";
 import { useFetched } from "./use-fetched";
 
-const TONE_BAR: Record<string, string> = { good: "bg-ok", ok: "bg-high", weak: "bg-destructive", unknown: "bg-muted-foreground" };
+const TONE_BAR: Record<string, string> = { good: "bg-success", ok: "bg-warning", weak: "bg-destructive", unknown: "bg-muted-foreground" };
 
 function Notice({ icon, title, children, warn }: { icon: ReactNode; title: string; children?: ReactNode; warn?: boolean }) {
   return (
-    <div className={cn("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm", warn ? "border-high/40 bg-high/10" : "border-border bg-card")}>
-      <span className={cn("mt-0.5 shrink-0", warn ? "text-high" : "text-muted-foreground")} aria-hidden>
+    <div className={cn("flex items-start gap-3 rounded-xl border px-4 py-3 text-sm", warn ? "border-warning/40 bg-warning/10" : "border-border bg-card")}>
+      <span className={cn("mt-0.5 shrink-0", warn ? "text-warning" : "text-muted-foreground")} aria-hidden>
         {icon}
       </span>
       <div className="min-w-0 space-y-1">
@@ -37,28 +37,28 @@ function Notice({ icon, title, children, warn }: { icon: ReactNode; title: strin
 
 function ComparisonTable({ comparison, loading }: { comparison: AuthorityComparison; loading?: boolean }) {
   return (
-    <TableFrame caption="Autorité de votre site et de vos concurrents" minWidth="min-w-[44rem]" busy={loading}>
+    <TableFrame caption="Autorité de votre site et de vos concurrents" minWidth="md:min-w-[44rem]" busy={loading}>
       <thead className="bg-card shadow-[0_1px_0_var(--border)]">
         <tr>
           <Th>Domaine</Th>
-          <Th className="min-w-36">
+          <Th className="md:min-w-36">
             <span className="inline-flex items-center gap-1">
               Autorité (0-100)
               <InfoTip label="Autorité" text="Estimation de DataForSEO ramenée de 0 à 100 : plus elle est haute, plus le domaine reçoit de liens de qualité. Ce n'est pas une mesure officielle de Google." />
             </span>
           </Th>
           <Th numeric title="Différence d'autorité entre ce domaine et votre site, en points">Écart avec votre site</Th>
-          <Th numeric title="Nombre total de liens externes pointant vers ce domaine">Liens entrants</Th>
-          <Th numeric title="Nombre de sites différents qui font un lien vers ce domaine">Domaines référents</Th>
-          <Th numeric title="Part des liens qui transmettent de l'autorité (les autres sont en nofollow)">% dofollow</Th>
-          <Th title="Date du relevé utilisé pour ce domaine">Données du</Th>
+          <Th className={HIDE_ON_MOBILE} numeric title="Nombre total de liens externes pointant vers ce domaine">Liens entrants</Th>
+          <Th className={HIDE_ON_MOBILE} numeric title="Nombre de sites différents qui font un lien vers ce domaine">Domaines référents</Th>
+          <Th className={HIDE_ON_MOBILE} numeric title="Part des liens qui transmettent de l'autorité (les autres sont en nofollow)">% dofollow</Th>
+          <Th className={HIDE_ON_MOBILE} title="Date du relevé utilisé pour ce domaine">Données du</Th>
         </tr>
       </thead>
       <tbody>
         {comparison.rows.map((row) => {
           const level = authorityLevel(row.authority);
           return (
-            <tr key={row.domain} className={cn("border-t border-border", row.isOwn && "bg-primary/10 font-medium")}>
+            <tr key={row.domain} className={cn("border-t border-border", row.isOwn && "font-medium [&>td]:bg-[color-mix(in_oklab,var(--primary)_10%,var(--card))]!")}>
               <td className="max-w-[14rem] px-3 py-2 break-all">
                 {row.domain}
                 {row.isOwn ? <span className="ml-2 rounded-full border border-border px-2 py-0.5 text-[0.7rem] font-normal">Votre site</span> : null}
@@ -84,10 +84,10 @@ function ComparisonTable({ comparison, loading }: { comparison: AuthorityCompari
                 )}
               </td>
               <td className="px-3 py-2 text-right tabular-nums">{row.isOwn ? <span className="text-muted-foreground">{DASH}</span> : formatGap(row.gapToOwn)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{formatCount(row.backlinks)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{formatCount(row.referringDomains)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{formatPercentValue(row.dofollowPercent)}</td>
-              <td className="px-3 py-2 whitespace-nowrap">{formatIsoDay(row.collectedAt)}</td>
+              <td className={cn("px-3 py-2 text-right tabular-nums", HIDE_ON_MOBILE)}>{formatCount(row.backlinks)}</td>
+              <td className={cn("px-3 py-2 text-right tabular-nums", HIDE_ON_MOBILE)}>{formatCount(row.referringDomains)}</td>
+              <td className={cn("px-3 py-2 text-right tabular-nums", HIDE_ON_MOBILE)}>{formatPercentValue(row.dofollowPercent)}</td>
+              <td className={cn("px-3 py-2 whitespace-nowrap", HIDE_ON_MOBILE)}>{formatIsoDay(row.collectedAt)}</td>
             </tr>
           );
         })}
@@ -167,8 +167,8 @@ export function ComparisonPanel({ siteId, competitors }: { siteId: string; compe
       ) : null}
 
       {envelope?.status === "not_configured" ? (
-        <Notice icon={<Ban className="size-4" />} title="Les identifiants DataForSEO ne sont pas renseignés" warn>
-          <p>Demandez à la personne qui administre le serveur de les renseigner : aucune comparaison ne peut être lancée d&apos;ici là.</p>
+        <Notice icon={<Ban className="size-4" />} title="Le service de mesure DataForSEO n’est pas connecté" warn>
+          <p>Demandez à la personne qui administre l’application de le connecter : aucune comparaison ne peut être lancée d&apos;ici là.</p>
         </Notice>
       ) : null}
 
@@ -210,23 +210,22 @@ export function ComparisonPanel({ siteId, competitors }: { siteId: string; compe
               variant={offer.kind === "refresh" ? "outline" : "default"}
               disabled={!offer.enabled || launching}
               onClick={() => setConfirming(true)}
-              className="pointer-coarse:min-h-10"
             >
               {offer.kind === "refresh" ? <RefreshCw aria-hidden /> : <Play aria-hidden />}
               {verb} ({formatUsd(offer.costUsd)})
             </Button>
           ) : (
-            <div role="alertdialog" aria-label="Confirmer le coût" className="space-y-3 rounded-xl border border-high/40 bg-high/10 px-4 py-3 text-sm">
+            <div role="alertdialog" aria-label="Confirmer le coût" className="space-y-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
               <p>
                 {offer.kind === "refresh" ? "Cette actualisation ignore les données en cache et" : "Cette comparaison"} sera facturée jusqu&apos;à{" "}
                 <strong className="tabular-nums">{formatUsd(offer.costUsd)}</strong> sur votre compte DataForSEO. Voulez-vous continuer ?
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" onClick={() => void launch()} disabled={launching} className="pointer-coarse:min-h-10">
+                <Button type="button" onClick={() => void launch()} disabled={launching}>
                   {launching ? <Loader2 className="animate-spin" aria-hidden /> : null}
                   {launching ? "Comparaison en cours…" : `Confirmer (${formatUsd(offer.costUsd)})`}
                 </Button>
-                <Button type="button" variant="outline" onClick={() => setConfirming(false)} disabled={launching} className="pointer-coarse:min-h-10">
+                <Button type="button" variant="outline" onClick={() => setConfirming(false)} disabled={launching}>
                   Annuler
                 </Button>
               </div>

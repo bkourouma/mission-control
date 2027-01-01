@@ -1,9 +1,10 @@
 "use client";
 
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PageOriginalityResponse } from "@/lib/seo/page-originality/ports";
 import { createPageOriginalityApi, describePageOriginalityError, PageOriginalityApiError, type PageOriginalityApi } from "./api-source";
@@ -161,17 +162,7 @@ export function PageOriginalityScreen({ siteId, api: injected, initial }: { site
   }
 
   if (load.phase === "error") {
-    return (
-      <div role="alert" className="flex flex-col items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
-        <p className="flex items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{load.message}</span>
-        </p>
-        <Button type="button" variant="outline" onClick={() => void refresh()} className="h-10 pointer-coarse:h-11">
-          Réessayer
-        </Button>
-      </div>
-    );
+    return <ErrorState title="Les analyses n'ont pas pu être chargées" description={load.message} onRetry={() => void refresh()} />;
   }
 
   const { scan, items, history } = load.data;
@@ -211,7 +202,7 @@ export function PageOriginalityScreen({ siteId, api: injected, initial }: { site
       {viewingOlder && (
         <p className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/40 p-3 text-sm">
           Vous consultez une analyse plus ancienne.
-          <Button type="button" variant="outline" size="sm" onClick={() => void reloadQuietly()} className="min-h-11">
+          <Button type="button" variant="outline" size="sm" onClick={() => void reloadQuietly()}>
             Revenir à la dernière analyse
           </Button>
         </p>

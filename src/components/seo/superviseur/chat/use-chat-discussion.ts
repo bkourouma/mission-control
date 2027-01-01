@@ -29,6 +29,8 @@ import {
   patchChatConversation,
   saveChatPlafond,
 } from "./chat-api";
+import { creerVerrou, sousVerrou } from "../verrou";
+import { archiverSousVerrou } from "./archivage-logic";
 import { envoyerUnMessage, reducerChat, traiterAppel, type ResultatFlux } from "./chat-controleur";
 import { messageErreurSimple, type ContexteErreurChat, type OptionsErreurChat } from "./chat-erreurs";
 import { appelsEnAttente, ETAT_INITIAL, etatPourConversation, peutRenvoyer, raisonBlocageSaisie } from "./chat-etat-logic";
@@ -102,6 +104,9 @@ export function useChatDiscussion() {
   const abortRef = useRef<AbortController | null>(null);
   const fluxEnCours = useRef(false);
   const verrouAppels = useRef(new Set<string>());
+  const [verrouArchivage] = useState(creerVerrou);
+  // Ici et non dans les boîtes : fermer une boîte pendant l'envoi puis la rouvrir ne renvoie pas la même demande.
+  const [verrouBoites] = useState(creerVerrou);
   const conversationRef = useRef<string | null>(conversationId);
   const chargeePour = useRef<string | null>(null);
 
@@ -311,54 +316,61 @@ export function useChatDiscussion() {
   const archivage = useMutation({ mutationFn: (v: { id: string; archivee: boolean }) => patchChatConversation(v.id, { archivee: v.archivee }) });
   const suppression = useMutation({ mutationFn: (id: string) => deleteChatConversation(id) });
 
-  const creerConversation = async (siteId: string | null) => {
-    try {
-      const conversation = await creation.mutateAsync(siteId);
-      void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
-      selectionner(conversation.id);
-    } catch (err) {
-      throw erreurLisible(err, "creation");
-    }
-  };
+  const creerConversation = (siteId: string | null) =>
+    sousVerrou(verrouBoites, `creer:${siteId ?? ""}`, async () => {
+      const depart = conversationRef.current;
+      try {
+        const conversation = await creation.mutateAsync(siteId);
+        void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
+        // Réponse tardive : si l'utilisateur a changé de conversation ou écrit entre-temps, on ne le déplace pas.
+        if (conversationRef.current === depart && !fluxEnCours.current) selectionner(conversation.id);
+        else toast.success("La conversation est créée : elle est dans la liste.");
+      } catch (err) {
+        throw erreurLisible(err, "creation");
+      }
+    });
 
-  const renommer = async (id: string, titre: string) => {
-    try {
-      const conversation = await renommage.mutateAsync({ id, titre });
-      appliquerTitre(id, conversation.title);
-      void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
-    } catch (err) {
-      throw erreurLisible(err, "modification");
-    }
-  };
+  const renommer = (id: string, titre: string) =>
+    sousVerrou(verrouBoites, `renommer:${id}`, async () => {
+      try {
+        const conversation = await renommage.mutateAsync({ id, titre });
+        appliquerTitre(id, conversation.title);
+        void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
+      } catch (err) {
+        throw erreurLisible(err, "modification");
+      }
+    });
 
   const archiver = (id: string, archivee: boolean) => {
-    archivage.mutate(
-      { id, archivee },
-      {
-        onSuccess: () => void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY }),
-        onError: (err) => toast.error(messageErreurSimple(err, "modification")),
-      },
-    );
+    void archiverSousVerrou(id, {
+      verrou: verrouArchivage,
+      envoyer: () => archivage.mutateAsync({ id, archivee }),
+      surSucces: () => void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY }),
+      surEchec: (err) => toast.error(messageErreurSimple(err, "modification")),
+      surDejaEnCours: () => toast.info(archivee ? "Archivage déjà en cours…" : "Modification déjà en cours…"),
+    });
   };
 
-  const supprimer = async (id: string) => {
-    try {
-      await suppression.mutateAsync(id);
-    } catch (err) {
-      // Déjà supprimée ailleurs : le résultat voulu est atteint.
-      if (statutHttp(err) !== 404) throw erreurLisible(err, "suppression");
-    }
-    void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
-    if (conversationRef.current === id) {
-      abortRef.current?.abort();
-      deselectionner();
-    }
-  };
+  const supprimer = (id: string) =>
+    sousVerrou(verrouBoites, `supprimer:${id}`, async () => {
+      try {
+        await suppression.mutateAsync(id);
+      } catch (err) {
+        // Déjà supprimée ailleurs : le résultat voulu est atteint.
+        if (statutHttp(err) !== 404) throw erreurLisible(err, "suppression");
+      }
+      void queryClient.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
+      if (conversationRef.current === id) {
+        abortRef.current?.abort();
+        deselectionner();
+      }
+    });
 
-  const enregistrerPlafond = async (plafondUsd: number | null) => {
-    const nouvelEtat: ChatEtatDto = await saveChatPlafond(plafondUsd);
-    queryClient.setQueryData(CHAT_ETAT_KEY, nouvelEtat);
-  };
+  const enregistrerPlafond = (plafondUsd: number | null) =>
+    sousVerrou(verrouBoites, "plafond", async () => {
+      const nouvelEtat: ChatEtatDto = await saveChatPlafond(plafondUsd);
+      queryClient.setQueryData(CHAT_ETAT_KEY, nouvelEtat);
+    });
 
   const basculerArchivees = () => setArchivees((v) => !v);
 
@@ -375,7 +387,6 @@ export function useChatDiscussion() {
     conversationId: conversationId ?? CONVERSATION_A_CREER,
     etat,
   });
-  const occupe = creation.isPending || renommage.isPending || suppression.isPending;
 
   return {
     conversationId: idVisible,
@@ -392,7 +403,6 @@ export function useChatDiscussion() {
     detailQuery,
     sites: sitesQuery.data,
     archivees,
-    occupe,
     // actions
     envoyer,
     arreter,

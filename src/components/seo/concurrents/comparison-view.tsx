@@ -142,7 +142,7 @@ export function ComparisonView({ siteId, context, report }: { siteId: string; co
                   title={blocked ? `${MAX_COMPETITOR_LINES} concurrents au plus sur la courbe : désélectionnez-en un d'abord` : undefined}
                   onClick={() => toggle(s.domain)}
                   className={cn(
-                    "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
+                    "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11",
                     on ? "border-foreground/40 bg-muted text-foreground" : "border-border text-muted-foreground hover:text-foreground",
                     blocked && "cursor-not-allowed opacity-50",
                   )}

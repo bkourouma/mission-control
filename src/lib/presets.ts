@@ -19,7 +19,7 @@ export const IMAP_PRESETS: ImapPreset[] = [
     label: "Gmail (mot de passe d'application)",
     imap: { host: "imap.gmail.com", port: 993, secure: true },
     smtp: { host: "smtp.gmail.com", port: 465, secure: true },
-    hint: "Active la validation en 2 étapes, puis crée un « mot de passe d'application » sur myaccount.google.com/apppasswords. Ton mot de passe Google habituel sera refusé.",
+    hint: "Activez la validation en 2 étapes, puis créez un « mot de passe d'application » sur myaccount.google.com/apppasswords. Votre mot de passe Google habituel sera refusé.",
   },
   {
     id: "outlook",
@@ -35,14 +35,14 @@ export const IMAP_PRESETS: ImapPreset[] = [
     label: "Yahoo Mail",
     imap: { host: "imap.mail.yahoo.com", port: 993, secure: true },
     smtp: { host: "smtp.mail.yahoo.com", port: 465, secure: true },
-    hint: "Crée un mot de passe d'application dans la sécurité de ton compte Yahoo.",
+    hint: "Créez un mot de passe d'application dans la sécurité de votre compte Yahoo.",
   },
   {
     id: "icloud",
     label: "iCloud Mail",
     imap: { host: "imap.mail.me.com", port: 993, secure: true },
     smtp: { host: "smtp.mail.me.com", port: 587, secure: false },
-    hint: "Utilise un mot de passe spécifique à l'app (appleid.apple.com).",
+    hint: "Utilisez un mot de passe spécifique à l'app (appleid.apple.com).",
   },
   {
     id: "zoho",
@@ -59,6 +59,6 @@ export const IMAP_PRESETS: ImapPreset[] = [
   {
     id: "custom",
     label: "Autre (serveur d'entreprise, hébergeur…)",
-    hint: "Les réglages IMAP/SMTP figurent dans l'aide de ton hébergeur. En général : port 993 avec SSL/TLS pour l'IMAP, 465 (SSL/TLS) ou 587 (STARTTLS) pour le SMTP.",
+    hint: "Les réglages IMAP/SMTP figurent dans l'aide de votre hébergeur. En général : port 993 avec SSL/TLS pour l'IMAP, 465 (SSL/TLS) ou 587 (STARTTLS) pour le SMTP.",
   },
 ];

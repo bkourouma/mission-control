@@ -3,7 +3,7 @@
  * calqué sur le lancement d'un relevé de visibilité IA.
  */
 import type { OriginalityQuoteView } from "@/lib/seo/originality/schemas";
-import { describeServiceError, errorStatus } from "../service-error";
+import { OTHER_TITLE, describeServiceError, errorStatus, isTechnicalMessage } from "../service-error";
 
 export type PanelError = {
   kind: "cap_reached" | "not_configured" | "conflict" | "other";
@@ -33,7 +33,7 @@ export type RunFlowAction =
 export const initialFlow: RunFlowState = { phase: "idle" };
 
 const NOT_CONFIGURED_MESSAGE =
-  "DataForSEO n'est pas configuré : l'analyse ne peut pas lire les pages concurrentes. Reliez DataForSEO dans les Paramètres.";
+  "DataForSEO n'est pas configuré : l'analyse ne peut pas lire les pages concurrentes. Prévenez la personne qui administre le tableau de bord.";
 const CONFLICT_MESSAGE = "Le devis a changé ou une analyse est déjà en cours. Relisez le devis puis confirmez à nouveau.";
 
 /** Message du serveur s'il est lisible (court, pas un repli « Erreur 409 »), sinon null. */
@@ -41,22 +41,24 @@ function serverMessage(error: unknown): string | null {
   if (!(error instanceof Error)) return null;
   const message = error.message.trim();
   if (!message || message.length > 400 || /^Erreur \d{3}$/.test(message)) return null;
+  // Déjà signalé dans la console par `describeServiceError` ; l'écran prend le texte de repli.
+  if (isTechnicalMessage(message)) return null;
   return message;
 }
 
 export function classifyOriginalityError(error: unknown): PanelError {
   const status = errorStatus(error);
   const info = describeServiceError(error, "labs");
-  if (status === 402) {
+  if (info.kind === "cap_reached") {
     return { kind: "cap_reached", title: "Plafond DataForSEO atteint", message: info.message, settingsAnchor: info.settingsAnchor };
   }
-  if (status === 503) {
+  if (info.kind === "not_configured") {
     return { kind: "not_configured", title: "DataForSEO non configuré", message: serverMessage(error) ?? NOT_CONFIGURED_MESSAGE, settingsAnchor: info.settingsAnchor };
   }
   if (status === 409) {
     return { kind: "conflict", title: "Devis à relire", message: serverMessage(error) ?? CONFLICT_MESSAGE, settingsAnchor: null };
   }
-  return { kind: "other", title: "Analyse impossible", message: info.message, settingsAnchor: null };
+  return { kind: "other", title: info.title === OTHER_TITLE ? "Analyse impossible" : info.title, message: info.message, settingsAnchor: null };
 }
 
 /** Une action qui ne correspond pas à l'étape en cours (réponse tardive, double clic) est ignorée : même objet renvoyé. */

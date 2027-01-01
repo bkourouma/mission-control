@@ -5,6 +5,7 @@
  *   GET|PUT /api/seo/<siteId>/positions/top10-reglage -> { reglage }
  * Les erreurs sont des JSON { error } en français (400/404/503), relayées par `ApiError.message`.
  */
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { ApiError, api } from "@/lib/api-client";
 import type { RankDevice } from "@/lib/seo/rank-types";
 import type { LectureTop10 } from "@/lib/seo/serp-historique/lecture";
@@ -24,7 +25,7 @@ const base = (siteId: string) => `/api/seo/${encodeURIComponent(siteId)}/positio
 
 export function top10ErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 405) return TOP10_UNAVAILABLE_MESSAGE;
-  return err instanceof Error && err.message ? err.message : TOP10_GENERIC_ERROR_MESSAGE;
+  return err instanceof Error && err.message ? plainServerMessage(err.message) : TOP10_GENERIC_ERROR_MESSAGE;
 }
 
 export async function fetchTop10(

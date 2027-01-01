@@ -53,14 +53,14 @@ export function formatUsd(value: number): string {
 }
 
 /**
- * Classes Tailwind par ton de difficulté, lisibles sur fond sombre : texte clair teinté, fond translucide,
- * bordure, barre pleine. Six teintes du vert (très facile) au violet (extrême).
+ * Classes par ton de difficulté, aux jetons du thème (lisibles en clair comme en sombre) : texte teinté, fond translucide,
+ * bordure, barre pleine. Six paliers ; le niveau est toujours écrit à côté, la couleur n'est jamais seule.
  */
 export const DIFFICULTY_TONE_CLASSES: Record<DifficultyTone, { text: string; bg: string; border: string; bar: string }> = {
-  success: { text: "text-ok", bg: "bg-ok/15", border: "border-ok/40", bar: "bg-ok" },
-  good: { text: "text-lime-300", bg: "bg-lime-400/15", border: "border-lime-400/40", bar: "bg-lime-400" },
-  neutral: { text: "text-yellow-300", bg: "bg-yellow-400/15", border: "border-yellow-400/40", bar: "bg-yellow-400" },
-  warning: { text: "text-orange-300", bg: "bg-orange-400/15", border: "border-orange-400/40", bar: "bg-orange-400" },
-  danger: { text: "text-red-300", bg: "bg-red-400/15", border: "border-red-400/40", bar: "bg-red-400" },
-  critical: { text: "text-fuchsia-300", bg: "bg-fuchsia-400/15", border: "border-fuchsia-400/40", bar: "bg-fuchsia-400" },
+  success: { text: "text-success", bg: "bg-success/15", border: "border-success/40", bar: "bg-success" },
+  good: { text: "text-success", bg: "bg-success/5", border: "border-success/25", bar: "bg-success/60" },
+  neutral: { text: "text-info", bg: "bg-info/10", border: "border-info/40", bar: "bg-info" },
+  warning: { text: "text-warning", bg: "bg-warning/15", border: "border-warning/40", bar: "bg-warning" },
+  danger: { text: "text-urgent", bg: "bg-urgent/10", border: "border-urgent/40", bar: "bg-urgent/70" },
+  critical: { text: "text-urgent", bg: "bg-urgent/15", border: "border-urgent", bar: "bg-urgent" },
 };

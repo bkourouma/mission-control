@@ -1,5 +1,7 @@
-import { ExternalLink } from "lucide-react";
+import { CircleAlert, ExternalLink, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { Badge } from "@/components/ui/badge";
+import { texteSansReglage } from "@/components/seo/superviseur/messages-lisibles";
 import { DeltaBadge, KpiCard } from "@/components/seo/ui";
 import { DASH, formatCount, formatDecimal, formatDelta, formatPosition, pointsUnit } from "@/components/seo/ui/format";
 import { evolution, formatUsd, NOT_AVAILABLE, trafficSectionNote } from "./logic";
@@ -11,12 +13,12 @@ const AUTO_GRID = "grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]
 const TEXT_VALUE = "[&>p:first-of-type]:text-base [&>p:first-of-type]:break-words";
 const textValue = (missing: boolean) => (missing ? TEXT_VALUE : undefined);
 
-const linkClass = "inline-flex items-center gap-1 text-info underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+const linkClass = "inline-flex min-h-6 items-center gap-1 text-info pointer-coarse:min-h-11 underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 function Section({ id, title, children, note }: { id: string; title: string; children: ReactNode; note?: string }) {
   return (
-    <section aria-labelledby={id} className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
-      <h2 id={id} className="text-base font-semibold">
+    <section aria-labelledby={id} className="min-w-0 scroll-mt-4 space-y-3 rounded-xl border border-border bg-card p-4">
+      <h2 id={id} className="type-section-title">
         {title}
       </h2>
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
@@ -166,7 +168,7 @@ export function ReportBlocks({ report }: { report: ReportView }) {
                 <p className="text-xs text-muted-foreground">
                   {a.at ? <time dateTime={a.at}>{a.at.slice(0, 16).replace("T", " ")} UTC</time> : DASH} · {a.typeLabel}
                 </p>
-                {a.message && <p className="mt-0.5 break-words">{a.message}</p>}
+                {a.message && <p className="mt-0.5 break-words">{texteSansReglage(a.message)}</p>}
                 <PrLink url={a.prUrl} />
               </li>
             ))}
@@ -180,7 +182,7 @@ export function ReportBlocks({ report }: { report: ReportView }) {
         ) : (
           <ul className="space-y-2">
             {report.waiting.map((w, i) => (
-              <li key={i} className="min-w-0 rounded-lg border border-high/40 bg-high/5 px-3 py-2 text-sm">
+              <li key={i} className="min-w-0 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
                 <p className="break-words font-medium">{w.title}</p>
                 <p className="text-muted-foreground">{w.reasonLabel}</p>
                 <PrLink url={w.prUrl} />
@@ -215,9 +217,10 @@ export function ReportBlocks({ report }: { report: ReportView }) {
             <ul className="space-y-1.5 text-sm">
               {alerts.items.map((a, i) => (
                 <li key={i} className="flex min-w-0 flex-wrap gap-x-2">
-                  <span className="shrink-0 font-medium" data-severity={a.severity}>
+                  <Badge variant={a.severity === "critical" ? "urgent" : a.severity === "warning" ? "warning" : "info"} data-severity={a.severity}>
+                    {a.severity === "critical" ? <CircleAlert aria-hidden /> : a.severity === "warning" ? <TriangleAlert aria-hidden /> : <Info aria-hidden />}
                     {a.severityLabel}
-                  </span>
+                  </Badge>
                   <span className="min-w-0 break-words">{a.title}</span>
                 </li>
               ))}

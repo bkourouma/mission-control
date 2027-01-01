@@ -2,6 +2,7 @@
 
 import { FileUp, Loader2, Plus, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { plainServerMessage } from "@/components/seo/rank/plain-message";
 import { InfoTip } from "@/components/seo/ui/info-tip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,7 +28,6 @@ import {
   reportStats,
 } from "./keywords-report";
 import { trackedCountLabel } from "./logic";
-import { ReleveSection } from "./releve-section";
 import { useKeywordRunner } from "./use-keyword-runner";
 
 const MAX_FILE_BYTES = 1_000_000;
@@ -70,7 +70,7 @@ function AddReportView({ report, maxKeywords }: { report: AddReport; maxKeywords
           </li>
         ))}
       </ul>
-      {report.notice ? <p className="text-xs text-muted-foreground">{report.notice}</p> : null}
+      {report.notice ? <p className="text-xs text-muted-foreground">{plainServerMessage(report.notice)}</p> : null}
       <QueryList title="Voir les premières requêtes non ajoutées (plafond)" queries={report.overLimit} />
       <QueryList title="Voir les premières requêtes refusées" queries={report.invalid} />
     </div>
@@ -390,13 +390,13 @@ function ImportForm({ siteId, tracked, maxKeywords }: { siteId: string; tracked:
           ) : current?.value ? (
             <>
               <p className="text-xs text-muted-foreground">Aperçu avant import : {reportHeadline(current.value, maxKeywords)}</p>
-              {current.value.notice ? <p className="text-xs text-muted-foreground">{current.value.notice}</p> : null}
+              {current.value.notice ? <p className="text-xs text-muted-foreground">{plainServerMessage(current.value.notice)}</p> : null}
               <CostNote lines={addCostLines(current.value.cost)} />
             </>
           ) : null}
         </div>
       ) : null}
-      <Button type="button" onClick={() => void send()} disabled={busy !== null || !file || full || quoting} aria-describedby={file && !error ? quoteId : undefined}>
+      <Button type="button" variant="outline" onClick={() => void send()} disabled={busy !== null || !file || full || quoting} aria-describedby={file && !error ? quoteId : undefined}>
         {busy === "import" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <FileUp data-icon="inline-start" />} Importer {file ? `« ${file.name} »` : "le fichier"}
       </Button>
       {report && ignored ? (
@@ -533,7 +533,7 @@ function GscImport({ siteId, tracked, maxKeywords, budget }: { siteId: string; t
 }
 
 /**
- * Panneau « Gérer les mots-clés » : compteur, ajout, import de fichier, import Search Console. À ne pas afficher sur un site archivé.
+ * Panneau « Gérer les mots-clés » : compteur, bouton principal, ajout, import de fichier, import Search Console. À ne pas afficher sur un site archivé.
  * `trackedPlaces` : tous les mots-clés suivis du site avec leur lieu ; `budget` : budget du mois, pour annoncer le coût d'un ajout.
  */
 export function ManagePanel({
@@ -557,19 +557,18 @@ export function ManagePanel({
   const [open, setOpen] = useState(defaultOpen);
   const panelId = useId();
   return (
-    <section aria-label="Gérer les mots-clés" className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-3 sm:p-4">
+    <section id="gerer-les-mots-cles" aria-label="Gérer les mots-clés" className="min-w-0 space-y-4 rounded-xl border border-border bg-card p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">Gérer les mots-clés</h2>
+        <div className="min-w-0">
+          <h2 className="type-section-title">Gérer les mots-clés</h2>
           <p className="text-sm text-muted-foreground tabular-nums">{trackedCountLabel(tracked, maxKeywords)}</p>
         </div>
-        <Button type="button" variant="outline" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
-          {open ? "Replier" : "Ajouter ou importer"}
+        <Button type="button" variant={open ? "outline" : "default"} aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((o) => !o)}>
+          {open ? "Replier" : "Ajouter des mots-clés"}
         </Button>
       </div>
-      {tracked > 0 ? <ReleveSection siteId={siteId} /> : null}
       {open ? (
-        <div id={panelId} className="grid gap-6 lg:grid-cols-2">
+        <div id={panelId} className="grid gap-6 border-t border-border pt-4 lg:grid-cols-2">
           <AddForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} trackedPlaces={trackedPlaces} sitePlace={sitePlace} budget={budget} />
           <ImportForm siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} />
           <GscImport siteId={siteId} tracked={tracked} maxKeywords={maxKeywords} budget={budget} />

@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import type { ContentBrief, ContentScores } from "@/lib/seo/writing/types";
-import type { TextStats } from "./scores-logic";
+import { gaugeLevel, clampScore, nextSteps, type TextStats } from "./scores-logic";
 import {
   ContentScoreSection,
   HighlightSection,
@@ -25,6 +25,32 @@ export interface ScoresPanelProps {
   className?: string;
 }
 
+/** Explique la note principale en français et dit par où commencer. */
+function ScoreGuide({ scores, brief }: { scores: ContentScores; brief: ContentBrief }) {
+  const value = clampScore(scores.content.score);
+  const steps = nextSteps(scores, brief);
+  return (
+    <div className="min-w-0 space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+      <p>
+        Votre texte obtient <strong className="tabular-nums">{value} sur 100</strong> ({gaugeLevel(value).label.toLowerCase()}) pour la couverture du
+        sujet. Visez 70 ou plus.
+      </p>
+      {steps.length > 0 ? (
+        <>
+          <p className="font-medium">Par quoi commencer</p>
+          <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
+            {steps.map((step) => (
+              <li key={step} className="break-words">
+                {step}
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** Panneau des notes en direct de l'éditeur : contenu, SEO, lisibilité, ton, sujets surlignés et manquants. */
 export function ScoresPanel({ scores, stats, brief, showTopics, onShowTopicsChange, onFocusText, pending, className }: ScoresPanelProps) {
   return (
@@ -41,6 +67,7 @@ export function ScoresPanel({ scores, stats, brief, showTopics, onShowTopicsChan
         </>
       ) : (
         <>
+          <ScoreGuide scores={scores} brief={brief} />
           <ContentScoreSection scores={scores} brief={brief} />
           <SeoSection scores={scores} />
           <ReadabilitySection scores={scores} stats={stats} />

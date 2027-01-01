@@ -2,8 +2,11 @@
 
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { isAbortError } from "@/components/seo/writing/service-error";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -44,11 +47,7 @@ function Field({ id, label, error, hint, children }: { id: string; label: string
           {hint}
         </p>
       )}
-      {error && (
-        <p id={`${id}-e`} role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <FieldError id={`${id}-e`}>{error}</FieldError>
     </div>
   );
 }
@@ -77,6 +76,7 @@ export function AlertRuleForm({
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState("");
+  const lock = useActionLock();
   const base = useId();
   const ids = { name: `${base}-name`, target: `${base}-target`, keyword: `${base}-kw`, tag: `${base}-tag`, condition: `${base}-cond`, threshold: `${base}-thr`, device: `${base}-dev`, enabled: `${base}-en` };
 
@@ -99,14 +99,16 @@ export function AlertRuleForm({
 
   async function submit() {
     setSubmitted(true);
-    if (!built.ok || saving) return;
+    if (!built.ok || saving || !lock.acquire()) return;
     setSaving(true);
     setServerError("");
     try {
       await onSubmit(built.input);
     } catch (e) {
-      if (!isAbortError(e)) setServerError(e instanceof Error && e.message ? e.message : SAVE_ERROR);
+      if (!isAbortError(e)) setServerError(messageEchec(e, SAVE_ERROR));
       setSaving(false);
+    } finally {
+      lock.release();
     }
   }
 
@@ -122,7 +124,7 @@ export function AlertRuleForm({
         void submit();
       }}
     >
-      <h3 className="text-base font-semibold">{title}</h3>
+      <h3 className="type-card-title">{title}</h3>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -209,7 +211,7 @@ export function AlertRuleForm({
           </NativeSelect>
         </Field>
 
-        <div className="flex items-center gap-2 self-end pb-1 pointer-coarse:min-h-10">
+        <div className="flex items-center gap-2 self-end pb-1 pointer-coarse:min-h-11">
           <Checkbox id={ids.enabled} checked={form.enabled} onCheckedChange={(v) => set("enabled", v === true)} />
           <Label htmlFor={ids.enabled}>Règle active</Label>
         </div>
@@ -237,7 +239,7 @@ export function AlertRuleForm({
         <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
           Annuler
         </Button>
-        <Button type="submit" disabled={saving || unchanged}>
+        <Button type="submit" loading={saving} disabled={unchanged}>
           {saving ? "Enregistrement…" : rule ? "Enregistrer" : "Créer la règle"}
         </Button>
       </div>

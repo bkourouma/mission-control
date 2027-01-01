@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { JournalScreen } from "@/components/seo/autopilote/journal/journal-screen";
 import { filtersFromSearch } from "@/components/seo/autopilote/journal/logic";
 
@@ -15,5 +14,5 @@ export default async function JournalAutopilotePage({ searchParams }: PageProps<
     const first = Array.isArray(value) ? value[0] : value;
     if (typeof first === "string") params.set(key, first);
   }
-  return <><div className="px-4 pt-4"><Link href="/seo/operations" className="text-sm underline">Opérations, preuves et effets mesurés</Link></div><JournalScreen initialFilters={filtersFromSearch(params)} /></>;
+  return <JournalScreen initialFilters={filtersFromSearch(params)} />;
 }

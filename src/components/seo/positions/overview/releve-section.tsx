@@ -32,17 +32,17 @@ export function ReleveSection({ siteId }: { siteId: string }) {
   }, [state, router]);
 
   return (
-    <div className="space-y-3 border-t border-border pt-3">
-      <h3 className="flex items-center gap-1.5 text-sm font-medium">
+    <section aria-label="Relevés des positions" className="relative min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4">
+      <h2 className="type-section-title flex items-center gap-1.5">
         Relevés des positions
         <InfoTip
           label="Relevé"
           text="Un relevé consiste à interroger Google pour savoir à quelle place votre site apparaît pour un mot-clé. Il est fait automatiquement chaque semaine ; « Relever maintenant » en lance un de plus, à vos frais."
         />
-      </h3>
+      </h2>
       <ReleveNow siteId={siteId} state={state} onLaunched={() => void refresh()} />
       <ReleveStatus state={state} error={error} />
       <ReleveQuotidien siteId={siteId} />
-    </div>
+    </section>
   );
 }

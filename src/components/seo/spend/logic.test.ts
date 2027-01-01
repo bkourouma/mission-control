@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { SpendSummary } from "@/lib/seo/spend-summary-core";
 import {
   alertTextClass,
-  barClass,
+  alertWord,
   forecastCoverage,
   forecastSentence,
   NOT_CONFIGURED_TEXT,
+  progressTone,
   progressValueText,
   remainingSentence,
   spentSentence,
@@ -52,15 +53,19 @@ describe("textes du compteur", () => {
     expect(stateMessage({ ...base, collection: { ...base.collection, state: "not_configured" } })).toBeNull();
   });
 
-  it("le texte « non configuré » nomme les variables sans valeur", () => {
-    expect(NOT_CONFIGURED_TEXT).toContain("DATAFORSEO_LOGIN");
-    expect(NOT_CONFIGURED_TEXT).toContain("DATAFORSEO_PASSWORD");
+  it("le texte « non configuré » ne montre aucun nom de variable", () => {
+    expect(NOT_CONFIGURED_TEXT).toContain("DataForSEO");
+    expect(NOT_CONFIGURED_TEXT).not.toMatch(/[A-Z0-9]+_[A-Z0-9_]+|\.env/);
   });
 
-  it("couleurs par niveau", () => {
-    expect(barClass("ok")).toBe("bg-primary");
-    expect(barClass("warning")).toBe("bg-amber-500");
-    expect(barClass("cap_reached")).toBe("bg-destructive");
+  it("tons, couleurs et mots par niveau", () => {
+    expect(progressTone("ok")).toBe("default");
+    expect(progressTone("warning")).toBe("warning");
+    expect(progressTone("cap_reached")).toBe("error");
+    expect(alertTextClass("warning")).toBe("text-warning");
     expect(alertTextClass("cap_reached")).toBe("text-destructive");
+    expect(alertWord("ok")).toBeNull();
+    expect(alertWord("warning")).toBe("Proche du plafond");
+    expect(alertWord("cap_reached")).toBe("Plafond atteint");
   });
 });

@@ -1,5 +1,6 @@
 import { CheckCircle2, KeyRound } from "lucide-react";
 import Link from "next/link";
+import { plainMessage } from "./masked-message";
 import { prisma } from "@/lib/db";
 import { getAiState } from "@/lib/seo/ai/client";
 import { getAvailableVisibilityModels, modelLabel } from "@/lib/seo/ai-visibility/models";
@@ -14,9 +15,9 @@ export interface AiVisibilitySettingsViewProps {
 
 /** Texte du coût estimé d'un relevé complet (partie pure, testable sans base). */
 export function describeFullRunCost(activePrompts: number, models: string[]): string {
-  if (activePrompts < 1) return "Aucune invite active pour le moment : ajoutez-en pour obtenir une estimation.";
+  if (activePrompts < 1) return "Aucune question active pour le moment : ajoutez-en pour obtenir une estimation.";
   const quote = buildQuote({ prompts: activePrompts, models, remainingUsd: null });
-  return `Un relevé complet (${activePrompts} invite${activePrompts > 1 ? "s" : ""} × ${models.length} modèle${models.length > 1 ? "s" : ""}, soit ${quote.calls} appel${quote.calls > 1 ? "s" : ""}) coûterait au plus ${formatQuoteUsd(quote.totalUsd)}.`;
+  return `Un relevé complet (${activePrompts} question${activePrompts > 1 ? "s" : ""} × ${models.length} modèle${models.length > 1 ? "s" : ""}, soit ${quote.calls} appel${quote.calls > 1 ? "s" : ""}) coûterait au plus ${formatQuoteUsd(quote.totalUsd)}.`;
 }
 
 /** Vue de l'encart « Visibilité IA » (sans accès aux données : tout vient des propriétés). */
@@ -35,15 +36,12 @@ export function AiVisibilitySettingsView({ siteId, models, ai, activePrompts }: 
         <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Modèles interrogés</h4>
         <ul className="space-y-1 text-sm">
           {models.map((m) => (
-            <li key={m} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="font-medium">{modelLabel(m)}</span>
-              <span className="break-all font-mono text-xs text-muted-foreground">{m}</span>
+            <li key={m} className="font-medium">
+              {modelLabel(m)}
             </li>
           ))}
         </ul>
-        <p className="text-xs text-muted-foreground">
-          Modifiable par la variable <code className="font-mono text-foreground">SEO_AI_VISIBILITY_MODELS</code> dans le fichier <code className="font-mono text-foreground">.env</code> du serveur.
-        </p>
+        <p className="text-xs text-muted-foreground">Cette liste est fixée par la personne qui installe l&apos;application.</p>
       </div>
 
       <div role="status" className="flex items-start gap-2 text-sm">
@@ -51,15 +49,15 @@ export function AiVisibilitySettingsView({ siteId, models, ai, activePrompts }: 
           <>
             <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
             <p>
-              <strong className="font-medium">Clé OpenRouter présente.</strong> <span className="text-muted-foreground">Les relevés peuvent être lancés.</span>
+              <strong className="font-medium">Service d&apos;IA activé.</strong> <span className="text-muted-foreground">Les relevés peuvent être lancés.</span>
             </p>
           </>
         ) : (
           <>
             <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
             <p>
-              <strong className="font-medium">Clé OpenRouter absente.</strong>{" "}
-              <span className="text-muted-foreground">{ai.message ?? "Ajoutez la variable OPENROUTER_API_KEY dans le fichier .env du serveur pour lancer un relevé."}</span>
+              <strong className="font-medium">Service d&apos;IA non activé.</strong>{" "}
+              <span className="text-muted-foreground">{plainMessage(ai.message) ?? "Demandez à la personne qui a installé l'application d'activer le service d'IA pour lancer un relevé."}</span>
             </p>
           </>
         )}
@@ -67,7 +65,7 @@ export function AiVisibilitySettingsView({ siteId, models, ai, activePrompts }: 
 
       <div className="space-y-1 text-sm">
         <p>
-          <strong className="font-medium tabular-nums">{activePrompts}</strong> invite{activePrompts > 1 ? "s" : ""} active{activePrompts > 1 ? "s" : ""} pour ce site.
+          <strong className="font-medium tabular-nums">{activePrompts}</strong> question{activePrompts > 1 ? "s" : ""} active{activePrompts > 1 ? "s" : ""} pour ce site.
         </p>
         <p className="text-muted-foreground">{describeFullRunCost(activePrompts, models)}</p>
       </div>

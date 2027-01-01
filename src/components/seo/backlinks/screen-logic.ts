@@ -65,7 +65,7 @@ export function panelState(input: PanelInput): PanelState {
       : `Lancer un relevé (${formatUsd(quote.payableUsd)})`;
 
   let note: string;
-  if (reason === "not_configured") note = "Les identifiants DataForSEO ne sont pas renseignés : le relevé est impossible.";
+  if (reason === "not_configured") note = "Le service de mesure DataForSEO n'est pas connecté : le relevé est impossible.";
   else if (reason === "cap") note = `Ce relevé (${formatUsd(quote.payableUsd)}) dépasse ce qu'il reste du plafond mensuel (${formatUsd(quote.remainingUsd)}).`;
   else if (free) note = "Aucun coût : les données de moins de 30 jours sont réutilisées.";
   else note = `Vous serez facturé ${formatUsd(quote.payableUsd)} au maximum. Il reste ${formatUsd(quote.remainingUsd)} sur le plafond mensuel.`;
@@ -101,11 +101,13 @@ export interface Failure {
 
 /** Choisit le type de message selon le statut HTTP et le code applicatif. */
 export function noticeKind(f: Pick<Failure, "status" | "code">): NoticeKind {
-  if (f.code === BACKLINKS_ERROR_CODES.subscriptionMissing || (f.status === 403 && f.code === null)) return "subscription_missing";
+  // Seul le code fait foi : un 403 sans code (« Origine non autorisée. », relais) ne dit rien de la souscription.
+  if (f.code === BACKLINKS_ERROR_CODES.subscriptionMissing) return "subscription_missing";
   if (f.code === BACKLINKS_ERROR_CODES.costChanged) return "cost_changed";
   if (f.code === "cap_reached" || f.status === 402) return "cap_reached";
   if (f.code === "site_archived") return "site_archived";
-  if (f.code === "not_configured" || f.status === 503) return "not_configured";
+  // Le serveur donne toujours le code : un 503 sans code vient d'un intermédiaire et ne dit pas qu'un réglage manque.
+  if (f.code === "not_configured") return "not_configured";
   return "generic";
 }
 
@@ -155,6 +157,38 @@ export function visibleTabs(hasSnapshot: boolean): BacklinksTab[] {
 export function resolveTab(tab: BacklinksTab, hasSnapshot: boolean): BacklinksTab {
   const tabs = visibleTabs(hasSnapshot);
   return tabs.includes(tab) ? tab : tabs[0];
+}
+
+/** Une phrase d'explication par onglet, pour un non-spécialiste. */
+export const TAB_HELP: Record<BacklinksTab, string> = {
+  domaines: "Les sites qui parlent de vous. Un « domaine référent » est un site qui fait au moins un lien vers le vôtre.",
+  liens: "Chaque lien un par un : la page qui parle de vous et la page de votre site qu'elle montre.",
+  ancres: "L'« ancre » est le texte cliquable d'un lien : il dit aux moteurs de recherche de quoi parle la page visée.",
+  diff: "Ce qui a changé entre vos deux derniers relevés : liens gagnés et liens perdus.",
+  recuperer: "Des sites envoient vers des pages disparues : à rediriger pour ne pas perdre ces liens.",
+  concurrents: "Votre « autorité » (note de 0 à 100 sur la force de votre site) face à celle de vos concurrents.",
+  ecart: "Les sites qui citent vos concurrents mais pas vous : de bons candidats à contacter.",
+};
+
+export interface NextStep {
+  text: string;
+  /** Onglet à ouvrir pour agir. */
+  tab?: BacklinksTab;
+}
+
+/** « Quoi faire ensuite » : la première situation qui s'applique, sans aucun calcul nouveau. */
+export function nextStep(input: { brokenLinks: number | null; spamAverage: number | null; spamWatchFrom: number; lostDomains: number | null }): NextStep {
+  const { brokenLinks, spamAverage, spamWatchFrom, lostDomains } = input;
+  if (brokenLinks !== null && brokenLinks > 0) {
+    return { text: `Des liens mènent vers des pages qui ne répondent plus (${brokenLinks}). Commencez par les récupérer.`, tab: "recuperer" };
+  }
+  if (spamAverage !== null && spamAverage >= spamWatchFrom) {
+    return { text: "Le score de spam moyen est élevé : regardez les sites à surveiller avant toute décision.", tab: "domaines" };
+  }
+  if (lostDomains !== null && lostDomains > 0) {
+    return { text: `Des sites ne parlent plus de vous (${lostDomains}). Voyez lesquels.`, tab: "diff" };
+  }
+  return { text: "Rien d'urgent. Pour gagner de nouveaux liens, cherchez les sites qui citent vos concurrents mais pas vous.", tab: "ecart" };
 }
 
 /** Résumé texte de la courbe d'autorité, pour les lecteurs d'écran. */

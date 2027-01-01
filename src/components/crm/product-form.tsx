@@ -1,8 +1,8 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { validateControls } from "@/components/crm/form-validity";
 import { Field } from "@/components/crm/parts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -48,7 +48,7 @@ export function ProductFormDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         {open && <ProductForm key={product?.id ?? "new"} product={product} sites={sites} onClose={() => onOpenChange(false)} onSaved={onSaved} />}
       </DialogContent>
     </Dialog>
@@ -61,10 +61,14 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
   const [f, setF] = useState<FormState>(() =>
     product ? fromProduct(product) : { name: "", kind: "SERVICE", tagline: "", description: "", url: "", priceNote: "", siteId: "" },
   );
-  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((s) => ({ ...s, [k]: v }));
-  const text = (k: keyof FormState) => ({ id: `prd-${k}`, value: f[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value as never) });
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => {
+    setF((s) => ({ ...s, [k]: v }));
+    setErrors((er) => (er[k] ? { ...er, [k]: undefined } : er));
+  };
+  const aria = (k: keyof FormState) => (errors[k] ? { "aria-invalid": true as const, "aria-describedby": `prd-${k}-error` } : {});
+  const text = (k: keyof FormState) => ({ id: `prd-${k}`, value: f[k], onChange: (e: { target: { value: string } }) => set(k, e.target.value as never), ...aria(k) });
 
-  const [errors, setErrors] = useState<{ name?: string; url?: string }>({});
   const validate = () => {
     const next: { name?: string; url?: string } = {};
     if (!f.name.trim()) next.name = "Le nom est obligatoire.";
@@ -79,15 +83,14 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
     }
     return next;
   };
-  const aria = (k: "name" | "url") => (errors[k] ? { "aria-invalid": true as const, "aria-describedby": `prd-${k}-error` } : {});
-  const fieldError = (k: "name" | "url") => (errors[k] ? <p id={`prd-${k}-error`} role="alert" className="text-xs text-destructive">{errors[k]}</p> : null);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const found = validate();
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      document.getElementById(found.name ? "prd-name" : "prd-url")?.focus();
+    // « monsite.com » est accepté (voir validate) : le contrôle natif d'adresse du champ lien est donc écarté.
+    const found = validateControls(Array.from(e.currentTarget.elements) as HTMLInputElement[], "prd-", validate(), { url: ["typeMismatch"] });
+    setErrors(found.errors);
+    if (found.firstId) {
+      document.getElementById(found.firstId)?.focus();
       return;
     }
     setBusy(true);
@@ -117,13 +120,12 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
     <form onSubmit={submit} noValidate className="space-y-4">
       <DialogHeader>
         <DialogTitle>{product ? "Modifier le produit ou service" : "Nouveau produit ou service"}</DialogTitle>
-        <DialogDescription>Définit l&apos;offre liée aux événements et aux intérêts de tes prospects (avec rattachement possible à un site SEO).</DialogDescription>
+        <DialogDescription>L&apos;offre que vous présentez lors des événements. Seul le nom est obligatoire.</DialogDescription>
       </DialogHeader>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Nom *" htmlFor="prd-name">
-          <Input {...text("name")} {...aria("name")} required aria-required="true" autoFocus maxLength={120} placeholder="ImmoTopia SaaS" />
-          {fieldError("name")}
+        <Field label="Nom *" htmlFor="prd-name" error={errors.name}>
+          <Input {...text("name")} required aria-required="true" autoFocus maxLength={120} placeholder="ImmoTopia SaaS" />
         </Field>
         <Field label="Type" htmlFor="prd-kind">
           <NativeSelect id="prd-kind" value={f.kind} onChange={(e) => set("kind", e.target.value as "PRODUCT" | "SERVICE")}>
@@ -133,12 +135,12 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
         </Field>
       </div>
 
-      <Field label="Accroche" htmlFor="prd-tagline" hint="Courte phrase reprise dans les modèles d'invitation">
+      <Field label="Accroche" htmlFor="prd-tagline" error={errors.tagline} hint="Courte phrase reprise dans les modèles d'invitation">
         <Input {...text("tagline")} maxLength={200} placeholder="Solution de gestion immobilière moderne pour l'Afrique de l'Ouest" />
       </Field>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Site internet SEO lié" htmlFor="prd-siteId" hint="Relie ce produit à l'un de tes sites suivis">
+        <Field label="Site internet SEO lié" htmlFor="prd-siteId" hint="Reliez ce produit à l'un de vos sites suivis">
           <NativeSelect id="prd-siteId" value={f.siteId} onChange={(e) => set("siteId", e.target.value)}>
             <option value="">Aucun site lié</option>
             {sites.map((s) => (
@@ -148,26 +150,25 @@ function ProductForm({ product, sites, onClose, onSaved }: { product?: ProductDt
             ))}
           </NativeSelect>
         </Field>
-        <Field label="Page de présentation / Lien" htmlFor="prd-url">
-          <Input {...text("url")} {...aria("url")} type="url" inputMode="url" placeholder="https://..." maxLength={300} />
-          {fieldError("url")}
+        <Field label="Page de présentation / Lien" htmlFor="prd-url" error={errors.url} hint="Adresse de la page qui présente l'offre">
+          <Input {...text("url")} type="url" inputMode="url" placeholder="https://..." maxLength={300} />
         </Field>
       </div>
 
-      <Field label="Tarification indicative" htmlFor="prd-priceNote" hint="Ex. « À partir de 50 000 FCFA / mois »">
+      <Field label="Tarification indicative" htmlFor="prd-priceNote" error={errors.priceNote} hint="Ex. « À partir de 50 000 FCFA / mois »">
         <Input {...text("priceNote")} maxLength={200} />
       </Field>
 
-      <Field label="Description détaillée" htmlFor="prd-description">
+      <Field label="Description détaillée" htmlFor="prd-description" error={errors.description}>
         <Textarea {...text("description")} rows={3} maxLength={5000} />
       </Field>
 
-      <DialogFooter>
+      <DialogFooter className="sticky -bottom-4 z-10 flex-row justify-end bg-popover max-sm:*:flex-1">
         <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
           Annuler
         </Button>
-        <Button type="submit" disabled={busy}>
-          {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} {product ? "Enregistrer" : "Créer le produit"}
+        <Button type="submit" loading={busy}>
+          {product ? "Enregistrer" : "Créer le produit"}
         </Button>
       </DialogFooter>
     </form>

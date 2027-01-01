@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useId } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
 
 /** Briques du formulaire de surcharge : un choix « comme le réglage général » ou « personnalisé », puis la saisie. */
 
@@ -42,18 +43,20 @@ export interface OverrideShellProps {
   custom: boolean;
   disabled: boolean;
   error?: string;
+  /** Réglage qui autorise une mise en ligne automatique : bordure d'avertissement. */
+  risky?: boolean;
   onCustomChange: (custom: boolean) => void;
   /** Saisie, affichée seulement en mode personnalisé. */
   children: ReactNode;
 }
 
 /** Bloc d'un réglage : héritage ou valeur propre au site. */
-export function OverrideShell({ anchorId, label, hint, inherited, custom, disabled, error, onCustomChange, children }: OverrideShellProps) {
+export function OverrideShell({ anchorId, label, hint, inherited, custom, disabled, error, risky, onCustomChange, children }: OverrideShellProps) {
   const uid = useId();
   const hintId = `${uid}-hint`;
   const errId = `${uid}-err`;
   return (
-    <fieldset id={anchorId} className="min-w-0 scroll-mt-24 space-y-1 rounded-lg border border-border p-3" aria-describedby={[hint ? hintId : "", error ? errId : ""].join(" ").trim() || undefined}>
+    <fieldset id={anchorId} className={cn("min-w-0 scroll-mt-24 space-y-1 rounded-lg border p-3", risky ? "border-2 border-warning/60" : "border-border")} aria-describedby={[hint ? hintId : "", error ? errId : ""].join(" ").trim() || undefined}>
       <legend className="px-1 text-sm font-medium">{label}</legend>
       {hint && (
         <p id={hintId} className="text-xs text-muted-foreground">

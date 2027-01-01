@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { FoldersManager } from "@/components/seo/sites/folders-manager";
+import { Alert } from "@/components/ui/alert";
+import { PageShell } from "@/components/ui/page-shell";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { listFolders, listSites } from "@/lib/seo/sites";
 import type { FolderDto, SiteDto } from "@/lib/seo/sites-types";
@@ -21,14 +23,14 @@ export default async function SeoDossiersPage() {
     loadFailed = true;
   }
   return (
-    <div className="space-y-6 p-4 md:p-6">
+    <PageShell size="narrow">
       <SectionHeader title="Dossiers" description="Rangez vos sites par activité ou par marque." />
       {loadFailed ? (
-        <p role="alert" className="rounded-lg border border-urgent/40 bg-urgent/5 px-3 py-2 text-sm">
+        <Alert variant="error">
           Les dossiers n&apos;ont pas pu être lus : la liste ci-dessous est peut-être incomplète. Rechargez la page avant de créer ou de supprimer un dossier.
-        </p>
+        </Alert>
       ) : null}
       <FoldersManager initialFolders={folders} sites={sites} />
-    </div>
+    </PageShell>
   );
 }

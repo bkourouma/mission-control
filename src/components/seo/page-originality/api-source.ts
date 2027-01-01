@@ -5,6 +5,7 @@
 import { PAGE_SCAN_MAX_PAGES } from "@/lib/seo/page-originality/types";
 import type { PageDuplicate, PageOriginalityItem, PageOriginalityScan, PageScanStatus } from "@/lib/seo/page-originality/types";
 import type { PageOriginalityResponse } from "@/lib/seo/page-originality/ports";
+import { masked, plainMessage } from "@/components/seo/ai-visibility/masked-message";
 
 export class PageOriginalityApiError extends Error {
   constructor(
@@ -46,7 +47,8 @@ function fallbackMessage(status: number, code?: string): string {
   if (status === 404) return "Ce site ou cette analyse est introuvable.";
   if (status === 401 || status === 403) return "Votre session a expiré ou vous n'avez pas accès à ce site. Reconnectez-vous.";
   if (status >= 500) return "Le serveur a rencontré une erreur. Réessayez dans un instant.";
-  return `Erreur ${status}`;
+  if (status === 402 || status === 429) return "Le quota est atteint : patientez avant de recommencer.";
+  return masked(`Erreur ${status}`, "La demande n'a pas été acceptée par le serveur.");
 }
 
 async function readError(res: Response): Promise<PageOriginalityApiError> {
@@ -54,7 +56,7 @@ async function readError(res: Response): Promise<PageOriginalityApiError> {
   let code: string | undefined;
   try {
     const body = (await res.json()) as { error?: unknown; code?: unknown };
-    if (typeof body.error === "string" && body.error.trim()) message = body.error;
+    if (typeof body.error === "string" && body.error.trim()) message = plainMessage(body.error) ?? undefined;
     if (typeof body.code === "string" && body.code) code = body.code;
   } catch {
     /* réponse non JSON */
@@ -132,7 +134,7 @@ export function parseResponse(raw: unknown): PageOriginalityResponse {
 
 export function describePageOriginalityError(e: unknown): string {
   if (e instanceof PageOriginalityApiError) return e.message;
-  return "Une erreur inattendue est survenue. Réessayez dans un instant.";
+  return masked(e, "Une erreur inattendue est survenue. Réessayez dans un instant.");
 }
 
 export function createPageOriginalityApi(siteId: string, fetchImpl: FetchLike = (input, init) => fetch(input, init)): PageOriginalityApi {

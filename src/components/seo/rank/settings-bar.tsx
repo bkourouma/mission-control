@@ -10,6 +10,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback } from "react";
 import { PeriodPicker } from "@/components/seo/ui/period-picker";
 import { NativeSelect } from "@/components/ui/native-select";
+import { ScrollRow } from "@/components/ui/scroll-row";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { FilterBar } from "@/components/ui/toolbar";
 import { withRankSettings } from "@/lib/seo/rank-settings";
 import type { RankContext, RankSettingsInput } from "@/lib/seo/rank-metrics-types";
 import { RANK_DEVICE_LABELS, type RankDevice } from "@/lib/seo/rank-types";
@@ -41,87 +44,64 @@ function ConnectedBar({ context }: { context: RankContext }) {
   return <BarView context={context} onChange={apply} />;
 }
 
-const CHIP =
-  "shrink-0 rounded-md px-3 py-1 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none pointer-coarse:min-h-10 pointer-coarse:py-2";
-
 function BarView({ context, onChange, disabled }: { context: RankContext; onChange?: (patch: Patch) => void; disabled?: boolean }) {
   const { settings, options } = context;
   const locationLabel = selectedLocationLabel(context);
   const singleLocation = options.locations.length <= 1;
 
+  const filters = (
+    <>
+      <SegmentedControl
+        label="Appareil"
+        size="sm"
+        value={settings.device}
+        disabled={disabled}
+        onValueChange={(d) => onChange?.({ device: d })}
+        options={options.devices.map((d: RankDevice) => ({
+          value: d,
+          label: deviceHasNoData(context, d) ? `${RANK_DEVICE_LABELS[d]} (pas de relevé)` : RANK_DEVICE_LABELS[d],
+        }))}
+      />
+      {singleLocation ? (
+        <span className="text-sm">
+          <span className="text-muted-foreground">Lieu : </span>
+          {locationLabel ?? options.locations[0]?.label ?? "Lieu du site"}
+        </span>
+      ) : (
+        <NativeSelect
+          aria-label="Lieu"
+          value={settings.locationCode}
+          disabled={disabled}
+          onChange={(e) => onChange?.({ locationCode: Number(e.target.value) })}
+          className="w-full lg:w-44"
+        >
+          {options.locations.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.label}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
+      <PeriodPicker allowedKeys={["7d", "28d", "3m", "12m", "all"]} />
+    </>
+  );
+
   return (
-    <section aria-label="Réglages des positions" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3">
-      <div className="flex min-w-0 flex-col gap-3 md:flex-row md:flex-wrap md:items-end md:gap-x-6">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span id="rank-device-label" className="text-xs text-muted-foreground">
-              Appareil
-            </span>
-            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              Série affichée :<DeviceBadge device={settings.device} />
-            </span>
-          </span>
-          <div role="group" aria-labelledby="rank-device-label" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-muted/60 p-1">
-            {options.devices.map((d: RankDevice) => {
-              const active = d === settings.device;
-              const empty = deviceHasNoData(context, d);
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  aria-pressed={active}
-                  disabled={disabled}
-                  onClick={() => onChange?.({ device: d })}
-                  className={cn(CHIP, active && "bg-card font-medium text-foreground shadow-sm")}
-                >
-                  {RANK_DEVICE_LABELS[d]}
-                  {empty && <span className="ml-1 text-[11px] font-normal opacity-80">(pas de relevé)</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-1">
-          {singleLocation ? (
-            <>
-              <span className="text-xs text-muted-foreground">Lieu</span>
-              <span className="py-1 text-sm">{locationLabel ?? options.locations[0]?.label ?? "Lieu du site"}</span>
-            </>
-          ) : (
-            <>
-              <label htmlFor="rank-location" className="text-xs text-muted-foreground">
-                Lieu
-              </label>
-              <NativeSelect
-                id="rank-location"
-                value={settings.locationCode}
-                disabled={disabled}
-                onChange={(e) => onChange?.({ locationCode: Number(e.target.value) })}
-                className="w-full md:w-56"
-              >
-                {options.locations.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.label}
-                  </option>
-                ))}
-              </NativeSelect>
-            </>
-          )}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-xs text-muted-foreground">Période</span>
-          <PeriodPicker allowedKeys={["7d", "28d", "3m", "12m", "all"]} />
-        </div>
-      </div>
+    <section aria-label="Réglages des positions" className="flex min-w-0 flex-col gap-2">
+      <FilterBar
+        collapsible
+        label="Réglages des positions"
+        filters={filters}
+        // Les réglages passent à la ligne au lieu de défiler : la case de comparaison reste visible à 1200 px.
+        className="[&>[data-slot=scroll-row]>div>[data-slot=scroll-row-content]]:w-full [&>[data-slot=scroll-row]>div>[data-slot=scroll-row-content]]:flex-wrap"
+      />
 
       {options.tags.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-1">
-          <span id="rank-tags-label" className="text-xs text-muted-foreground">
-            Étiquettes{settings.tags.length === 0 ? " (toutes affichées)" : ""}
+        <ScrollRow contentClassName="items-center gap-1.5">
+          <span id="rank-tags-label" className="shrink-0 text-xs text-muted-foreground">
+            Étiquettes{settings.tags.length === 0 ? " (toutes affichées)" : ""} :
           </span>
-          <ul aria-labelledby="rank-tags-label" className="flex max-w-full gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin] sm:flex-wrap sm:overflow-visible">
+          <ul aria-labelledby="rank-tags-label" className="flex gap-1.5">
             {options.tags.map((tag) => {
               const active = settings.tags.includes(tag);
               return (
@@ -132,8 +112,8 @@ function BarView({ context, onChange, disabled }: { context: RankContext; onChan
                     disabled={disabled}
                     onClick={() => onChange?.({ tags: toggleTag(settings.tags, tag) })}
                     className={cn(
-                      "rounded-full border px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10",
-                      active ? "border-primary bg-primary/15 font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+                      "rounded-full border px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
+                      active ? "border-primary bg-primary/12 font-medium text-foreground" : "border-border text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {active && <span aria-hidden>✓ </span>}
@@ -143,12 +123,16 @@ function BarView({ context, onChange, disabled }: { context: RankContext; onChan
               );
             })}
           </ul>
-        </div>
+        </ScrollRow>
       )}
 
-      <p className="text-xs text-muted-foreground">
-        {seriesFreshnessLine(context)}
-        {locationLabel ? ` Lieu : ${locationLabel}.` : ""}
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+        <span className="sr-only">Série affichée :</span>
+        <DeviceBadge device={settings.device} />
+        <span>
+          {seriesFreshnessLine(context)}
+          {locationLabel ? ` Lieu : ${locationLabel}.` : ""}
+        </span>
       </p>
     </section>
   );

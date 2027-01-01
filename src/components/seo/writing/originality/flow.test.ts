@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api-client";
+import { DataForSeoNotConfiguredError, translateApiError } from "@/lib/dataforseo/errors";
 import { QUOTE } from "./fixtures";
 import {
   askBlockedReason, canAsk, classifyOriginalityError, initialFlow, maxCostFor, originalityFlowReducer as reduce,
@@ -60,12 +61,26 @@ describe("classifyOriginalityError", () => {
     expect(e).toEqual({ kind: "cap_reached", title: "Plafond DataForSEO atteint", message: "Plafond atteint ce mois-ci.", settingsAnchor: "releves" });
   });
   it("503 : message par défaut ou du serveur", () => {
-    const d = classifyOriginalityError(new ApiError(503, "Erreur 503"));
+    const d = classifyOriginalityError(new ApiError(503, new DataForSeoNotConfiguredError().message));
     expect(d.kind).toBe("not_configured");
     expect(d.title).toBe("DataForSEO non configuré");
-    expect(d.message).toBe("DataForSEO n'est pas configuré : l'analyse ne peut pas lire les pages concurrentes. Reliez DataForSEO dans les Paramètres.");
+    expect(d.message).toBe("DataForSEO n'est pas configuré : l'analyse ne peut pas lire les pages concurrentes. Prévenez la personne qui administre le tableau de bord.");
     expect(d.settingsAnchor).toBe("releves");
-    expect(classifyOriginalityError(new ApiError(503, "Identifiants absents.")).message).toBe("Identifiants absents.");
+    expect(classifyOriginalityError(new ApiError(503, "Identifiants absents.", "not_configured")).message).toBe("Identifiants absents.");
+    // Sans code ni phrase reconnue, aucune cause n'est avancée.
+    expect(classifyOriginalityError(new ApiError(503, "upstream connect error"))).toMatchObject({ kind: "other", message: "Une erreur est survenue. Réessayez dans un instant." });
+  });
+  it("503 sans message (intermédiaire) : panne, pas un réglage manquant", () => {
+    expect(classifyOriginalityError(new ApiError(503, "Erreur 503"))).toEqual({
+      kind: "other",
+      title: "Analyse impossible",
+      message: "Le service est momentanément indisponible. Réessayez dans quelques minutes.",
+      settingsAnchor: null,
+    });
+  });
+  it("402 pour un solde épuisé : pas le plafond de l'application", () => {
+    const e = classifyOriginalityError(new ApiError(402, translateApiError(402).message));
+    expect(e).toMatchObject({ kind: "other", title: "Crédit du service épuisé", settingsAnchor: null });
   });
   it("409", () => {
     const d = classifyOriginalityError(new ApiError(409, "Erreur 409"));

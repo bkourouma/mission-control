@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GscSyncRunInfo, GscSyncState } from "@/lib/seo/gsc-queries-types";
+import { NOT_CONNECTED_TEXT } from "@/components/seo/backlinks/hidden-message";
 import {
   ACTION_TABS,
   applyTextFilter,
@@ -162,7 +163,7 @@ describe("describeSync", () => {
 
 describe("syncErrorMessage", () => {
   it("préfère le message de la réponse", () => {
-    expect(syncErrorMessage(503, { error: "GSC_CREDENTIALS manquant." })).toBe("GSC_CREDENTIALS manquant.");
+    expect(syncErrorMessage(503, { error: "GSC_CREDENTIALS manquant." })).toBe(NOT_CONNECTED_TEXT);
   });
   it("retombe sur un message par défaut", () => {
     expect(syncErrorMessage(409, null)).toMatch(/déjà en cours/);

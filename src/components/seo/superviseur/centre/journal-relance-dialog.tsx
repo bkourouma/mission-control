@@ -24,7 +24,7 @@ export function JournalRelanceDialog({
   onCancel: () => void;
 }) {
   return (
-    <Dialog open={cible !== null} onOpenChange={(open) => !open && !busy && onCancel()}>
+    <Dialog open={cible !== null} onOpenChange={(open) => !open && onCancel()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         {cible && <Formulaire key={cible.key} cible={cible} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />}
       </DialogContent>
@@ -89,7 +89,7 @@ function Formulaire({
         )}
       </div>
       <DialogFooter className="flex-col gap-2 sm:flex-row">
-        <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={busy} onClick={onCancel}>
+        <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onCancel}>
           Annuler
         </Button>
         <Button type="submit" className="w-full sm:w-auto" disabled={busy || !v.ok}>

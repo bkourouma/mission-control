@@ -9,15 +9,15 @@ import { cn } from "@/lib/utils";
 /** Sélecteur de période (liens ?jours=), utilisable côté serveur. */
 export function BingPeriodLinks({ basePath, days }: { basePath: string; days: number }) {
   return (
-    <nav aria-label="Période" className="inline-flex w-fit flex-wrap gap-1 rounded-lg border border-border bg-card p-1">
+    <nav aria-label="Période" className="inline-flex w-fit flex-wrap gap-1 rounded-lg bg-surface-sunken p-1">
       {BING_PERIODS.map((d) => (
         <Link
           key={d}
           href={`${basePath}?jours=${d}`}
           aria-current={d === days ? "page" : undefined}
           className={cn(
-            "rounded-md px-3 py-1.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60",
-            d === days ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            "inline-flex items-center rounded-md px-3 py-1 text-xs whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11",
+            d === days ? "bg-card font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
           )}
         >
           {d} jours
@@ -29,7 +29,7 @@ export function BingPeriodLinks({ basePath, days }: { basePath: string; days: nu
 
 export function Panel({ title, description, children, actions }: { title: string; description?: string; children: ReactNode; actions?: ReactNode }) {
   return (
-    <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-3 sm:p-4">
+    <section className="min-w-0 space-y-3">
       <SectionHeader as="h2" title={title} description={description} actions={actions} />
       {children}
     </section>
@@ -38,7 +38,7 @@ export function Panel({ title, description, children, actions }: { title: string
 
 const LEVEL = {
   urgent: { icon: AlertOctagon, label: "Urgent", tone: "border-urgent/40 bg-urgent/5", iconTone: "text-urgent" },
-  important: { icon: AlertTriangle, label: "Important", tone: "border-border bg-muted/40", iconTone: "text-amber-600 dark:text-amber-400" },
+  important: { icon: AlertTriangle, label: "Important", tone: "border-border bg-muted/40", iconTone: "text-warning" },
   conseil: { icon: Lightbulb, label: "Conseil", tone: "border-border", iconTone: "text-muted-foreground" },
 } as const;
 
@@ -57,7 +57,7 @@ export function BingAdviceList({ advice }: { advice: BingAdvice[] }) {
             <Icon className={cn("mt-0.5 size-4 shrink-0", l.iconTone)} aria-hidden />
             <div className="min-w-0 space-y-1">
               <p className="text-sm font-medium">
-                <span className="sr-only">{l.label} : </span>
+                <span className="text-muted-foreground">{l.label} · </span>
                 {a.title}
               </p>
               <p className="text-sm text-muted-foreground">{a.detail}</p>

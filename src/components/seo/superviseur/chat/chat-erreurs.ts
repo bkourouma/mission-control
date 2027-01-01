@@ -2,6 +2,7 @@
  * Messages d'erreur de l'écran « Discussion » (pur, français, sobre, jamais de détail technique brut).
  */
 import { ApiError } from "@/lib/api-client";
+import { MESSAGE_IA_NON_CONFIGUREE, messageLisible } from "../messages-lisibles";
 import { FluxCoupeError } from "./chat-api";
 import { LIBELLES, NBSP } from "./chat-libelles";
 import type { ErreurChat } from "./chat-types";
@@ -42,7 +43,14 @@ export function messagePlafondAtteint(opts: OptionsErreurChat = {}): string {
 /** Code serveur d'un crédit du fournisseur d'IA épuisé (HTTP 402 qui n'est pas le plafond du chat). */
 const CODE_CREDIT_EPUISE = "IA_CREDIT_EPUISE";
 
-const MESSAGE_503 = `L'IA du chat n'est pas configurée${NBSP}: la variable ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY) manque côté serveur.`;
+/** Code serveur d'une IA non configurée : seul cas (avec le message exact correspondant) où l'on dit « non configurée ». */
+const CODE_IA_NON_CONFIGUREE = "IA_NON_CONFIGUREE";
+
+/** Message du serveur sans nom de réglage ni commande (voir messages-lisibles.ts). */
+export const sansJargon = messageLisible;
+
+const iaNonConfiguree = (message: string, code: string | null | undefined): boolean =>
+  code === CODE_IA_NON_CONFIGUREE || messageLisible(message) === MESSAGE_IA_NON_CONFIGUREE;
 
 export function estAnnulation(err: unknown): boolean {
   return err instanceof Error && (err.name === "AbortError" || err.name === "CanceledError");
@@ -59,9 +67,9 @@ export function erreurChatDepuis(err: unknown, contexte: ContexteErreurChat, opt
     const fait = (message: string, renvoyable: boolean): ErreurChat => ({ genre: "http", message, code, status: err.status, renvoyable: renvoyable && peutRenvoyer });
     switch (err.status) {
       case 402:
-        return fait(code === CODE_CREDIT_EPUISE && err.message.trim() !== "" ? err.message : messagePlafondAtteint(opts), false);
+        return fait(code === CODE_CREDIT_EPUISE && err.message.trim() !== "" ? messageLisible(err.message) : messagePlafondAtteint(opts), false);
       case 503:
-        return fait(MESSAGE_503, false);
+        return fait(iaNonConfiguree(err.message, code) ? MESSAGE_IA_NON_CONFIGUREE : GENERIQUE[contexte], false);
       case 401:
         return fait("Votre session a expiré. Reconnectez-vous.", false);
       case 410:
@@ -74,7 +82,7 @@ export function erreurChatDepuis(err: unknown, contexte: ContexteErreurChat, opt
         return fait("Cette discussion ou cette demande n'existe plus.", false);
       case 400: {
         if (contexte !== "envoi") return fait(GENERIQUE[contexte], false);
-        const lisible = err.message && !/^Erreur \d+$/.test(err.message) && err.message.length <= 300 ? err.message : "Le message est vide ou trop long.";
+        const lisible = err.message && !/^Erreur \d+$/.test(err.message) && err.message.length <= 300 ? messageLisible(err.message) : "Le message est vide ou trop long.";
         return fait(lisible, false);
       }
       default:
@@ -91,9 +99,9 @@ export function erreurChatDepuis(err: unknown, contexte: ContexteErreurChat, opt
 export function erreurDepuisEvenement(evt: { error: string; status: number; code?: string }, opts: OptionsErreurChat = {}): ErreurChat {
   const renvoyable = evt.status !== 402 && evt.status !== 503;
   let message: string;
-  if (evt.status === 402) message = evt.code === CODE_CREDIT_EPUISE && evt.error.trim() !== "" ? evt.error : messagePlafondAtteint(opts);
-  else if (evt.status === 503) message = MESSAGE_503;
-  else message = evt.error && evt.error.trim() !== "" ? evt.error : LIBELLES.erreurGenerique;
+  if (evt.status === 402) message = evt.code === CODE_CREDIT_EPUISE && evt.error.trim() !== "" ? messageLisible(evt.error) : messagePlafondAtteint(opts);
+  else if (evt.status === 503 && iaNonConfiguree(evt.error, evt.code)) message = MESSAGE_IA_NON_CONFIGUREE;
+  else message = evt.error && evt.error.trim() !== "" ? sansJargon(evt.error) : LIBELLES.erreurGenerique;
   return { genre: "flux", message, code: evt.code ?? null, status: evt.status, renvoyable };
 }
 

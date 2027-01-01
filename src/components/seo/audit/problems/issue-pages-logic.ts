@@ -136,8 +136,91 @@ function truncate(text: string, max = DETAIL_VALUE_MAX): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-/** « metaDescription_length » devient « Meta description length ». */
+/** Libellés des clés de détail écrites par le moteur d'audit (lib/seo/audit/checks-logic-*, custom-checks). */
+const KEY_LABELS: Record<string, string> = {
+  agent: "Robot",
+  agents: "Robots",
+  canonical: "Adresse canonique",
+  clicks: "Clics",
+  cls: "Stabilité visuelle (CLS)",
+  code: "Code HTTP",
+  codeHttp: "Code HTTP",
+  codes: "Codes de langue",
+  count: "Nombre",
+  distance: "Écart entre les deux textes",
+  domaine: "Domaine",
+  entries: "Versions linguistiques déclarées",
+  erreur: "Erreur",
+  erreurReseau: "Erreur réseau",
+  error: "Erreur",
+  example: "Exemple",
+  exemples: "Exemples",
+  expireLe: "Expire le",
+  fetchError: "Erreur de lecture",
+  htmlRenvoye: "Page web renvoyée à la place du fichier",
+  impressions: "Impressions",
+  inSitemap: "Présente dans le sitemap",
+  inlinks: "Liens internes reçus",
+  inpMs: "Réactivité (INP, ms)",
+  items: "Éléments",
+  joursRestants: "Jours restants",
+  lang: "Langue déclarée",
+  langues: "Langues",
+  lcpMs: "Affichage principal (LCP, ms)",
+  length: "Longueur (caractères)",
+  ligne: "Ligne",
+  lignesInvalides: "Lignes invalides",
+  limit: "Seuil",
+  linkRank: "Popularité interne",
+  max: "Maximum conseillé",
+  maxBytes: "Taille maximale (octets)",
+  maxCls: "Maximum conseillé (CLS)",
+  maxLength: "Longueur maximale conseillée",
+  maxMs: "Maximum conseillé (ms)",
+  measuredPages: "Pages mesurées",
+  message: "Message",
+  minLength: "Longueur minimale conseillée",
+  minScore: "Note minimale conseillée",
+  minWords: "Minimum de mots conseillé",
+  motif: "Motif",
+  name: "Contrôle",
+  noms: "Noms couverts par le certificat",
+  observed: "Valeur relevée",
+  octets: "Taille (octets)",
+  pages: "Pages",
+  pagesExplorees: "Pages explorées",
+  path: "Chemin",
+  property: "Propriété",
+  redirects: "Nombre de redirections",
+  rejeteParLeVerificateur: "Rejeté par le vérificateur",
+  robots: "Consigne aux robots",
+  sampleUrls: "Exemples d'adresses",
+  score: "Note",
+  secondes: "Délai en secondes",
+  similarPages: "Pages proches",
+  sitemaps: "Sitemaps",
+  status: "Code HTTP",
+  statusCode: "Code HTTP",
+  target: "Destination",
+  targetCanonical: "Canonique de la cible",
+  texte: "Texte",
+  total: "Total",
+  twinUrl: "Page jumelle",
+  type: "Type",
+  types: "Types",
+  url: "Adresse",
+  urls: "Adresses",
+  valeur: "Valeur",
+  windowEnd: "Fin de période",
+  windowStart: "Début de période",
+  withoutAlt: "Images sans texte de remplacement",
+  words: "Nombre de mots",
+};
+
+/** Libellé français d'une clé de détail ; une clé inconnue reste visible, mise en clair (« metaValue » → « Meta value »). */
 export function humanizeKey(key: string): string {
+  // Traduction à l'écran seulement : les exports CSV sont produits par le serveur.
+  if (Object.hasOwn(KEY_LABELS, key)) return KEY_LABELS[key];
   const spaced = key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_\-.]+/g, " ")
@@ -146,11 +229,25 @@ export function humanizeKey(key: string): string {
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : key;
 }
 
+/** Date ISO seule ou avec heure (et fuseau facultatif) : la valeur entière, pas une date noyée dans une phrase. */
+const ISO_DATE = /^(\d{4}-\d{2}-\d{2})(T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-]([01]\d|2[0-3]):?[0-5]\d)?)?$/;
+
+/** « 2027-03-12T23:59:59.000Z » devient « 12 mars 2027 » (lu en UTC) ; null si la valeur n'est pas une date ISO réelle. */
+function isoDateText(value: string): string | null {
+  const m = ISO_DATE.exec(value);
+  if (!m) return null;
+  // Aller-retour : « 2027-02-30 » serait sinon reporté sur mars.
+  const day = new Date(`${m[1]}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || !day.toISOString().startsWith(m[1])) return null;
+  // Avec fuseau, le jour est celui de l'instant en UTC ; sans fuseau, le jour écrit.
+  return formatWindowDate(m[6] ? new Date(value).toISOString() : m[1]);
+}
+
 function formatScalar(v: unknown): string | null {
   if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "oui" : "non";
   if (typeof v === "number") return Number.isFinite(v) ? formatCount(v) : "—";
-  if (typeof v === "string") return truncate(v) || "—";
+  if (typeof v === "string") return isoDateText(v.trim()) ?? (truncate(v) || "—");
   return null;
 }
 

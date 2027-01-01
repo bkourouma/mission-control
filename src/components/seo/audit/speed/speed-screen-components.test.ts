@@ -7,7 +7,8 @@ import { MissingKeyNotice } from "./missing-key-notice";
 import { SpeedDetail } from "./speed-detail";
 import { SpeedHistoryChart } from "./speed-history-chart";
 import { SpeedEmptyState, SpeedOverview } from "./speed-overview";
-import { SpeedPagesTable } from "./speed-pages-table";
+import { SPEED_PAGE_COLUMNS, SpeedPagesTable } from "./speed-pages-table";
+import { toCsv } from "@/components/seo/ui/data-table-logic";
 import { buildSpeedRows, readingsForDevice } from "./speed-screen-logic";
 
 // Le composant de nouvelle mesure (client) appelle le routeur : on le remplace par un marqueur.
@@ -52,6 +53,9 @@ describe("SpeedOverview", () => {
 });
 
 describe("SpeedPagesTable", () => {
+  it("en-tête de l'export CSV : intitulés et ordre figés", () => {
+    expect(toCsv(SPEED_PAGE_COLUMNS, []).trim()).toBe("Page;Note;Note labo;Portée;Échec");
+  });
   it("rend les pages avec lien de détail et note", () => {
     const out = html(createElement(SpeedPagesTable, { rows: buildSpeedRows(SUMMARY_FIXTURE, "MOBILE"), deviceLabel: "mobile" }));
     expect(out).toContain("Accueil");
@@ -102,7 +106,7 @@ describe("SpeedHistoryChart", () => {
   it("deux points : courbes sans message", () => {
     const out = html(createElement(SpeedHistoryChart, { points: [historyPoint("2026-10-01"), historyPoint("2026-10-02")] }));
     expect(out).not.toContain("Pas encore assez de mesures");
-    expect(out).toContain("LCP dans le temps");
+    expect(out).toContain("Temps d&#x27;affichage (LCP), jour après jour");
     expect(out).toContain("par mesure");
     expect(out).not.toContain("par jour");
   });

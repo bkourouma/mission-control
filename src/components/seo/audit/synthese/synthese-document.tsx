@@ -22,7 +22,7 @@ export function SyntheseDocument({ siteId, state }: { siteId: string; state: Syn
       <PrintStyles />
       <IsolateShell />
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-4 py-2 backdrop-blur print:hidden">
-        <Link href={`/seo/${encodeURIComponent(siteId)}/audit`} className={cn(buttonVariants({ variant: "ghost" }), "h-8 pointer-coarse:h-10")}>
+        <Link href={`/seo/${encodeURIComponent(siteId)}/audit`} className={cn(buttonVariants({ variant: "ghost" }))}>
           <ArrowLeft aria-hidden />
           Retour à l&apos;audit
         </Link>

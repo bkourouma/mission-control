@@ -67,7 +67,7 @@ export function ReportView({
       <FailuresList failures={report.failures} />
       {history.length > 0 && (
         <details className="min-w-0 rounded-lg border border-border bg-card">
-          <summary className="cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11">
             Historique des relevés
           </summary>
           <div className="px-3 pb-3">

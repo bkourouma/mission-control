@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 /**
  * Ajoute un domaine aux concurrents suivis du site. Désactivé, avec explication, quand la limite est atteinte.
@@ -24,7 +25,7 @@ export function AddCompetitorButton({ siteId, domain, full, maxTracked }: { site
       router.refresh();
     } catch (err) {
       setState("idle");
-      toast.error(err instanceof Error && err.message ? err.message : "L'ajout du concurrent a échoué. Réessayez dans un instant.");
+      toast.error(err instanceof Error && err.message ? readableMessage("concurrents", null, err.message) : "L'ajout du concurrent a échoué. Réessayez dans un instant.");
     }
   }
 
@@ -44,12 +45,12 @@ export function AddCompetitorButton({ siteId, domain, full, maxTracked }: { site
       size="sm"
       disabled={full || state === "loading"}
       aria-label={full ? `Ajouter ${domain} aux concurrents suivis : ${fullText}` : `Ajouter ${domain} aux concurrents suivis`}
-      title={full ? fullText : undefined}
+      title={full ? fullText : "Ajouter aux concurrents suivis"}
       onClick={() => void add()}
     >
       {state === "loading" ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
-      <span className="hidden sm:inline">Ajouter aux concurrents suivis</span>
-      <span className="sm:hidden">Ajouter</span>
+      <span className="hidden 2xl:inline">Ajouter aux concurrents suivis</span>
+      <span className="2xl:hidden">Ajouter</span>
     </Button>
   );
 }

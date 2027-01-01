@@ -1,8 +1,9 @@
+import { PageShell } from "@/components/ui/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <div className="space-y-6 p-4 md:p-6" aria-busy="true" role="status">
+    <PageShell size="full" className="lg:p-6" aria-busy="true" role="status">
       <span className="sr-only">Chargement en cours…</span>
       <div className="space-y-2">
         <Skeleton className="h-7 w-32" />
@@ -14,6 +15,6 @@ export default function Loading() {
           <Skeleton key={i} className="h-72 w-full rounded-xl" />
         ))}
       </div>
-    </div>
+    </PageShell>
   );
 }

@@ -31,14 +31,14 @@ export function SupervisorBanner({ counts }: { counts: Partial<Record<Recommenda
       aria-label="Superviseur SEO"
       className={cn(
         "flex flex-col gap-3 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between",
-        ready > 0 ? "border-ok/50 bg-ok/5" : "border-border bg-muted/30",
+        ready > 0 ? "border-success/50 bg-success/5" : "border-border bg-card",
       )}
     >
       <div className="flex min-w-0 items-start gap-3">
         <Inbox className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold">Superviseur : vos recommandations au même endroit</h2>
-          <p className="text-sm text-muted-foreground">{bannerText(counts)}</p>
+          <h2 className="type-card-title">Superviseur : vos recommandations au même endroit</h2>
+          <p className="type-body break-words text-muted-foreground">{bannerText(counts)}</p>
         </div>
       </div>
       <Link href="/seo/superviseur" className={cn(buttonVariants({ variant: "default" }), "shrink-0 self-start sm:self-auto")}>

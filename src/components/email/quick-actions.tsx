@@ -1,9 +1,10 @@
 "use client";
 
 import { Archive, CircleAlert, Clock, Mail, MailOpen } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useEmailPatch } from "@/lib/hooks";
 import type { EmailListItem } from "@/lib/types";
@@ -19,7 +20,7 @@ function IconAction({ label, onClick, active, children }: { label: string; onCli
             size="icon-sm"
             aria-label={label}
             aria-pressed={active}
-            className={cn("text-muted-foreground hover:text-foreground pointer-coarse:size-10", active && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary")}
+            className={cn("text-muted-foreground hover:text-foreground pointer-coarse:size-11", active && "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary")}
             onClick={(e) => {
               e.stopPropagation();
               onClick();
@@ -34,6 +35,23 @@ function IconAction({ label, onClick, active, children }: { label: string; onCli
   );
 }
 
+/**
+ * Confirmation d'archivage : l'application ne sait pas désarchiver (l'API le refuse), l'action est donc
+ * sans retour depuis Mission Control. `onConfirm` ne doit rien attendre : la liste réagit tout de suite.
+ */
+export function ArchiveConfirm({ open, onOpenChange, onConfirm }: { open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void }) {
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Archiver ce message ?"
+      description="Il quittera la boîte globale. Il reste dans votre messagerie d'origine, mais il ne peut pas encore être désarchivé d'ici."
+      confirmLabel="Archiver"
+      onConfirm={onConfirm}
+    />
+  );
+}
+
 /** Boutons d'action rapide d'un email : lu/non lu, « nécessite action », « en attente », archiver. */
 export function QuickActions({
   email,
@@ -45,6 +63,7 @@ export function QuickActions({
   onArchived?: () => void;
 }) {
   const patch = useEmailPatch();
+  const [confirming, setConfirming] = useState(false);
   const act = (p: Parameters<typeof patch.mutate>[0]["patch"], message?: string, after?: () => void) =>
     patch.mutate(
       { id: email.id, patch: p },
@@ -75,9 +94,10 @@ export function QuickActions({
       >
         <Clock />
       </IconAction>
-      <IconAction label="Archiver" onClick={() => act({ archived: true }, undefined, onArchived)}>
+      <IconAction label="Archiver" onClick={() => setConfirming(true)}>
         <Archive />
       </IconAction>
+      <ArchiveConfirm open={confirming} onOpenChange={setConfirming} onConfirm={() => act({ archived: true }, undefined, onArchived)} />
     </div>
   );
 }

@@ -86,7 +86,7 @@ function ToolButton({
       // Garde la sélection du texte dans l'éditeur : le bouton ne prend pas le focus à la souris.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className={cn("shrink-0 pointer-coarse:size-10", pressed && "ring-1 ring-ring/60")}
+      className={cn("shrink-0", pressed && "ring-1 ring-ring/60")}
     >
       {children}
     </Button>
@@ -148,6 +148,7 @@ export function EditorToolbar({ editor, disabled = false, className }: { editor:
 
   return (
     <div className={cn("min-w-0 space-y-2", className)}>
+      {/* Passe à la ligne : sur téléphone, aucun bouton ne doit rester hors champ. */}
       <div
         role="toolbar"
         aria-label="Mise en forme du texte"
@@ -209,7 +210,7 @@ export function EditorToolbar({ editor, disabled = false, className }: { editor:
               }}
               aria-invalid={linkError ? true : undefined}
               aria-describedby={linkError ? `${linkFieldId}-error` : undefined}
-              className="pointer-coarse:h-10"
+
             />
             {linkError && (
               <p id={`${linkFieldId}-error`} role="alert" className="text-xs text-destructive">
@@ -238,7 +239,7 @@ export function EditorToolbar({ editor, disabled = false, className }: { editor:
             value={state.imageAlt}
             autoComplete="off"
             onChange={(e) => editor?.chain().updateAttributes("image", { alt: e.target.value }).run()}
-            className="pointer-coarse:h-10"
+
           />
         </div>
       )}

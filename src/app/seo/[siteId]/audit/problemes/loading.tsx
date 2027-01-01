@@ -6,7 +6,7 @@ export default function Loading() {
     <div className="min-w-0 space-y-6" aria-busy="true" role="status">
       <span className="sr-only">Chargement en cours…</span>
       <Skeleton className="h-12 w-full rounded-xl" />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-28 rounded-xl" />

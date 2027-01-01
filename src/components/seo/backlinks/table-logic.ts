@@ -2,6 +2,8 @@
  * Logique pure des tableaux et panneaux Backlinks (adresses d'API, libellés, messages d'erreur, devis de comparaison).
  * Testée dans table-logic.test.ts. Les textes d'ancre et les adresses sont des DONNÉES non fiables : jamais du HTML.
  */
+import { messageNature } from "@/components/seo/writing/message-nature";
+import { OUTAGE_TEXT, QUOTA_TEXT, REFUSED_TEXT, SESSION_TEXT, isDeveloperText, logHidden } from "./hidden-message";
 import { authorityFromRank } from "@/lib/seo/backlinks/authority";
 import type { BacklinksExportType } from "@/lib/seo/backlinks/export";
 import {
@@ -234,9 +236,22 @@ export function apiErrorMessage(error: unknown): string {
     if (error.code === BACKLINKS_ERROR_CODES.costChanged) {
       return "Le prix a changé depuis le devis que vous avez vu. Relisez le devis mis à jour, puis relancez la comparaison.";
     }
-    if (error.message && !/^Erreur \d+$/.test(error.message)) return error.message;
+    const nature = messageNature(error.message);
+    if (error.code === "not_configured" || (error.code !== "auth" && nature === "config")) {
+      logHidden("backlinks", error.message);
+      return "Le service de mesure DataForSEO n'est pas connecté. Demandez à la personne qui administre l'application.";
+    }
+    // Identifiants refusés par DataForSEO : le serveur répond 502 avec le code « auth ». Réessayer ne servirait à rien.
+    if (error.code === "auth" || nature === "refused") {
+      logHidden("backlinks", error.message);
+      return REFUSED_TEXT;
+    }
+    if (error.message && !isDeveloperText(error.message)) return error.message;
+    logHidden("backlinks", error.message);
     if (error.status === 402) return "Le plafond mensuel de dépenses est atteint : aucune nouvelle comparaison payante n'est possible ce mois-ci.";
-    if (error.status === 503) return "Les identifiants DataForSEO ne sont pas renseignés sur le serveur.";
+    if (error.status === 503) return OUTAGE_TEXT;
+    if (error.status === 401 || error.status === 403) return SESSION_TEXT;
+    if (error.status === 429) return QUOTA_TEXT;
     if (error.status === 409) return "Cette action n'est pas possible dans l'état actuel du site.";
     return "Une erreur est survenue côté serveur. Réessayez dans un instant.";
   }

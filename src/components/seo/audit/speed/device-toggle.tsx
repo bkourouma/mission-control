@@ -12,7 +12,7 @@ import { SPEED_DEVICES, SPEED_DEVICE_LABELS, type SpeedDevice } from "@/lib/seo/
 import { deviceAfterKey } from "./speed-logic";
 
 const ITEM =
-  "inline-flex min-h-8 items-center justify-center rounded-md px-3 py-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-10";
+  "inline-flex min-h-8 items-center justify-center rounded-md px-3 py-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 pointer-coarse:min-h-11";
 const ITEM_ACTIVE = "bg-card font-medium text-foreground shadow-sm";
 const GROUP = "inline-flex gap-1 rounded-lg bg-muted/60 p-1";
 

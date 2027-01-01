@@ -29,8 +29,8 @@ describe("TasksTab (premier rendu)", () => {
   });
   it("bascule Liste / Tableau et bouton de création", () => {
     expect(h).toContain('aria-label="Présentation des tâches"');
-    expect(h.match(/aria-pressed="/g)?.length).toBe(2);
-    expect(h).toContain('aria-pressed="true"');
+    expect(h.match(/role="radio"/g)?.length).toBe(2);
+    expect(h).toContain('aria-checked="true"');
     expect(h).toContain("Liste");
     expect(h).toContain("Tableau");
     expect(h).toContain("Nouvelle tâche");
@@ -46,7 +46,7 @@ describe("TaskCard", () => {
     const h = html(createElement(TaskCard, { task: base, today: "2026-10-20" }));
     expect(h).toContain("En retard de 5 jours");
     expect(h).toContain("border-urgent/60");
-    expect(h).toContain("bg-urgent/10");
+    expect(h).toContain("bg-urgent/5");
     expect(h).toContain('data-overdue="true"');
   });
   it("affiche type, priorité, statut, échéance, responsable, origine, page et mot-clé", () => {

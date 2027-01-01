@@ -2,8 +2,13 @@
 
 import { useEffect, useState } from "react";
 import type { ActionBilan, EffectsBilan } from "@/lib/seo/operations/effets-bilan";
-import { EmptyState } from "@/components/seo/ui/empty-state";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { useShowMore } from "./show-more";
 import {
   CAUTION_TEXT,
   EMPTY_TEXT,
@@ -33,7 +38,7 @@ export function WhatWorked({ siteId, demo = false, headingLevel = 2 }: { siteId:
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
-        setLoaded({ key, bilan: null, error: e instanceof Error ? e.message : "Les effets mesurés n'ont pas pu être chargés." });
+        setLoaded({ key, bilan: null, error: messageEchec(e, "Les effets mesurés n'ont pas pu être chargés.") });
       });
     return () => controller.abort();
   }, [siteId, demo, key]);
@@ -51,21 +56,16 @@ export function WhatWorked({ siteId, demo = false, headingLevel = 2 }: { siteId:
         <p className="text-sm text-muted-foreground">{CAUTION_TEXT}</p>
       </div>
       {loading && (
-        <p role="status" className="text-sm text-muted-foreground">Chargement des effets mesurés…</p>
+        <div role="status" className="space-y-3">
+          <span className="sr-only">Chargement des effets mesurés…</span>
+          <Skeleton className="h-24 w-full rounded-xl" />
+          <Skeleton className="h-40 w-full rounded-xl" />
+        </div>
       )}
       {error && (
-        <EmptyState
-          tone="error"
-          title="Impossible d'afficher les effets"
-          description={error}
-          action={
-            <button type="button" onClick={() => setRetry((n) => n + 1)} className="rounded-md border px-3 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">
-              Réessayer
-            </button>
-          }
-        />
+        <ErrorState title="Impossible d'afficher les effets" description={error} onRetry={() => setRetry((n) => n + 1)} />
       )}
-      {bilan && !bilan.actions.length && <EmptyState title="Aucune mesure d'effet" description={EMPTY_TEXT} />}
+      {bilan && !bilan.actions.length && <EmptyState bordered title="Aucune mesure d'effet" description={EMPTY_TEXT} />}
       {bilan && bilan.actions.length > 0 && <WhatWorkedView bilan={bilan} headingLevel={headingLevel === 2 ? 3 : 4} />}
     </section>
   );
@@ -76,50 +76,50 @@ export function WhatWorkedView({ bilan, headingLevel = 3 }: { bilan: EffectsBila
   // Sous-titres un niveau sous le titre de la section ; le titre de chaque action en prend un de plus.
   const SubHeading = headingLevel === 3 ? "h3" : "h4";
   const ActionHeading = headingLevel === 3 ? "h4" : "h5";
+  const actions = useShowMore(bilan.actions, "action", "actions");
   return (
     <div className="min-w-0 space-y-6">
       <div className="space-y-2">
         <SubHeading className="text-base font-medium">Synthèse par type d&apos;action</SubHeading>
         <p className="text-sm text-muted-foreground">{summarySentence(bilan)}</p>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[34rem] text-left text-sm">
-            <caption className="sr-only">Synthèse des effets mesurés par type d&apos;action</caption>
-            <thead>
-              <tr className="border-b text-xs text-muted-foreground">
-                <th scope="col" className="py-2 pr-3 font-medium">Type d&apos;action</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Actions</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Effet positif probable</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Neutre</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Effet négatif probable</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Trop tôt</th>
-                <th scope="col" className="py-2 font-medium">Variation médiane des clics</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bilan.summary.map((s) => (
-                <tr key={s.kind} className="border-b last:border-0">
-                  <th scope="row" className="py-2 pr-3 font-medium">{s.kindLabel}</th>
-                  <td className="py-2 pr-3 tabular-nums">{s.actions}</td>
-                  <td className="py-2 pr-3 tabular-nums">{s.positive}</td>
-                  <td className="py-2 pr-3 tabular-nums">{s.neutral}</td>
-                  <td className="py-2 pr-3 tabular-nums">{s.negative}</td>
-                  <td className="py-2 pr-3 tabular-nums">{s.tooEarly}</td>
-                  <td className="py-2 tabular-nums">{medianText(s.medianClickChange)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table mobileCards stickyFirstColumn scrollLabel="Synthèse par type d'action">
+          <TableCaption className="sr-only">Synthèse des effets mesurés par type d&apos;action</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Type d&apos;action</TableHead>
+              <TableHead numeric>Actions</TableHead>
+              <TableHead numeric>Effet positif probable</TableHead>
+              <TableHead numeric>Neutre</TableHead>
+              <TableHead numeric>Effet négatif probable</TableHead>
+              <TableHead numeric>Trop tôt</TableHead>
+              <TableHead numeric>Variation médiane des clics</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {bilan.summary.map((s) => (
+              <TableRow key={s.kind}>
+                <TableHead scope="row" className="whitespace-normal text-foreground">{s.kindLabel}</TableHead>
+                <TableCell numeric label="Actions">{s.actions}</TableCell>
+                <TableCell numeric label="Effet positif probable">{s.positive}</TableCell>
+                <TableCell numeric label="Neutre">{s.neutral}</TableCell>
+                <TableCell numeric label="Effet négatif probable">{s.negative}</TableCell>
+                <TableCell numeric label="Trop tôt">{s.tooEarly}</TableCell>
+                <TableCell numeric label="Variation médiane des clics">{medianText(s.medianClickChange)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </div>
       <div className="space-y-3">
         <SubHeading className="text-base font-medium">Actions appliquées</SubHeading>
         <ul className="m-0 list-none space-y-3 p-0">
-          {bilan.actions.map((a) => (
+          {actions.visible.map((a) => (
             <li key={a.recommendationId} className="min-w-0">
               <ActionCard action={a} Heading={ActionHeading} />
             </li>
           ))}
         </ul>
+        {actions.toggle}
       </div>
     </div>
   );
@@ -141,38 +141,38 @@ function ActionCard({ action, Heading }: { action: ActionBilan; Heading: "h4" | 
           {action.verdictLabel}
         </p>
       </header>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[40rem] text-left text-sm">
-          <caption className="sr-only">Mesures avant et après pour « {action.title} »</caption>
-          <thead>
-            <tr className="border-b text-xs text-muted-foreground">
-              <th scope="col" className="py-2 pr-3 font-medium">Horizon</th>
-              <th scope="col" className="py-2 pr-3 font-medium">Mesure</th>
-              <th scope="col" className="py-2 pr-3 font-medium">Clics (avant → après)</th>
-              <th scope="col" className="py-2 pr-3 font-medium">Impressions (avant → après)</th>
-              <th scope="col" className="py-2 pr-3 font-medium">Position (avant → après)</th>
-              <th scope="col" className="py-2 pr-3 font-medium">Variation des clics</th>
-              <th scope="col" className="py-2 font-medium">Autres pages du site (série témoin)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {action.horizons.map((h) => {
-              const c = horizonCells(h);
-              return (
-                <tr key={h.horizonDays} className="border-b last:border-0">
-                  <th scope="row" className="py-2 pr-3 font-medium">{c.horizon}</th>
-                  <td className="py-2 pr-3">{c.status}</td>
-                  <td className="py-2 pr-3 tabular-nums">{c.clicks}</td>
-                  <td className="py-2 pr-3 tabular-nums">{c.impressions}</td>
-                  <td className="py-2 pr-3 tabular-nums">{c.position}</td>
-                  <td className="py-2 pr-3 tabular-nums">{c.clickChange}</td>
-                  <td className="py-2 tabular-nums">{c.control}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <Table mobileCards stickyFirstColumn scrollLabel={`Mesures avant et après : ${action.title}`}>
+        <TableCaption className="sr-only">Mesures avant et après pour « {action.title} »</TableCaption>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Horizon</TableHead>
+            <TableHead>Mesure</TableHead>
+            <TableHead numeric>Clics (avant → après)</TableHead>
+            <TableHead numeric>Impressions (avant → après)</TableHead>
+            <TableHead numeric>Position (avant → après)</TableHead>
+            <TableHead numeric>Variation des clics</TableHead>
+            <TableHead numeric>Autres pages du site (série témoin)</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {action.horizons.map((h) => {
+            const c = horizonCells(h);
+            return (
+              <TableRow key={h.horizonDays}>
+                <TableHead scope="row" className="text-foreground">{c.horizon}</TableHead>
+                <TableCell label="Mesure">
+                  <span className="md:inline-block md:min-w-44">{c.status}</span>
+                </TableCell>
+                <TableCell numeric label="Clics (avant → après)">{c.clicks}</TableCell>
+                <TableCell numeric label="Impressions (avant → après)">{c.impressions}</TableCell>
+                <TableCell numeric label="Position (avant → après)">{c.position}</TableCell>
+                <TableCell numeric label="Variation des clics">{c.clickChange}</TableCell>
+                <TableCell numeric label="Autres pages du site (série témoin)">{c.control}</TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </article>
   );
 }

@@ -5,7 +5,10 @@ import { useId, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { Panel } from "@/components/seo/rank/panel";
 import { Badge } from "@/components/ui/badge";
+import { useActionLock } from "@/components/seo/actions/action-lock";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Label } from "@/components/ui/label";
 import { isAbortError } from "@/components/seo/writing/service-error";
@@ -29,6 +32,7 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
   const validation = useMemo(() => validateBlocks(blocks), [blocks]);
   const dirty = isDirty(blocks, saved);
   const uploads = countUploadedImages(blocks);
+  const lock = useActionLock();
 
   const edit = (next: ReportBlock[]) => {
     setBlocks(next);
@@ -47,7 +51,7 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
   const save = async () => {
     // Contrôle du contrat juste avant l'envoi : on envoie la version nettoyée par le schéma.
     const parsed = reportBlocksSchema.safeParse(blocks);
-    if (!parsed.success) return;
+    if (!parsed.success || !lock.acquire()) return;
     setSaving(true);
     setStatus(null);
     setError(null);
@@ -59,8 +63,9 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
       onSaved?.(updated);
     } catch (e) {
       if (isAbortError(e)) return;
-      setError(e instanceof Error && e.message ? e.message : "L'enregistrement a échoué. Réessayez dans un instant.");
+      setError(messageEchec(e, "L'enregistrement a échoué. Réessayez dans un instant."));
     } finally {
+      lock.release();
       setSaving(false);
     }
   };
@@ -77,7 +82,7 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
         </ul>
       ) : null}
 
-      {blocks.length === 0 ? <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Ce rapport est vide. Ajoutez un premier bloc ci-dessous.</p> : null}
+      {blocks.length === 0 ? <EmptyState bordered title="Ce rapport est vide" description="Un bloc est un morceau du rapport : un titre, un texte, un chiffre, un tableau, un graphique ou une image. Ajoutez un premier bloc ci-dessous." /> : null}
 
       <ol className="space-y-2" aria-label="Blocs du rapport">
         {blocks.map((block, index) => {
@@ -94,7 +99,7 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
                   <Badge variant="outline" className="shrink-0">
                     {BLOCK_TYPE_LABELS[block.type]}
                   </Badge>
-                  <span className="min-w-0 flex-1 truncate text-sm" title={blockSummary(block)}>
+                  <span className="line-clamp-2 min-w-0 flex-1 break-words text-sm" title={blockSummary(block)}>
                     {blockSummary(block)}
                   </span>
                   {errors.length ? <span className="shrink-0 text-xs font-medium text-urgent">À corriger</span> : null}
@@ -131,9 +136,9 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
                       </Button>
                     </>
                   ) : (
-                    <Button type="button" variant="destructive" size="sm" aria-label={`Supprimer le bloc ${label}`} onClick={() => setConfirmId(block.id)}>
+                    <Button type="button" variant="destructive" size="sm" className="min-w-11" aria-label={`Supprimer le bloc ${label}`} onClick={() => setConfirmId(block.id)}>
                       <Trash2 aria-hidden />
-                      Supprimer
+                      <span className="max-sm:sr-only">Supprimer</span>
                     </Button>
                   )}
                 </div>
@@ -184,7 +189,7 @@ export function ReportEditor({ report, api, onSaved }: { report: SeoReportDto; a
         </Button>
         {!dirty && !status ? <span className="text-xs text-muted-foreground">Aucune modification à enregistrer.</span> : null}
         {dirty && !validation.ok ? <span className="text-xs text-urgent">Corrigez les erreurs signalées avant d&apos;enregistrer.</span> : null}
-        <div role="status" className="text-sm text-ok">
+        <div role="status" className="text-sm text-success">
           {status}
         </div>
         {error ? (

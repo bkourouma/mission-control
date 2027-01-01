@@ -1,5 +1,6 @@
-import { CircleAlert, Info } from "lucide-react";
 import { SectionHeader, formatCount } from "@/components/seo/ui";
+import { Alert } from "@/components/ui/alert";
+import { problemsHref } from "../problems/problems-logic";
 import { DistributionBars } from "../distribution-bars";
 import { FailedAuditState, NoAuditState, PurgedAuditState } from "../empty-states";
 import { ProblemsCsvLink, PrintSummaryLink } from "../export-links";
@@ -40,16 +41,7 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
         }
       />
 
-      {data.linksTruncated && (
-        <p role="note" className="flex items-start gap-2 rounded-xl border border-info/40 bg-info/5 p-4 text-sm">
-          <Info className="mt-0.5 size-4 shrink-0 text-info" aria-hidden />
-          <span>{LINKS_TRUNCATED_NOTE}</span>
-        </p>
-      )}
-
-      <PartialAuditBanner notice={data.partialAudit} />
-
-      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,32rem)_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,30rem)_minmax(0,1fr)]">
         <section aria-label="Scores du site" className="flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-4">
           <ScorePair
             score={data.score}
@@ -62,15 +54,24 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
           {scoreMissing && <p className="max-w-xs text-center text-xs text-muted-foreground">{NULL_SCORE_EXPLANATION}</p>}
         </section>
         <div className="flex min-w-0 flex-col gap-3">
-          <SeverityCounters counts={data.counts} />
-          <p className="text-xs text-muted-foreground">{OCCURRENCES_NOTE}</p>
-          <dl aria-label="Résumé de l'audit" className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-3">
+          <SeverityCounters counts={data.counts} hrefFor={(severity) => problemsHref(siteId, { severity })} />
+          <p className="text-xs text-muted-foreground">Touchez un compteur pour voir les problèmes correspondants. {OCCURRENCES_NOTE}</p>
+          <dl aria-label="Résumé de l'audit" className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-3">
             <SummaryItem label="Pages explorées" value={formatCount(data.pagesCrawled)} />
             <SummaryItem label="Date de l'audit" value={formatAuditDateTime(data.finishedAt)} />
             <SummaryItem label="Durée" value={data.duration ?? "—"} />
           </dl>
         </div>
       </div>
+
+      {data.linksTruncated && (
+        <div role="note">
+          <Alert variant="info" role="none">
+            {LINKS_TRUNCATED_NOTE}
+          </Alert>
+        </div>
+      )}
+      <PartialAuditBanner notice={data.partialAudit} />
 
       <TopIssues siteId={siteId} issues={data.issues} limit={10} hrefFor={(checkId) => issueHref(siteId, checkId)} />
 
@@ -79,9 +80,9 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
         <ScoreTrend points={data.scorePoints} />
       </section>
 
-      <section className="space-y-3" aria-label="Répartitions">
+      <section className="@container space-y-3" aria-label="Répartitions">
         <SectionHeader as="h2" title="Répartitions" description="Comment se répartissent les pages explorées." />
-        <div className="grid min-w-0 gap-3 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-3 @2xl:grid-cols-3">
           {data.distributions.map((d) => (
             <DistributionBars key={d.id} distribution={d} />
           ))}
@@ -90,7 +91,7 @@ function OverviewData({ siteId, data }: { siteId: string; data: OverviewDataView
 
       <section className="space-y-3" aria-label="Rapports">
         <SectionHeader as="h2" title="Rapports" description="Lisez l'audit par sujet. Cliquez sur un rapport pour voir le détail." />
-        <ReportCards reports={data.reports} hrefFor={(id) => reportHref(siteId, id)} />
+        <ReportCards reports={data.reports} checksMeaning="avec-problemes" hrefFor={(id) => reportHref(siteId, id)} />
       </section>
     </div>
   );
@@ -107,10 +108,7 @@ export function OverviewScreen({ siteId, body }: { siteId: string; body: Overvie
       return <FailedAuditState message={body.message} />;
     case "error":
       return (
-        <p role="alert" className="flex items-start gap-2 rounded-xl border border-urgent/40 bg-urgent/5 p-4 text-sm">
-          <CircleAlert className="mt-0.5 size-4 shrink-0 text-urgent" aria-hidden />
-          <span>{body.message}</span>
-        </p>
+        <Alert variant="error">{body.message}</Alert>
       );
     case "data":
       return <OverviewData siteId={siteId} data={body.data} />;

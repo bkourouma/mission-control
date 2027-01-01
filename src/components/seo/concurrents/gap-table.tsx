@@ -4,6 +4,7 @@
  * Tableau de l'écart de mots-clés. Composant client : les colonnes (accessors, rendus) sont définies ici.
  * Une colonne par domaine (le site d'abord), catégories en pastilles, bouton « Suivre » par ligne.
  */
+import { STICKY_ACTION_WIDE } from "@/components/seo/search-console/sticky-action";
 import { Check, Loader2, Plus } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -15,6 +16,7 @@ import { KEYWORD_GAP_LABELS, KEYWORD_INTENT_LABELS } from "@/lib/seo/rank-types"
 import type { GapRow } from "@/lib/seo/competitors-types";
 import { buildGapColumnSpecs, normalizeQuery, trackedSet } from "./gap-logic";
 import { trackKeyword, trackOutcomeMessage } from "./track-keyword";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
 
 function PositionCell({ value }: { value: number | null | undefined }) {
   if (value === null || value === undefined) {
@@ -56,7 +58,7 @@ export function GapTable({
         setAdded((s) => new Set(s).add(key));
         toast.success(trackOutcomeMessage(keyword, outcome));
       } catch (error) {
-        toast.error((error as Error).message);
+        toast.error(readableMessage("concurrents", null, (error as Error).message));
       } finally {
         setPending((s) => {
           const next = new Set(s);
@@ -154,6 +156,8 @@ export function GapTable({
 
   return (
     <DataTable
+      stickyFirstColumn
+      className={STICKY_ACTION_WIDE}
       columns={columns}
       rows={rows}
       getRowId={(r) => r.keyword}

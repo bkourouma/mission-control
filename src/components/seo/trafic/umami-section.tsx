@@ -13,6 +13,7 @@ import type { ChartMarker } from "@/components/seo/ui/chart-math";
 import { DASH } from "@/components/seo/ui/format";
 import { SEO_CHART_VARS } from "@/components/seo/ui/palette";
 import { cn } from "@/lib/utils";
+import { umamiMessage } from "./umami-message";
 
 /** Charge la section Umami (une seule requête partagée entre la section et la carte d'indicateur). */
 function useUmamiSection(siteId: string, periodQuery: string) {
@@ -32,7 +33,7 @@ function unavailableHint(data: UmamiSectionDto | undefined, failed: boolean): st
     case "NOT_LINKED":
       return "Site non relié à Umami";
     case "NOT_CONFIGURED":
-      return "Umami non configuré";
+      return "Umami non installé";
     case "UNAVAILABLE":
       return "Umami indisponible";
     default:
@@ -85,15 +86,15 @@ export function UmamiSection({ siteId, periodQuery, markers }: { siteId: string;
           title="Ce site n'est pas relié à Umami"
           text="Choisissez le site Umami correspondant dans les paramètres pour afficher ses visites ici."
           action={
-            <Link href={`/seo/${siteId}/parametres`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "pointer-coarse:min-h-10")}>
+            <Link href={`/seo/${siteId}/parametres`} className={buttonVariants({ variant: "outline", size: "sm" })}>
               Ouvrir les paramètres
             </Link>
           }
         />
       ) : data.state === "NOT_CONFIGURED" ? (
-        <Notice title="Umami n'est pas configuré sur le serveur" text="L'adresse et le compte de lecture d'Umami ne sont pas renseignés : les visites ne peuvent pas être affichées." />
+        <Notice title="La mesure d'audience Umami n'est pas encore installée" text="Demandez à la personne qui administre le tableau de bord de le relier à Umami : les visites s'afficheront ensuite ici." />
       ) : data.state === "UNAVAILABLE" ? (
-        <Notice title="Umami est indisponible" text={data.message} action={<RetryButton onClick={() => void refetch()} busy={isFetching} />} />
+        <Notice title="Umami est indisponible" text={umamiMessage(data.message)} action={<RetryButton onClick={() => void refetch()} busy={isFetching} />} />
       ) : (
         <UmamiContent data={data} markers={markers} />
       )}
@@ -103,7 +104,7 @@ export function UmamiSection({ siteId, periodQuery, markers }: { siteId: string;
 
 function RetryButton({ onClick, busy }: { onClick: () => void; busy: boolean }) {
   return (
-    <Button variant="outline" size="sm" onClick={onClick} disabled={busy} className="pointer-coarse:min-h-10">
+    <Button variant="outline" size="sm" onClick={onClick} disabled={busy}>
       {busy ? "Nouvel essai…" : "Réessayer"}
     </Button>
   );
@@ -187,7 +188,7 @@ function BarList({ title, rows, total, labelOf, unavailable, unavailableText }: 
     <div className="min-w-0 rounded-xl border border-border bg-card p-4">
       <h3 className="mb-3 text-sm font-medium">{title}</h3>
       {unavailable ? (
-        <p className="text-sm text-amber-600 dark:text-amber-400">{unavailableText || "Données temporairement indisponibles."}</p>
+        <p className="text-sm text-warning">{unavailableText || "Données temporairement indisponibles."}</p>
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">Aucune donnée sur cette période.</p>
       ) : (

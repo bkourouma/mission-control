@@ -1,12 +1,13 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PRIORITY_LABEL } from "@/components/email/priority-badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FieldError } from "@/components/ui/field-error";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -62,8 +63,8 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
   const creatingProject = selected === NEW_PROJECT;
 
   const submit = async () => {
-    if (!title.trim()) return setError("Donne un titre à la tâche.", "title");
-    if (creatingProject && !newName.trim()) return setError("Donne un nom au nouveau projet.", "newName");
+    if (!title.trim()) return setError("Donnez un titre à la tâche.", "title");
+    if (creatingProject && !newName.trim()) return setError("Donnez un nom au nouveau projet.", "newName");
     if (!selected) return;
     setBusy(true);
     setError(null);
@@ -83,6 +84,7 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
       onClose();
     } catch (err) {
       setError((err as Error).message);
+      toast.error("La tâche n'a pas été créée. Votre saisie est conservée, vous pouvez réessayer.");
     } finally {
       setBusy(false);
     }
@@ -92,7 +94,7 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
     <>
       <DialogHeader>
         <DialogTitle>Créer une tâche depuis ce message</DialogTitle>
-        <DialogDescription>La tâche garde un lien vers l&apos;email : tu pourras le rouvrir depuis le Kanban.</DialogDescription>
+        <DialogDescription>La tâche garde un lien vers l&apos;email : vous pourrez le rouvrir depuis le Kanban.</DialogDescription>
       </DialogHeader>
       <form
         ref={formRef}
@@ -140,26 +142,22 @@ function TaskForm({ email, onClose }: { email: EmailDetail; onClose: () => void 
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="t-due">Échéance</Label>
-            <Input id="t-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="pointer-coarse:h-10" />
+            <Input id="t-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </div>
         </div>
         {email.workflow === "NONE" && (
-          <label className="flex items-center gap-2 text-sm pointer-coarse:py-1.5">
-            <input type="checkbox" checked={markAction} onChange={(e) => setMarkAction(e.target.checked)} className="size-4 accent-[var(--primary)] pointer-coarse:size-5" />
+          <Label className="pointer-coarse:min-h-11">
+            <Checkbox checked={markAction} onCheckedChange={setMarkAction} />
             Marquer aussi l&apos;email « Nécessite action »
-          </label>
+          </Label>
         )}
-        {error && (
-          <p id="t-error" role="alert" className="rounded-lg bg-urgent/10 p-3 text-sm text-urgent ring-1 ring-urgent/25">
-            {error}
-          </p>
-        )}
+        <FieldError id="t-error">{error}</FieldError>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={busy} className="pointer-coarse:h-10">
+          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
             Annuler
           </Button>
-          <Button type="submit" disabled={busy || isLoading} aria-busy={busy} className="pointer-coarse:h-10">
-            {busy && <Loader2 className="animate-spin" data-icon="inline-start" />} Créer la tâche
+          <Button type="submit" loading={busy} disabled={isLoading}>
+            Créer la tâche
           </Button>
         </DialogFooter>
       </form>

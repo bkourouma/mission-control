@@ -27,6 +27,8 @@ import {
 } from "./internal-links-logic";
 import { isAbortError } from "./service-error";
 import { copyFeedback, copyTextToClipboard } from "./titles-logic";
+import { readableMessage } from "@/components/seo/backlinks/hidden-message";
+import { errorStatus } from "./service-error";
 
 export interface InternalLinksPanelProps {
   api: WritingApi;
@@ -51,7 +53,7 @@ export interface InternalLinksPanelProps {
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof Error && error.message.trim() && !/^Erreur \d{3}$/.test(error.message.trim())) return error.message.trim();
+  if (error instanceof Error && error.message.trim() && !/^Erreur \d{3}$/.test(error.message.trim())) return readableMessage("redaction", errorStatus(error), error.message.trim());
   return "Impossible de calculer les liens internes. Réessayez dans un instant.";
 }
 
@@ -150,7 +152,7 @@ export function InternalLinksPanel({ api, documentId, siteId, title, getHtml, on
       )}
 
       {state.phase === "done" && state.result.status === "no_audit" && (
-        <div role="status" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm">
+        <div role="status" className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm">
           <p>{NO_AUDIT_MESSAGE}</p>
           <p>
             <Link href={`/seo/${encodeURIComponent(siteId)}/audit`} className="underline underline-offset-2 hover:text-foreground">

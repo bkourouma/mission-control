@@ -3,6 +3,8 @@
 /** Aperçu du rapport ENREGISTRÉ sur une période au choix, dans un cadre isolé (aucun script). */
 import { useEffect, useId, useRef, useState } from "react";
 import { Panel } from "@/components/seo/rank/panel";
+import { messageEchec } from "@/components/seo/superviseur/messages-lisibles";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -36,7 +38,7 @@ export function ReportPreviewPanel({ report, api }: { report: SeoReportDto; api:
     } catch (e) {
       if (isAbortError(e) || request.current !== mine) return;
       setHtml(null);
-      setError(e instanceof Error && e.message ? e.message : "L'aperçu n'a pas pu être affiché. Réessayez dans un instant.");
+      setError(messageEchec(e, "L'aperçu n'a pas pu être affiché. Réessayez dans un instant."));
     } finally {
       if (request.current === mine) setLoading(false);
     }
@@ -66,12 +68,22 @@ export function ReportPreviewPanel({ report, api }: { report: SeoReportDto; api:
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="text-sm text-urgent">
+        <Alert
+          variant="error"
+          action={
+            <Button type="button" variant="outline" onClick={show}>
+              Réessayer
+            </Button>
+          }
+        >
           {error}
-        </p>
+        </Alert>
       ) : null}
       {html !== null && !loading ? (
-        <iframe title={`Aperçu du rapport « ${report.name} »`} sandbox="" srcDoc={html} className="block min-h-[70vh] w-full rounded-lg border border-border bg-white" />
+        <div className="min-w-0 space-y-2">
+          <p className="text-xs text-muted-foreground sm:hidden">La page est au format A4 : faites-la glisser dans le cadre pour tout voir.</p>
+          <iframe title={`Aperçu du rapport « ${report.name} »`} sandbox="" srcDoc={html} className="mx-auto block min-h-[70vh] w-full max-w-[52rem] rounded-lg border border-border bg-white" />
+        </div>
       ) : null}
     </Panel>
   );

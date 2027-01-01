@@ -235,7 +235,7 @@ describe("StaleNotice et ErrorNotice", () => {
   it("plafond atteint : ambre et lien Paramètres", () => {
     const h = html(createElement(ErrorNotice, { error: err("cap_reached", "ia"), siteId: "s1" }));
     expect(h).toContain('role="alert"');
-    expect(h).toContain("border-amber-500/40");
+    expect(h).toContain("border-warning/40");
     expect(h).toContain('href="/seo/s1/parametres#ia"');
     expect(h).toContain("Ouvrir les Paramètres");
   });

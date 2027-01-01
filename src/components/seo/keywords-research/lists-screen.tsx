@@ -1,16 +1,20 @@
 "use client";
 
-import { FolderOpen, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { Panel } from "@/components/seo/rank/panel";
+import { ChevronRight, FolderOpen, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { SectionHeader } from "@/components/seo/ui/section-header";
 import { DemoBanner } from "@/components/seo/writing/demo-banner";
 import { isAbortError } from "@/components/seo/writing/service-error";
 import { ServiceNotice } from "@/components/seo/writing/service-notice";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FilterBar } from "@/components/ui/toolbar";
 import { MAX_LIST_NAME_LENGTH, type KeywordListSummary } from "@/lib/seo/keywords-research/types";
 import { cn } from "@/lib/utils";
 import { createKeywordsApi } from "./api-source";
@@ -47,8 +51,8 @@ function TagChips({ tags }: { tags: readonly string[] }) {
   return (
     <ul aria-label="Étiquettes" className="flex flex-wrap gap-1">
       {tags.map((tag) => (
-        <li key={tag} className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs">
-          {tag}
+        <li key={tag}>
+          <Badge variant="secondary">{tag}</Badge>
         </li>
       ))}
     </ul>
@@ -103,7 +107,6 @@ function ListForm({
           aria-invalid={errors.name ? true : undefined}
           aria-describedby={errors.name ? `${nameId}-error` : undefined}
           onChange={(e) => onNameChange(e.target.value)}
-          className="pointer-coarse:h-10"
         />
         {errors.name && (
           <p id={`${nameId}-error`} role="alert" className="text-sm text-destructive">
@@ -163,9 +166,9 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
   const [editErrors, setEditErrors] = useState<FormErrors>(NO_ERRORS);
   const [saving, setSaving] = useState(false);
 
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Formulaire « Nouvelle liste » : déplié d'office tant qu'il n'y a aucune liste, replié ensuite pour montrer les listes d'abord.
+  const [newOpen, setNewOpen] = useState<boolean | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -197,6 +200,7 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
     try {
       const created = await keywords.createList(checked.input);
       updateLists((lists) => [created, ...lists]);
+      toast.success(`Liste « ${created.name} » créée`);
       setNewName("");
       setNewTags([]);
     } catch (error) {
@@ -211,7 +215,6 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
     setEditName(list.name);
     setEditTags(list.tags);
     setEditErrors(NO_ERRORS);
-    setDeletingId(null);
   }
 
   async function saveEditing(list: KeywordListSummary) {
@@ -226,6 +229,7 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
       const updated = await keywords.updateList(list.id, checked.input);
       updateLists((lists) => lists.map((l) => (l.id === list.id ? updated : l)));
       setEditingId(null);
+      toast.success("Liste enregistrée");
     } catch (error) {
       if (!isAbortError(error)) setEditErrors(errorsFromApi(error));
     } finally {
@@ -233,20 +237,18 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
     }
   }
 
+  // Un échec est relancé : la confirmation reste ouverte et affiche le message.
   async function deleteList(list: KeywordListSummary) {
-    setDeleteBusy(true);
-    setDeleteError(null);
-    try {
-      await keywords.deleteList(list.id);
-      updateLists((lists) => lists.filter((l) => l.id !== list.id));
-      setDeletingId(null);
-      if (openId === list.id) setOpenId(null);
-    } catch (error) {
-      if (!isAbortError(error)) setDeleteError(describeListError(error).message);
-    } finally {
-      setDeleteBusy(false);
-    }
+    await keywords.deleteList(list.id);
+    updateLists((lists) => lists.filter((l) => l.id !== list.id));
+    if (openId === list.id) setOpenId(null);
+    toast.success(`Liste « ${list.name} » supprimée`);
   }
+
+  // Le détail s'ouvre sous les listes (hors très grand écran) : on l'amène à la vue.
+  useEffect(() => {
+    if (openId) detailRef.current?.scrollIntoView({ block: "nearest" });
+  }, [openId]);
 
   const all = useMemo(() => (load.kind === "ready" ? load.lists : []), [load]);
   const tagChoices = useMemo(() => allListTags(all), [all]);
@@ -257,13 +259,23 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
   return (
     <div className="min-w-0 space-y-4">
       <SectionHeader
+        as="h2"
         title="Listes de mots-clés"
         description="Retrouvez vos listes de mots-clés enregistrées, organisées avec des étiquettes, avec les chiffres relevés à l’ajout."
       />
 
       {keywords.demo && <DemoBanner what="Les listes affichées sont fictives et restent en mémoire de cette page : rien n’est enregistré." />}
 
-      <Panel title="Nouvelle liste">
+      <details
+        open={newOpen ?? (load.kind === "ready" && all.length === 0)}
+        onToggle={(e) => setNewOpen(e.currentTarget.open)}
+        className="group min-w-0 rounded-xl border border-border bg-card"
+      >
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-3 type-card-title outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4 [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+          Nouvelle liste
+        </summary>
+        <div className="px-3 pb-3 sm:px-4 sm:pb-4">
         <ListForm
           idPrefix={`${uid}-new`}
           name={newName}
@@ -281,7 +293,8 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
           }}
           onSubmit={() => void createList()}
         />
-      </Panel>
+        </div>
+      </details>
 
       {load.kind === "loading" && (
         <div role="status" aria-busy="true" className="space-y-3">
@@ -309,58 +322,49 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
       )}
 
       {load.kind === "ready" && all.length === 0 && (
-        <section aria-label="Aucune liste" className="space-y-1 rounded-xl border border-dashed border-border p-4 sm:p-6">
-          <h2 className="text-base font-semibold">Aucune liste pour l’instant</h2>
-          <p className="max-w-prose text-sm text-muted-foreground">
-            Créez une première liste ci-dessus, par exemple « Idées de blog ». Vous pourrez y ajouter des mots-clés depuis l’écran Idées, puis les
-            classer avec des étiquettes et les exporter.
-          </p>
-        </section>
+        <EmptyState
+          bordered
+          headingLevel={3}
+          title="Aucune liste pour l’instant"
+          description="Une liste range les mots-clés à travailler. Créez-en une ci-dessus, par exemple « Idées de blog », puis ajoutez-y des mots-clés depuis l’écran Idées."
+        />
       )}
 
       {load.kind === "ready" && all.length > 0 && (
         <div className={cn("grid min-w-0 items-start gap-4", openId && "2xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]")}>
           <section aria-label="Vos listes" className="min-w-0 space-y-3">
-            <div className={cn("grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_11rem]", openId && "2xl:grid-cols-1")}>
-              <div className="min-w-0 space-y-1">
-                <label htmlFor={`${uid}-filter`} className="text-xs font-medium text-muted-foreground">
-                  Rechercher une liste
-                </label>
+            <FilterBar
+              collapsible
+              activeCount={filters.tag !== "" ? 1 : 0}
+              search={
                 <Input
-                  id={`${uid}-filter`}
                   type="search"
+                  aria-label="Rechercher une liste"
                   value={filters.query}
-                  placeholder="Nom ou étiquette"
-                  onChange={(e) => setFilters((f) => ({ ...f, query: e.target.value }))}
-                  className="pointer-coarse:h-10"
+                  placeholder="Rechercher une liste"
+                  onChange={(e) => setFilters((current) => ({ ...current, query: e.target.value }))}
                 />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <label htmlFor={`${uid}-tag`} className="text-xs font-medium text-muted-foreground">
-                  Étiquette
-                </label>
-                <NativeSelect id={`${uid}-tag`} value={filters.tag} onChange={(e) => setFilters((f) => ({ ...f, tag: e.target.value }))}>
-                  <option value="">Toutes</option>
-                  {tagChoices.map((tag) => (
-                    <option key={tag} value={tag}>
-                      {tag}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
-              <div className="min-w-0 space-y-1">
-                <label htmlFor={`${uid}-sort`} className="text-xs font-medium text-muted-foreground">
-                  Tri
-                </label>
-                <NativeSelect id={`${uid}-sort`} value={sort} onChange={(e) => setSort(e.target.value as ListSort)}>
-                  {LIST_SORT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
-            </div>
+              }
+              filters={
+                <div className="flex flex-col gap-3 lg:w-0 lg:min-w-full lg:flex-row lg:flex-wrap lg:items-center lg:gap-2">
+                  <NativeSelect className="max-lg:w-full lg:w-52" aria-label="Étiquette" value={filters.tag} onChange={(e) => setFilters((current) => ({ ...current, tag: e.target.value }))}>
+                    <option value="">Toutes les étiquettes</option>
+                    {tagChoices.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <NativeSelect className="max-lg:w-full lg:w-52" aria-label="Tri" value={sort} onChange={(e) => setSort(e.target.value as ListSort)}>
+                    {LIST_SORT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+              }
+            />
 
             <p role="status" className="text-sm font-medium tabular-nums">
               {listsCountLabel(shown.length, all.length)}
@@ -408,7 +412,7 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
                             <Button
                               type="button"
                               size="sm"
-                              variant={open ? "secondary" : "default"}
+                              variant={open ? "secondary" : "outline"}
                               aria-expanded={open}
                               onClick={() => setOpenId(open ? null : list.id)}
                             >
@@ -421,42 +425,25 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
                               Modifier
                               <span className="sr-only"> la liste {list.name}</span>
                             </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => {
-                                setDeletingId(list.id);
-                                setDeleteError(null);
-                                setEditingId(null);
-                              }}
-                            >
-                              <Trash2 aria-hidden />
-                              Supprimer
-                              <span className="sr-only"> la liste {list.name}</span>
-                            </Button>
+                            <ConfirmDialog
+                              destructive
+                              trigger={
+                                <Button type="button" size="sm" variant="destructive" onClick={() => setEditingId(null)}>
+                                  <Trash2 aria-hidden />
+                                  Supprimer
+                                  <span className="sr-only"> la liste {list.name}</span>
+                                </Button>
+                              }
+                              title={`Supprimer la liste « ${list.name} » ?`}
+                              description={deleteConfirmation()}
+                              confirmLabel="Supprimer la liste"
+                              errorMessage={(error) => describeListError(error).message}
+                              onConfirm={() => deleteList(list)}
+                            />
                           </div>
                         </>
                       )}
 
-                      {deletingId === list.id && (
-                        <div role="group" aria-label={`Confirmer la suppression de ${list.name}`} className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3">
-                          <p className="text-sm">{deleteConfirmation(list.name)}</p>
-                          {deleteError && (
-                            <p role="alert" className="text-sm text-destructive">
-                              {deleteError}
-                            </p>
-                          )}
-                          <div className="flex flex-wrap gap-2">
-                            <Button type="button" size="sm" variant="destructive" disabled={deleteBusy} onClick={() => void deleteList(list)}>
-                              {deleteBusy ? "Suppression…" : "Supprimer la liste"}
-                            </Button>
-                            <Button type="button" size="sm" variant="ghost" disabled={deleteBusy} onClick={() => setDeletingId(null)}>
-                              Annuler
-                            </Button>
-                          </div>
-                        </div>
-                      )}
                     </li>
                   );
                 })}
@@ -465,7 +452,7 @@ export function ListsScreen({ context, api }: { context: KeywordsScreenContext; 
           </section>
 
           {openId && (
-            <div className="min-w-0">
+            <div ref={detailRef} className="min-w-0 scroll-mt-4">
               <ListDetail
                 key={openId}
                 api={keywords}

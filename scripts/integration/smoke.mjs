@@ -34,8 +34,10 @@ const PROBE_CONCURRENCY = 4;
 const DEFAULT_TIMEOUT_MS = 8000;
 /** Durée totale accordée aux vérifications secondaires (liens, cibles canonical et hreflang, sitemaps), une fois les pages chargées. */
 export const DEFAULT_BUDGET_MS = 180_000;
-/** Parmi les cibles prioritaires (voir `priorityTargets`), nombre de celles qui sont vérifiées même si le budget est épuisé. */
+/** Parmi les cibles prioritaires (voir `priorityTargets`), nombre de celles qui disposent d'un délai de grâce une fois le budget épuisé. */
 export const MAX_PRIORITY_TARGETS = 50;
+/** Délai de grâce : borné, car le relais n'accorde que 5 minutes au-delà du plafond global de l'intégration. */
+const PRIORITY_GRACE_MS = 60_000;
 const MAX_SITEMAP_CHILDREN = 20;
 const MAX_SITEMAP_DEPTH = 3;
 const MAX_SITEMAP_URLS = 50_000;
@@ -95,10 +97,40 @@ function stripNonContent(html) {
     .replace(/<style\b[\s\S]*?(?:<\/style\s*>|$)/gi, " ");
 }
 
-/** Longueur du texte propre à la page : sans en-tête, navigation ni pied de page, qui subsistent quand le contenu disparaît. */
+/** Retire menus, en-tête et pied de page du site ; un <header> ou <footer> d'article ou de section appartient au contenu. */
+function stripSiteChrome(html) {
+  let out = "";
+  let from = 0;
+  let sections = 0;
+  let removed = null; // élément en cours de retrait : { name, depth, start }
+  for (const m of html.matchAll(/<(\/?)(nav|header|footer|article|section)\b[^>]*>/gi)) {
+    const closing = m[1] === "/";
+    const name = m[2].toLowerCase();
+    if (removed) {
+      if (name === removed.name) removed.depth += closing ? -1 : 1;
+      if (removed.depth > 0) continue;
+      from = m.index + m[0].length;
+      removed = null;
+    } else if (name === "article" || name === "section") sections = Math.max(0, sections + (closing ? -1 : 1));
+    else if (!closing && (name === "nav" || sections === 0)) {
+      out += `${html.slice(from, m.index)} `;
+      from = m.index;
+      removed = { name, depth: 1 };
+    }
+  }
+  return out + html.slice(from); // élément jamais refermé : conservé
+}
+
+/**
+ * Longueur du texte propre à la page : celui de <main>, sinon la page sans le décor du site, qui subsiste quand le contenu disparaît.
+ * React envoie le contenu différé après </main>, dans des <div hidden id="S:…"> : il en fait partie.
+ */
 function contentLength(source) {
-  const body = /<body\b[^>]*>([\s\S]*)/i.exec(source)?.[1] ?? source.replace(/<head\b[\s\S]*?<\/head\s*>/i, " ");
-  const own = body.replace(/<(nav|header|footer|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const html = source.replace(/<(noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const main = /<main\b[^>]*>([\s\S]*)<\/main\s*>([\s\S]*)/i.exec(html);
+  const body = /<body\b[^>]*>([\s\S]*)/i.exec(html)?.[1] ?? html.replace(/<head\b[\s\S]*?<\/head\s*>/i, " ");
+  const streamed = main ? main[2].search(/<div hidden(?:="")? id="S:/i) : -1;
+  const own = main ? `${main[1].replace(/<nav\b[\s\S]*?<\/nav\s*>/gi, " ")} ${streamed < 0 ? "" : main[2].slice(streamed)}` : stripSiteChrome(body);
   return cleanText(own.replace(/<[^>]*>/g, " ")).length;
 }
 
@@ -442,7 +474,7 @@ async function readBody(res, maxBytes) {
  */
 export async function fetchPage(baseUrl, path, { timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = 2_000_000, fetchImpl = fetch, method = "GET", isSiteHost = () => false } = {}) {
   const base = assertLoopback(baseUrl);
-  const result = { path, url: null, status: null, contentType: null, xRobotsTag: null, body: "", finalPath: null, externalRedirect: false, redirectTarget: null, redirectLoop: false, error: null };
+  const result = { path, url: null, status: null, contentType: null, xRobotsTag: null, body: "", finalPath: null, externalRedirect: false, redirectTarget: null, redirectLoop: false, timedOut: false, error: null };
 
   let current;
   try {
@@ -508,7 +540,7 @@ export async function fetchPage(baseUrl, path, { timeoutMs = DEFAULT_TIMEOUT_MS,
     }
   } catch (err) {
     const message = controller.signal.aborted ? `délai dépassé (${timeoutMs} ms)` : (err?.cause?.code ?? err?.message ?? String(err));
-    return { ...result, error: message };
+    return { ...result, timedOut: controller.signal.aborted, error: message };
   } finally {
     clearTimeout(timer);
   }
@@ -750,9 +782,8 @@ const targetId = ({ role, page, key }) => (role === "canonical" ? `${role}|${pag
  * - `siteOrigin` : adresse publique du site ; sans elle, l'hôte est déduit du sitemap s'il est unique.
  * - `budgetMs` : durée accordée aux vérifications une fois les pages chargées ; le reste est annoncé comme non vérifié.
  * - `priorityTargets` : cibles à vérifier avant toutes les autres, même si aucune page sondée n'y renvoie ; les premières
- *   (MAX_PRIORITY_TARGETS) le sont même si le budget est épuisé.
- * - `previous` : relevé précédent du même site, à compléter. Ses liens vérifiés sont repris ; une cible restée hors budget n'est sondée que
- *   si elle est prioritaire.
+ *   (MAX_PRIORITY_TARGETS) ont une minute de plus si le budget est épuisé.
+ * - `previous` : relevé précédent du même site, à compléter. Ses liens vérifiés sont repris ; aucun délai de grâce.
  *
  * `targets` recense toutes les cibles citées : { role: link|canonical|hreflang|probe, page, key, state: ok|broken|unverified|skipped, … }.
  * @param {{ baseUrl: string, pages?: string[], excludeFromSitemap?: string[], siteOrigin?: string|null, priorityTargets?: string[], previous?: object|null, budgetMs?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} options
@@ -783,16 +814,15 @@ export async function runSmoke({
   let deadline = Infinity;
   const remaining = () => deadline - Date.now();
   const priorityKeys = new Set(priorityTargets);
-  const guaranteedKeys = new Set(priorityTargets.slice(0, MAX_PRIORITY_TARGETS));
-  const heldBackKeys = new Set((previous?.targets ?? []).filter((t) => t.state === "skipped" && !priorityKeys.has(t.key)).map((t) => t.key));
+  const graceKeys = new Set(previous ? [] : priorityTargets.slice(0, MAX_PRIORITY_TARGETS));
   const skippedTargets = new Set();
   /** Vérification secondaire : bornée par le temps restant ; null (et comptée) si le budget est épuisé. */
   const fetchWithinBudget = async (localPath, options = {}) => {
     const key = normalizePathKey(localPath);
-    if (guaranteedKeys.has(key)) return fetchPage(baseUrl, localPath, { ...fetchOptions, ...options });
-    const left = heldBackKeys.has(key) ? 0 : remaining();
+    const timeLeft = () => remaining() + (graceKeys.has(key) ? PRIORITY_GRACE_MS : 0);
+    const left = timeLeft();
     const fetched = left > 0 ? await fetchPage(baseUrl, localPath, { ...fetchOptions, ...options, timeoutMs: Math.min(timeoutMs, left) }) : null;
-    if (fetched && !(fetched.error && remaining() <= 0)) return fetched;
+    if (fetched && !(fetched.error && timeLeft() <= 0)) return fetched;
     skippedTargets.add(key);
     return null;
   };
@@ -1084,6 +1114,7 @@ export async function runSmoke({
       status: fetched.status,
       xRobotsTag: fetched.xRobotsTag,
       error: fetched.error,
+      timedOut: fetched.timedOut,
       analysis,
       issues: pageIssues,
     });
@@ -1145,13 +1176,16 @@ const UNVERIFIED_TARGET_CODES = new Set(["internal_link_unverified", "canonical_
 const isServerError = (status) => status !== null && status !== undefined && status >= 500;
 
 /**
- * Cibles de la branche dont l'état doit être connu sur la référence pour être jugées : celles en erreur, puis celles en 5xx (une page qui
- * y répond 200 a été cassée par la PR). À passer en `priorityTargets` au relevé de la référence.
+ * Cibles de la branche dont l'état doit être connu sur la référence pour être jugées : celles en erreur, celles en 5xx (une page qui
+ * y répond 200 a été cassée par la PR), puis celles que la branche n'a pas eu le temps de vérifier (second passage). À passer en `priorityTargets` au relevé de la référence.
  */
 export function targetsToRecheck(branch) {
   const withTarget = (branch?.issues ?? []).filter((i) => i.target);
   const serverErrors = new Set((branch?.targets ?? []).filter((t) => isServerError(t.status)).map((t) => t.key));
-  return [...new Set([...withTarget.filter((i) => i.level === "error"), ...withTarget.filter((i) => UNVERIFIED_TARGET_CODES.has(i.code) && serverErrors.has(i.target))].map((i) => i.target))];
+  const errors = withTarget.filter((i) => i.level === "error");
+  const unverified = withTarget.filter((i) => UNVERIFIED_TARGET_CODES.has(i.code) && serverErrors.has(i.target));
+  const skipped = (branch?.targets ?? []).filter((t) => t.state === "skipped");
+  return [...new Set([...errors.map((i) => i.target), ...unverified.map((i) => i.target), ...skipped.map((t) => t.key)])];
 }
 
 /** Identité d'une anomalie : code et cible sur tout le site, ou page, code et cible éventuelle. */
@@ -1177,13 +1211,23 @@ function previewNoindexCodes(base) {
   return codes;
 }
 
-/** Une page en erreur HTTP n'est « déjà » en erreur que si la référence rend le même statut, et si la page y existe (ni 404 ni 410). */
+/** Échec qui tient souvent à la prévisualisation (base absente, lenteur) : 5xx ou délai dépassé, l'un pouvant tourner à l'autre. */
+const isUnavailable = (page) => page?.timedOut === true || (!page?.error && isServerError(page?.status));
+
+/**
+ * Une page en erreur HTTP n'est « déjà » en erreur que si la référence rend le même statut et si la page y existe (ni 404 ni 410), ou si
+ * elle est indisponible des deux côtés.
+ */
 function isSameHttpError(before, after) {
+  if (isUnavailable(before) && isUnavailable(after)) return true;
   if (before?.status !== after?.status) return false;
   return (before.status !== 404 && before.status !== 410) || ERROR_PAGE_PATHS.has(normalizePathKey(before.path));
 }
 
-/** Anomalies que seule la comparaison révèle : cible en 5xx alors que la référence y répond, contenu d'une page effondré. */
+/**
+ * Anomalies que seule la comparaison révèle : cible en 5xx alors que la référence y répond, contenu d'une page effondré. À l'inverse, une
+ * cible citée par la référence, mais que celle-ci n'a pas eu le temps de vérifier, était peut-être déjà cassée : avertissement.
+ */
 function regressions(base, branch) {
   const okOnBase = new Set((base.targets ?? []).filter((t) => t.state === "ok").map((t) => t.key));
   for (const p of base.pages ?? []) if (p.status === 200 && !p.error) okOnBase.add(normalizePathKey(p.path));
@@ -1191,11 +1235,14 @@ function regressions(base, branch) {
   const probed = new Set((branch.pages ?? []).map((p) => normalizePathKey(p.path)));
   const status = new Map((branch.targets ?? []).filter((t) => isServerError(t.status) && !t.error).map((t) => [t.key, t.status]));
   const isBrokenByBranch = (i) => UNVERIFIED_TARGET_CODES.has(i.code) && status.has(i.target) && okOnBase.has(i.target) && !probed.has(i.target);
-  const issues = (branch.issues ?? []).map((i) =>
-    isBrokenByBranch(i)
+  const checkedOnBase = new Set((base.targets ?? []).filter((t) => t.state !== "skipped").map((t) => t.key));
+  const unknownOnBase = new Set((base.targets ?? []).filter((t) => t.role !== "probe" && !checkedOnBase.has(t.key)).map((t) => t.key));
+  const issues = (branch.issues ?? []).map((i) => {
+    if (i.level === "error" && unknownOnBase.has(i.target)) return { ...i, level: "warn", message: `${i.message} Déjà citée par la branche par défaut, où elle n'a pas pu être vérifiée.` };
+    return isBrokenByBranch(i)
       ? { path: i.path, code: "target_server_error", level: "error", message: `Page en erreur : ${clip(i.target)} répond HTTP ${status.get(i.target)} alors qu'elle répond 200 sur la branche par défaut.`, target: i.target }
-      : i,
-  );
+      : i;
+  });
 
   const basePages = new Map((base.pages ?? []).map((p) => [p.path, p]));
   for (const page of branch.pages ?? []) {
@@ -1209,7 +1256,7 @@ function regressions(base, branch) {
 
 /**
  * Compare le relevé de la branche à celui de la référence. `uncheckedNew` : cibles absentes de la référence que le relevé n'a pas eu le
- * temps de vérifier ; tant qu'il en reste, le contrôle est incomplet.
+ * temps de vérifier ; tant qu'il en reste, le contrôle est incomplet. `uncheckedKnown` : les autres (avertissement seulement).
  * @param {object|null} base relevé de référence (null : pas de référence, tout est réputé nouveau)
  * @param {object} branch relevé de la branche
  */
@@ -1217,8 +1264,9 @@ export function compareSmoke(base, branch) {
   const skipped = (branch?.targets ?? []).filter((t) => t.state === "skipped" && t.role !== "probe");
   const known = new Set((base?.targets ?? []).map(targetId));
   const uncheckedNew = [...new Set(skipped.filter((t) => !known.has(targetId(t))).map((t) => t.key))];
+  const uncheckedKnown = [...new Set(skipped.map((t) => t.key))].filter((key) => !uncheckedNew.includes(key));
   if (!base) {
-    return { hasBaseline: false, newIssues: [...(branch?.issues ?? [])], existingIssues: [], fixedIssues: [], changes: [], uncheckedNew };
+    return { hasBaseline: false, newIssues: [...(branch?.issues ?? [])], existingIssues: [], fixedIssues: [], changes: [], uncheckedNew, uncheckedKnown };
   }
 
   const branchIssues = regressions(base, branch ?? {});
@@ -1230,6 +1278,7 @@ export function compareSmoke(base, branch) {
   const isExisting = (i) => {
     if (UNCHECKED_CODES.has(i.code)) return false;
     if (i.code === "http_status") return isSameHttpError(basePages.get(i.path), branchPages.get(i.path));
+    if (i.code === "fetch_error" && isSameHttpError(basePages.get(i.path), branchPages.get(i.path))) return true;
     return baseKeys.has(issueKey(i)) || (previewCodes.has(i.code) && basePages.get(i.path)?.status !== 200);
   };
   const newIssues = branchIssues.filter((i) => !isExisting(i));
@@ -1254,7 +1303,7 @@ export function compareSmoke(base, branch) {
     }
   }
 
-  return { hasBaseline: true, newIssues, existingIssues, fixedIssues, changes, uncheckedNew };
+  return { hasBaseline: true, newIssues, existingIssues, fixedIssues, changes, uncheckedNew, uncheckedKnown };
 }
 
 /**

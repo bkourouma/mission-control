@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { checkSite } from "./check-site.mjs";
+import { needsSecondPass } from "./integrate.mjs";
 import { SITE_ORIGINS, computeVerdict, parseArgs, renderMarkdown, siteOriginFromRemote } from "./core.mjs";
 import { MAX_INTERNAL_LINKS_PER_PAGE, classifyTarget, compareSmoke, groupIssues, runSmoke, targetsToRecheck } from "./smoke.mjs";
 
@@ -59,7 +60,7 @@ async function judge(base, branch, pages, { secondPass = {}, ...options } = {}) 
   let after = await runSmoke({ baseUrl: branch.baseUrl, pages, ...options });
   const before = await runSmoke({ baseUrl: base.baseUrl, pages, priorityTargets: targetsToRecheck(after), ...options });
   let comparison = compareSmoke(before, after);
-  if (comparison.uncheckedNew?.length > 0 && secondPass) {
+  if (secondPass && needsSecondPass(comparison, 120_000)) {
     after = await runSmoke({ baseUrl: branch.baseUrl, pages, previous: after, priorityTargets: comparison.uncheckedNew, ...options, ...secondPass });
     comparison = compareSmoke(before, after);
   }
@@ -274,6 +275,28 @@ describe("page sondée en erreur HTTP", () => {
   });
 });
 
+describe("page indisponible", () => {
+  const ko = { status: 500, body: "" };
+  const slowPage = { ...page({ path: "/blog" }), delayMs: 1500 };
+
+  it("délai dépassé d'un côté, 5xx de l'autre : état existant ; page saine devenue 5xx : erreur", async () => {
+    const run = async (before, after) => (await judge(await site({ "/": page(), "/blog": before }), await site({ "/": page(), "/blog": after }), ["/", "/blog"], { timeoutMs: 500 })).verdict;
+    expect(await run(slowPage, ko)).toBe("READY_TO_MERGE");
+    expect(await run(ko, slowPage)).toBe("READY_TO_MERGE");
+    expect(await run(page({ path: "/blog" }), ko)).toBe("NEEDS_FIX");
+  });
+
+  it("aucune page lisible sur la branche, même si la référence est dans le même état : FAILED", async () => {
+    const away = { status: 307, body: "", headers: { location: "https://app.exemple.test/login" } };
+    for (const route of [ko, away]) {
+      const routes = { "/": route, "/blog": route };
+      const r = await judge(await site(routes), await site(routes), ["/", "/blog"], { siteOrigin: PROD });
+      expect(r.verdict).toBe("FAILED");
+      expect(r.reasons).toEqual(["Aucune page sondée n'a rendu de HTML en 200 : rien n'a pu être contrôlé."]);
+    }
+  });
+});
+
 describe("temps épuisé", () => {
   const slowLinks = Array.from({ length: 40 }, (_, i) => `/lent${i}`);
   const slow = Object.fromEntries(slowLinks.map((p) => [p, { status: 200, body: "x", delayMs: 300 }]));
@@ -315,7 +338,31 @@ describe("temps épuisé", () => {
     const r = await judge(await site(before), branch, ["/", "/offre"], { budgetMs: 400 });
     expect(r.verdict).toBe("NEEDS_FIX");
     expect(r.reasons).toEqual(["SEO : /offre — Lien interne cassé : /absente (HTTP 404)."]);
-    expect(codes(r.comparison.newIssues)).toContain("* probe_budget_exceeded");
+  });
+
+  it("un lien connu, cassé par la PR derrière des liens lents, est vu au second passage", async () => {
+    const before = { ...slow, "/": page({ links: [...slowLinks, "/tarifs"] }), "/tarifs": page({ path: "/tarifs" }) };
+    const after = { ...before, "/tarifs": { status: 404, body: "" } };
+    const r = await judge(await site(before), await site(after), ["/"], { budgetMs: 400, secondPass: { budgetMs: 10_000 } });
+    expect(r.verdict).toBe("NEEDS_FIX");
+    expect(r.reasons).toEqual(["SEO : / — Lien interne cassé : /tarifs (HTTP 404)."]);
+  }, 20_000);
+
+  it("un lien connu que la référence n'a pas pu vérifier n'est pas reproché à la PR", () => {
+    const target = { role: "link", page: "/", key: "/ancienne" };
+    const issue = { path: "/", code: "internal_link_broken", level: "error", message: "Lien interne cassé : /ancienne (HTTP 404).", target: "/ancienne" };
+    const r = compareSmoke({ pages: [], issues: [], targets: [{ ...target, state: "skipped" }] }, { pages: [], issues: [issue], targets: [{ ...target, state: "broken", status: 404 }] });
+    expect(r.newIssues).toMatchObject([{ code: "internal_link_broken", level: "warn" }]);
+  });
+
+  it("second passage seulement s'il reste plus de 60 s ; le délai de grâce des cibles prioritaires est borné", async () => {
+    expect(needsSecondPass({ uncheckedNew: ["/a"], uncheckedKnown: [] }, 59_000)).toBe(false);
+    expect(needsSecondPass({ uncheckedNew: ["/a"], uncheckedKnown: [] }, 61_000)).toBe(true);
+    expect(needsSecondPass({ uncheckedNew: [], uncheckedKnown: ["/a"] }, 61_000)).toBe(true);
+    expect(needsSecondPass({ uncheckedNew: [], uncheckedKnown: [] }, 61_000)).toBe(false);
+    const s = await site({ "/": page({ links: ["/a"] }), "/a": { status: 200, body: "x" } });
+    const late = await runSmoke({ baseUrl: s.baseUrl, budgetMs: -61_000, priorityTargets: ["/a"] });
+    expect(codes(late.issues)).toEqual(["* probe_budget_exceeded"]);
   });
 
   it("le second passage reprend les liens déjà vérifiés sans les sonder de nouveau", async () => {
@@ -341,7 +388,7 @@ describe("plafond de liens par page", () => {
   it("au-delà du plafond : annoncé ; bloquant seulement si les liens restants sont nouveaux", async () => {
     const links = many(MAX_INTERNAL_LINKS_PER_PAGE + 3);
     const full = { ...served(links), "/": page({ links }) };
-    const known = await judge(await site(full), await site(full), ["/"]);
+    const known = await judge(await site(full), await site(full), ["/"], { secondPass: null });
     expect(known.verdict, known.reasons.join("\n")).toBe("READY_TO_MERGE");
     expect(known.markdown).toMatch(/503 liens internes sur la page : 3 non vérifié/);
 
@@ -431,6 +478,17 @@ describe("contenu d'une page sondée", () => {
     const r = await verdictOf(withText(3000), withText(100));
     expect(r.verdict).toBe("NEEDS_FIX");
     expect(codes(r.comparison.newIssues)).toEqual(["/ content_collapsed"]);
+  });
+
+  it("texte déplacé dans des <header> de section, avec ou sans <main> : le contenu est toujours là", async () => {
+    const html = (body) => ({ status: 200, body: page().body.replace("</body>", `${body}${nav}</body>`) });
+    for (const wrap of [(x) => x, (x) => `<header>${"En-tête du site ".repeat(10)}</header><main>${x}</main>`]) {
+      const before = html(wrap(`<section>${text(3000)}</section>`));
+      expect((await verdictOf(before, html(wrap(`<section><header>${text(3000)}</header></section>`)))).verdict).toBe("READY_TO_MERGE");
+      expect((await verdictOf(before, html(wrap("<section></section>")))).verdict).toBe("NEEDS_FIX");
+    }
+    // Décor du site seul : il ne compte pas pour du contenu.
+    expect((await verdictOf(html(text(3000)), html(`<header>${text(3000)}</header>`))).verdict).toBe("NEEDS_FIX");
   });
 
   it("page raccourcie (30 % du texte) ou déjà courte : acceptée", async () => {

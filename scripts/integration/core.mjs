@@ -261,7 +261,7 @@ const otherPages = (group) => (group.others > 0 ? ` et ${group.others} autre(s) 
 
 /**
  * Verdict. FAILED = la prévisualisation n'a pas pu être produite (git, installation, build, démarrage, test de fumée), ou le contrôle est
- * incomplet : des cibles nouvelles n'ont pas été vérifiées (le relais relance). Une erreur déjà prouvée l'emporte sur un contrôle
+ * incomplet : aucune page lisible, ou des cibles nouvelles non vérifiées (le relais relance). Une erreur déjà prouvée l'emporte sur un contrôle
  * incomplet : relancer ne la corrigerait pas ;
  * NEEDS_FIX = prévisualisation produite mais à corriger (conflit, branche introuvable, anomalie SEO nouvelle de niveau erreur) ;
  * READY_TO_MERGE = tout est intégré, le site tourne et aucune nouvelle erreur SEO par rapport à la branche par défaut.
@@ -290,6 +290,10 @@ export function computeVerdict({ fatalError = null, branches = [], steps = {}, s
     if (smoke && !failed.length) {
       const fresh = (comparison?.newIssues ?? smoke.issues ?? []).filter((i) => i.level === "error");
       for (const g of groupIssues(fresh)) fix.push(`SEO : ${g.path}${otherPages(g)} — ${g.message}`);
+      // Tout en 5xx ou redirigé, même des deux côtés : rien n'a été contrôlé.
+      if (smoke.pages?.length > 0 && !smoke.pages.some((p) => p.status === 200 && p.analysis)) {
+        (fix.length > 0 ? fix : failed).push("Aucune page sondée n'a rendu de HTML en 200 : rien n'a pu être contrôlé.");
+      }
       const unchecked = comparison?.uncheckedNew ?? [];
       if (unchecked.length > 0) {
         const sample = unchecked.slice(0, 5).map(clip).join(", ");

@@ -72,6 +72,29 @@ describe("outils de positions (base réelle)", () => {
     motsClesSansReleveListe: { elements: { motCle: string; statut: string }[] };
   }
 
+  describe("rupture de méthode du 28/12/2026", () => {
+    const avertissement = async (semaines: [string, string]) => {
+      const site = (await base.prisma.site.create({ data: { name: `Rupture ${semaines[0]}`, domain: `r${semaines[0]}.test`, scopeValue: `r${semaines[0]}.test` } })).id;
+      const k = await motCle(site, "rupture");
+      await releve(site, k, "mobile", semaines[0], 3);
+      await releve(site, k, "mobile", semaines[1], 30);
+      const ctx = { ...base.contexte(), maintenant: () => new Date(`${semaines[1]}T12:00:00Z`) };
+      const sorties: (string | undefined)[] = [];
+      for (const [outil, e] of [[lirePositions, entrees({ siteId: site })], [lireRelevesAConfirmer, { siteId: site, limite: null }], [lireHistoriqueMotCle, { siteId: site, motCleId: k, texte: null, semaines: null, appareil: null }]] as const) {
+        sorties.push((await donneesDe<{ avertissementMethode?: string }>(outil as typeof lirePositions, e as never, ctx)).avertissementMethode);
+      }
+      return sorties;
+    };
+
+    it("variation à cheval : champ d'avertissement", async () => {
+      for (const a of await avertissement(["2026-12-21", "2026-12-28"])) expect(a).toContain("deux méthodes différentes");
+    });
+
+    it("après la rupture : aucun champ", async () => {
+      expect(await avertissement(["2027-01-04", "2027-01-11"])).toEqual([undefined, undefined, undefined]);
+    });
+  });
+
   describe("lire_positions", () => {
     it("renvoie motCleId, retrouve un mot-clé par recherche et liste ceux sans relevé (pour retirer / remettre en suivi)", async () => {
       const d = await donneesDe<SortieSansReleve>(lirePositions, entrees({ siteId: siteA, recherche: "santé" }), base.contexte());

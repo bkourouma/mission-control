@@ -22,6 +22,7 @@
 import { formatDayFr, shiftDays } from "@/lib/seo/period";
 import { ctrAt, type CtrFn } from "@/lib/seo/rank-ctr";
 import { ctrOfDataset } from "@/lib/seo/rank-metrics";
+import { hasStraddlingComparison, RANK_METHOD_WARNING, straddlesRankBreak } from "@/lib/seo/rank-method";
 import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { loadEstimatedRankDataset, loadRankContext } from "@/lib/seo/rank-queries";
 import { buildIndex, computeIndicators, isExcludedRankPoint, moveOf, normalizeUrl, pathKey, selectLatest, toIndicatorInputs, type RankIndex, type Selected } from "@/lib/seo/rank-metrics-core";
@@ -108,6 +109,18 @@ export function excludedNote(sel: readonly Selected[]): string | null {
   const label = excludedLabel(sel.filter((s) => isExcludedRankPoint(s.point)).length);
   return label ? `${label}.` : null;
 }
+
+/** Mesures qui comparent chaque mot-clé à son relevé précédent. */
+const isMoveMeasure = (measure: string): boolean => measure === "improved" || measure === "declined";
+
+/** Vrai si un mot-clé est comparé à un relevé d'avant la rupture de méthode. */
+const movesStraddle = (sel: readonly Selected[]): boolean => hasStraddlingComparison(sel.map((s) => [s.previous?.weekStart, s.point.weekStart] as const));
+
+/** Vrai si les semaines affichées (dans n'importe quel ordre) vont d'avant la rupture à après. */
+const weeksStraddle = (weeks: readonly string[]): boolean => {
+  const sorted = [...weeks].sort();
+  return straddlesRankBreak(sorted[0], sorted.at(-1));
+};
 
 /** Les mesures du contrat pour un ensemble de relevés d'une même semaine ; tout à null sans relevé. */
 export type RankValues = Record<"avg_position" | "keywords_tracked" | "top3" | "top10" | "top100" | "visibility" | "improved" | "declined", number | null>;
@@ -229,6 +242,9 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
   const prevWeek = previous ? lastWeekIn(idx.weeks, previous) : null;
   const prev = prevWeek ? valueOf(rankValues(readingsAt(idx, prevWeek), ctr), block.measure) : null;
   const column = columnFor("ranks", block.measure);
+  const straddles =
+    (value !== null && prev !== null && straddlesRankBreak(prevWeek, week)) ||
+    (isMoveMeasure(block.measure) && (movesStraddle(readingsAt(idx, week)) || (prevWeek !== null && movesStraddle(readingsAt(idx, prevWeek)))));
   const result: ResolvedMetric = {
     id: block.id,
     title: dataBlockTitle(block),
@@ -240,7 +256,7 @@ async function resolveMetric(block: MetricBlock, ctx: ResolveContext): Promise<R
     value,
     previous: prev,
     change: changeOf(value, prev, column.lowerIsBetter),
-    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, excludedNote(readingsAt(idx, week)), previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null].filter(Boolean).join(" "),
+    note: [`Relevé de la semaine du ${formatDayFr(week)}.`, excludedNote(readingsAt(idx, week)), previous && prevWeek === null ? "Aucun relevé sur la période de comparaison." : null, straddles ? RANK_METHOD_WARNING : null].filter(Boolean).join(" "),
   };
   return result;
 }
@@ -269,7 +285,9 @@ async function resolveLine(block: LineBlock, ctx: ResolveContext): Promise<Resol
   }));
   if (!series.some((s) => s.points.some((p) => p.value !== null))) return emptyDataBlock(block, ctx, NO_WEEKLY_READING_NOTE);
   const latest = lastWeekIn(idx.weeks, current);
-  return { id: block.id, title: dataBlockTitle(block), source: "ranks", period: current, previousPeriod: previous, type: "line", series, note: ["Une valeur par semaine (relevés hebdomadaires).", latest ? excludedNote(readingsAt(idx, latest)) : null].filter(Boolean).join(" ") };
+  const drawn = [...weeks, ...(prevWeeks ?? [])].filter((w) => block.measures.some((m) => valueOf(cached(w), m) !== null));
+  const straddles = weeksStraddle(drawn) || (block.measures.some(isMoveMeasure) && drawn.some((w) => movesStraddle(readingsAt(idx, w))));
+  return { id: block.id, title: dataBlockTitle(block), source: "ranks", period: current, previousPeriod: previous, type: "line", series, note: ["Une valeur par semaine (relevés hebdomadaires).", latest ? excludedNote(readingsAt(idx, latest)) : null, straddles ? RANK_METHOD_WARNING : null].filter(Boolean).join(" ") };
 }
 
 async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: ResolveContext, current: ReportPeriod): Promise<{ rows: GroupRow[]; note: string | null } | { empty: string }> {
@@ -277,27 +295,32 @@ async function groupedRows(block: TableBlock | BarBlock | DonutBlock, ctx: Resol
   if (!loaded.ok) return { empty: loaded.note };
   const { source } = loaded;
   const { idx, ctr } = source;
+  // Tableau, barres ou anneau : une variation n'existe que pour « en hausse » / « en baisse » (ou d'une semaine à l'autre).
+  const movesShown = (block.type === "table" ? block.measures : [block.measure]).some(isMoveMeasure);
+  const withWarning = (note: string | null, straddles: boolean): string | null => (straddles ? [note, RANK_METHOD_WARNING].filter(Boolean).join(" ") : note);
   if (block.dimension === "date") {
-    const rows = idx.weeks
-      .filter((w) => w >= current.start && w <= current.end)
+    const weeks = idx.weeks.filter((w) => w >= current.start && w <= current.end);
+    const rows = weeks
       .map((w) => ({ label: weekLabel(w), values: { ...rankValues(readingsAt(idx, w), ctr) } as Record<string, number | null> }));
-    return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: null };
+    return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: withWarning(null, weeksStraddle(weeks) || (movesShown && weeks.some((w) => movesStraddle(readingsAt(idx, w))))) };
   }
   if (block.dimension === "device") {
     const rows: GroupRow[] = [];
+    let straddles = false;
     for (const device of source.rctx.options.devicesWithData) {
       const other = device === source.device ? loaded : await loadRankSource(ctx.siteId, ctx.now, [current], device);
       if (!other.ok) continue;
       const w = lastWeekIn(other.source.idx.weeks, current);
       if (w === null) continue;
+      straddles ||= movesShown && movesStraddle(readingsAt(other.source.idx, w));
       rows.push({ label: DEVICE_LABELS[device], values: { ...rankValues(readingsAt(other.source.idx, w), other.source.ctr) } as Record<string, number | null> });
     }
-    return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: null };
+    return rows.length === 0 ? { empty: NO_WEEKLY_READING_NOTE } : { rows, note: withWarning(null, straddles) };
   }
   const week = lastWeekIn(idx.weeks, current);
   if (week === null) return { empty: NO_WEEKLY_READING_NOTE };
   const sel = readingsAt(idx, week);
-  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, excludedNote(sel)].filter(Boolean).join(" ");
+  const note = [`Relevé de la semaine du ${formatDayFr(week)}.`, excludedNote(sel), movesShown && movesStraddle(sel) ? RANK_METHOD_WARNING : null].filter(Boolean).join(" ");
   if (block.dimension === "keyword") {
     return { rows: sel.map((s) => ({ label: s.keyword.query, values: { ...keywordValues(s, ctr) } as Record<string, number | null> })), note };
   }

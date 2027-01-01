@@ -3,10 +3,21 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { normalizeSiteOrigin, siteOriginFromRemote } from "./core.mjs";
+import { createGit } from "./git.mjs";
 import { checkPackageManager, detectCommands, maskSecrets, pickFreePort, previewEnv, runStep, startServer, stopAllTracked } from "./preview.mjs";
 import { runSmoke } from "./smoke.mjs";
 
-export async function checkSite({ dir, out, pages = ["/"], installCommand = null }) {
+/** Adresse publique d'après le dépôt distant du dossier ; null hors d'un dépôt connu (le sitemap sert alors de repère). */
+async function detectSiteOrigin(dir) {
+  try {
+    return siteOriginFromRemote((await createGit()(["remote", "get-url", "origin"], { cwd: dir, timeoutMs: 10_000 })).stdout);
+  } catch {
+    return null;
+  }
+}
+
+export async function checkSite({ dir, out, pages = ["/"], installCommand = null, siteOrigin = null }) {
   const result = { startedAt: new Date().toISOString(), node: process.version, steps: {}, smoke: null, ok: false };
   let server;
   const home = mkdtempSync(join(tmpdir(), "mc-site-home-"));
@@ -30,7 +41,7 @@ export async function checkSite({ dir, out, pages = ["/"], installCommand = null
     server = await startServer(det.start, { cwd: dir, env, port, host: det.host, logFile: `${dirname(out)}/${out.split(/[\\/]/).at(-1)}-server.log`, readyTimeoutMs: 60_000 });
     result.steps.start = { ok: server.ok, error: server.error ?? null, command: det.start };
     if (!server.ok) return result;
-    result.smoke = await runSmoke({ baseUrl: server.url, pages, timeoutMs: 10_000 });
+    result.smoke = await runSmoke({ baseUrl: server.url, pages, siteOrigin: siteOrigin ?? (await detectSiteOrigin(dir)), timeoutMs: 10_000 });
     result.ok = result.smoke?.errors === 0;
     return result;
   } catch (err) {
@@ -51,7 +62,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const get = (name, fallback) => { const index = args.indexOf(name); return index < 0 ? fallback : args[index + 1]; };
   const dir = resolve(get("--dir", "."));
   const out = resolve(get("--out", "/tmp/mc-site-result.json"));
-  const result = await checkSite({ dir, out, pages: get("--pages", "/").split(","), installCommand: get("--install-command", null) });
+  const result = await checkSite({ dir, out, pages: get("--pages", "/").split(","), installCommand: get("--install-command", null), siteOrigin: normalizeSiteOrigin(get("--site-origin", "")) });
   process.stdout.write(JSON.stringify({ ok: result.ok, out, failedStep: Object.entries(result.steps).find(([, step]) => !step.ok)?.[0] ?? null }) + "\n");
   process.exitCode = result.ok ? 0 : 1;
 }

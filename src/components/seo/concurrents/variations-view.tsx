@@ -6,6 +6,7 @@ import { formatCount } from "@/components/seo/ui";
 import { formatShortDate } from "@/components/seo/ui/format";
 import { VARIATION_KIND_LABELS, type VariationKind, type VariationsReport } from "@/lib/seo/competitors-types";
 import { straddlesRankBreak } from "@/lib/seo/rank-method";
+import { excludedLabel } from "@/lib/seo/rank-metrics-average";
 import { RANK_DEVICE_LABELS } from "@/lib/seo/rank-types";
 import { cn } from "@/lib/utils";
 import { InlineNote } from "./empty-states";
@@ -33,7 +34,7 @@ export function VariationsView({ report }: { report: VariationsReport }) {
       <div className="space-y-1.5">
         <p className="text-sm text-muted-foreground">
           {report.latestWeek && report.referenceWeek
-            ? `${report.domain}${report.isSite ? " (votre site)" : ""} · ${RANK_DEVICE_LABELS[report.device]} · semaine du ${formatShortDate(report.referenceWeek)} → semaine du ${formatShortDate(report.latestWeek)} · ${formatCount(report.comparedKeywords)} mots-clés présents aux deux dates`
+            ? `${report.domain}${report.isSite ? " (votre site)" : ""} · ${RANK_DEVICE_LABELS[report.device]} · semaine du ${formatShortDate(report.referenceWeek)} → semaine du ${formatShortDate(report.latestWeek)} · ${formatCount(report.comparedKeywords)} mots-clés présents aux deux dates${report.excludedCount ? ` · ${excludedLabel(report.excludedCount)}` : ""}`
             : `${report.domain} · ${RANK_DEVICE_LABELS[report.device]}`}
         </p>
         {report.referenceWeek === null && (

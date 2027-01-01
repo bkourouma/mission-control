@@ -156,7 +156,11 @@ export type RankStatusReason =
   | "no_results_40102"
   | "sudden_drop"
   | "burst_drop"
-  | "confirmed_null";
+  | "confirmed_null"
+  /** Site absent, mais la page de résultats n'a été lue qu'en partie : rien n'est mesuré au-delà de `depthRead`. */
+  | "truncated_serp"
+  /** DataForSEO n'a pas rendu le relevé (tâche échouée, inconnue ou expirée). */
+  | "task_failed";
 
 /** État du cycle de confirmation automatique bornée (`:cf`) d'un relevé `SeoRankCheck`. */
 export const RANK_CONFIRM_STATUSES = ["NONE", "PENDING", "CONFIRMED", "UNCONFIRMED_CAP", "EXPIRED"] as const;
@@ -207,6 +211,8 @@ export interface RankCheck {
   ownUrls?: OwnUrlEntry[];
   confirmStatus?: RankConfirmStatus;
   confirmedAt?: Date | null;
+  /** Rang jusqu'auquel la page de résultats a été lue ; null = inconnu. Voir `rank-measure.ts`. */
+  depthRead?: number | null;
 }
 
 /** Une ligne SeoKeywordMetric lue, JSON déjà décodé. */

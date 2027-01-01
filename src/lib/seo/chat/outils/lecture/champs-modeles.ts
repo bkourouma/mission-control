@@ -455,6 +455,7 @@ export const CHAMPS_MODELES = {
       ownUrls: "texte",
       confirmStatus: "texte",
       confirmedAt: "date?",
+      depthRead: "entier?",
     },
     index: [["id"], ["keywordId", "device", "locationCode", "weekStart"], ["siteId", "weekStart", "device"], ["siteId", "status", "weekStart", "device"], ["siteId", "confirmStatus", "weekStart"], ["siteId", "device", "weekStart", "keywordId", "position"]],
   },

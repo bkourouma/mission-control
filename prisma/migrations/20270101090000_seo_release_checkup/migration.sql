@@ -4,6 +4,7 @@
 -- SQL DE RETOUR (à lancer à la main, après sauvegarde, une fois le code précédent redéployé) :
 --   DROP TABLE IF EXISTS "SeoReleaseCheckup";
 --   DROP TABLE IF EXISTS "SeoReleaseActivation";
+--   DELETE FROM "_prisma_migrations" WHERE "migration_name" = '20270101090000_seo_release_checkup';
 
 -- CreateTable
 CREATE TABLE "SeoReleaseCheckup" (

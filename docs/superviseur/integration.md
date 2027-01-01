@@ -108,7 +108,7 @@ répond 500 sans que la PR y soit pour quelque chose. Pour un lien ou une cible 
 accès refusé, délai, réseau) est donc un **avertissement**, sauf deux cas : la cible répond 200 sur la branche par défaut et 5xx sur la
 branche (`target_server_error`, erreur), ou une cible **nouvelle** n'a pas été sondée faute de temps (contrôle incomplet, `FAILED`).
 Une page **sondée** qui ne répond pas 200 reste une erreur ; elle n'est ignorée que si la branche par défaut rend le **même** statut, et
-si ce n'est ni 404 ni 410 (une page neuve en 500 est donc un défaut de la PR ; seule la page `/404` du site peut répondre 404).
+si ce n'est ni 404 ni 410, ou si la page est indisponible des deux côtés (5xx ou délai dépassé) (une page neuve en 500 est donc un défaut de la PR ; seule la page `/404` du site peut répondre 404).
 
 Sur chaque page demandée (`GET`, 8 s, 2 Mo ; redirections suivies sur le serveur sondé, y compris vers la boucle locale ou un hôte du site, dont seul le chemin est repris) :
 
@@ -116,7 +116,7 @@ Sur chaque page demandée (`GET`, 8 s, 2 Mo ; redirections suivies sur le serveu
 |---|---|---|
 | `http_status` / `fetch_error` | erreur | statut ≠ 200, réseau ou délai |
 | `page_empty` / `page_not_html` | erreur | réponse 200 sans contenu / qui n'est pas du HTML |
-| `content_collapsed` | erreur | avant/après seulement : moins de 20 % du texte de la référence, si elle en avait au moins 500 caractères (hors en-tête, menu et pied de page) |
+| `content_collapsed` | erreur | avant/après seulement : moins de 20 % du texte de la référence, si elle en avait au moins 500 caractères (texte de `<main>`, sinon de la page hors menu, en-tête et pied de page du site) |
 | `title_missing` / `title_length` | erreur / avertissement | absent / hors 20–60 caractères |
 | `description_missing` / `description_length` | erreur / avertissement | absente / hors 70–160 caractères |
 | `h1_missing` / `h1_multiple` | erreur | aucun H1 / plus d'un H1 |
@@ -144,8 +144,8 @@ ensemble vers un autre domaine ne se valident pas l'un l'autre.
 
 **Durée** : liens, cibles et sitemaps enfants partagent un budget de 3 minutes par relevé, qui démarre une fois les pages chargées, réduit au
 temps restant de l'intégration. Les cibles nouvelles ne sont connues qu'après le relevé de la référence : s'il en reste de non vérifiées,
-le site de la branche est redémarré (sans reconstruction) pour un **second passage** qui commence par elles et reprend les liens déjà
-vérifiés. S'il en reste encore, le verdict est `FAILED` ; s'il ne reste que des cibles déjà citées par la référence, c'est un avertissement.
+le site de la branche est redémarré (sans reconstruction) pour un **second passage** qui commence par elles, puis sonde les cibles connues
+restantes, et reprend les liens déjà vérifiés. Ce passage n'a lieu que s'il reste plus de 60 s. S'il reste encore des cibles nouvelles, le verdict est `FAILED` ; s'il ne reste que des cibles déjà citées par la référence, c'est un avertissement.
 
 Le test ne sonde que `127.0.0.1`, `localhost` ou `[::1]`.
 
@@ -158,7 +158,8 @@ avec les mêmes pages. `comparison` distingue les anomalies **nouvelles** (seule
   déjà cassé du menu n'est jamais reproché à une page neuve, et un deuxième lien cassé sur une page déjà imparfaite est bien vu.
   La canonical et `hreflang_no_return` restent propres à chaque page. Les cibles en erreur ou en 5xx de la branche sont vérifiées en
   priorité sur la référence, même si aucune de ses pages sondées n'y renvoie.
-- `uncheckedNew` liste les cibles nouvelles non vérifiées. Sans référence, toutes les cibles sont réputées nouvelles.
+- `uncheckedNew` liste les cibles nouvelles non vérifiées, `uncheckedKnown` les cibles connues. Sans référence, toutes sont réputées nouvelles.
+- Une cible en erreur que la référence cite déjà, mais n'a pas eu le temps de vérifier, est un avertissement.
 - Si **toutes** les pages de la référence sont déjà en noindex, c'est la prévisualisation qui l'impose : une page neuve n'est pas condamnée.
   Un noindex nouveau sur une page existante reste une erreur, comme une page neuve en noindex sur un site indexable.
 
@@ -171,7 +172,7 @@ Si la référence ne démarre pas, la comparaison est ignorée (note dans
 |---|---|
 | `READY_TO_MERGE` | Toutes les branches sont intégrées, le site s'installe, se construit et démarre, aucune **nouvelle** erreur SEO. Les avertissements ne bloquent pas. |
 | `NEEDS_FIX` | Au moins un conflit ou une branche introuvable/refusée, une nouvelle erreur SEO, ou **une poussée refusée** (la branche d'intégration n'est pas publiée : jamais « prêt à fusionner »). Les branches sans conflit sont quand même intégrées et testées. |
-| `FAILED` | La prévisualisation n'a pas pu être produite : erreur git, branche d'intégration interdite, port imposé hors plage ou occupé, installation/construction/démarrage en échec ou délai dépassé, test de fumée inexécutable, rien à intégrer, **interruption par signal**. Ou contrôle incomplet : des liens ou cibles nouveaux n'ont pas pu être vérifiés. `FAILED` prime sur `NEEDS_FIX`, sauf pour un contrôle incomplet accompagné d'un défaut à corriger (`NEEDS_FIX`, car relancer ne le corrigerait pas). |
+| `FAILED` | La prévisualisation n'a pas pu être produite : erreur git, branche d'intégration interdite, port imposé hors plage ou occupé, installation/construction/démarrage en échec ou délai dépassé, test de fumée inexécutable, rien à intégrer, **interruption par signal**. Ou contrôle incomplet : aucune page sondée n'a rendu de HTML en 200, ou des liens ou cibles nouveaux n'ont pas pu être vérifiés. `FAILED` prime sur `NEEDS_FIX`, sauf pour un contrôle incomplet accompagné d'un défaut à corriger (`NEEDS_FIX`, car relancer ne le corrigerait pas). |
 
 ## Format du résultat JSON
 
@@ -193,7 +194,7 @@ Si la référence ne démarre pas, la comparaison est ignorée (note dans
   "smoke": { "baseUrl": "…", "pages": [{ "path": "/", "status": 200, "analysis": { "title": "…", "h1Count": 1, … }, "issues": [] }],
              "robots": { … }, "sitemap": { … }, "issues": [{ "path": "/", "code": "…", "level": "error|warn", "message": "…", "target": "/cible" }], "errors": 0, "warnings": 1 },
   "baseline": { "ran": true, "note": null, "steps": { … }, "smoke": { … } },
-  "comparison": { "hasBaseline": true, "newIssues": [], "existingIssues": [], "fixedIssues": [], "uncheckedNew": [], "changes": [{ "path": "/", "field": "title", "before": "…", "after": "…" }] },
+  "comparison": { "hasBaseline": true, "newIssues": [], "existingIssues": [], "fixedIssues": [], "uncheckedNew": [], "uncheckedKnown": [], "changes": [{ "path": "/", "field": "title", "before": "…", "after": "…" }] },
   "push": { "done": true, "reason": null, "branch": "claude/integration" },
   "preview": null,            // ou { "keptRunning": true, "pid": 1234, "port": 4137, "url": "http://127.0.0.1:4137", "worktree": "…", "logFile": "…" }
   "verdict": "READY_TO_MERGE", "reasons": ["…"],

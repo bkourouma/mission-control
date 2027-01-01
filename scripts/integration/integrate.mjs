@@ -46,6 +46,13 @@ function readPackage(dir) {
   }
 }
 
+/** Temps minimal pour redémarrer le site et reprendre le relevé sans dépasser la marge du relais (5 min après le plafond global). */
+const SECOND_PASS_MIN_MS = 60_000;
+
+/** Second passage utile (des cibles n'ont pas été vérifiées) et possible dans le temps restant. */
+export const needsSecondPass = (comparison, remainingMs) =>
+  remainingMs > SECOND_PASS_MIN_MS && (comparison?.uncheckedNew?.length ?? 0) + (comparison?.uncheckedKnown?.length ?? 0) > 0;
+
 /**
  * Installe, construit, démarre le site d'un worktree, lance le test de fumée, puis arrête le site (sauf `keep`).
  * `built` : worktree déjà installé et construit, à redémarrer seulement ; `previous` : relevé à compléter (voir runSmoke).
@@ -303,11 +310,11 @@ export async function runIntegration(opts, { log: logIn = (m) => process.stderr.
       }
       result.comparison = result.smoke ? compareSmoke(result.baseline.smoke, result.smoke) : null;
       // Les cibles nouvelles ne sont connues qu'une fois la référence relevée : si le temps a manqué, second passage de la branche, sans
-      // reconstruction, qui commence par elles. Ce qui reste malgré tout non vérifié rend le contrôle incomplet (computeVerdict).
-      const unchecked = result.comparison?.uncheckedNew ?? [];
-      if (unchecked.length > 0 && remaining() > 0) {
-        log(`[integration] ${unchecked.length} cible(s) nouvelle(s) non vérifiée(s) : second passage`);
-        const pass = { pages: result.pages, siteOrigin: result.siteOrigin, previous: main.smoke, priorityTargets: unchecked };
+      // reconstruction, qui commence par elles, puis reprend les cibles connues. Une cible nouvelle encore non vérifiée rend le contrôle incomplet.
+      if (needsSecondPass(result.comparison, remaining())) {
+        const { uncheckedNew, uncheckedKnown } = result.comparison;
+        log(`[integration] ${uncheckedNew.length} cible(s) nouvelle(s) non vérifiée(s), ${uncheckedKnown.length} connue(s) : second passage`);
+        const pass = { pages: result.pages, siteOrigin: result.siteOrigin, previous: main.smoke, priorityTargets: uncheckedNew };
         try {
           const again = main.server
             ? await runSmoke({ baseUrl: main.server.url, ...pass, timeoutMs: timeouts.pageMs, budgetMs: Math.max(5000, Math.min(DEFAULT_BUDGET_MS, remaining())) })

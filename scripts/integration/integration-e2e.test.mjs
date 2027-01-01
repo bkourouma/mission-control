@@ -259,7 +259,7 @@ describe("intégration sur un dépôt factice", () => {
     pushBranch("claude/plan", () => writeFileSync(join(seedDir, "index.html"), HOME.replace("</h1>", `</h1>${links}`)), "feat: plan du site");
     const logs = [];
     const r = await runIntegration(baseOpts({ branches: ["claude/plan"], noPush: true }), { log: (m) => logs.push(m) });
-    expect(logs.join("\n")).toMatch(/5 cible\(s\) nouvelle\(s\) non vérifiée\(s\) : second passage/);
+    expect(logs.join("\n")).toMatch(/5 cible\(s\) nouvelle\(s\) non vérifiée\(s\), 0 connue\(s\) : second passage/);
     expect(r.verdict, r.reasons.join("\n")).toBe("READY_TO_MERGE");
     expect(r.comparison.uncheckedNew).toEqual([]);
     expect(r.smoke.targets).toBeUndefined();

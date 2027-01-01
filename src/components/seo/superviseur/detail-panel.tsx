@@ -2,6 +2,8 @@
 
 import { AlertTriangle } from "lucide-react";
 import type { ReactNode } from "react";
+import { PublicationGateBanner } from "@/components/seo/publication/publication-gate-banner";
+import { extractPublicationGateReport } from "@/components/seo/publication/publication-gate-logic";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -103,6 +105,7 @@ function FusionFacts({ fusion }: { fusion: FusionDto }) {
 export function Body({ detail, props }: { detail: RecommendationDetailDto; props: DetailPanelProps }) {
   const { recommendation: rec, runs } = detail;
   const page = safeHttpUrl(rec.pageUrl);
+  const publicationGate = extractPublicationGateReport(rec);
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -110,6 +113,7 @@ export function Body({ detail, props }: { detail: RecommendationDetailDto; props
         <PriorityBadge priority={rec.priority} />
       </div>
       <ActionButtons rec={rec} busy={props.busy} onApply={props.onApply} onDismiss={props.onDismiss} onReopen={props.onReopen} onDone={props.onDone} />
+      {publicationGate && <PublicationGateBanner report={publicationGate} />}
       {rec.detail.trim() && (
         <Section title="Détail">
           <p className="whitespace-pre-wrap break-words text-sm">{rec.detail}</p>

@@ -1,4 +1,6 @@
 import { GitMerge } from "lucide-react";
+import { PublicationGateBanner } from "@/components/seo/publication/publication-gate-banner";
+import { extractPublicationGateReport } from "@/components/seo/publication/publication-gate-logic";
 import { Button } from "@/components/ui/button";
 import { READY_TO_MERGE_STEPS } from "./logic";
 import { TrackingLinks } from "./tracking-links";
@@ -23,19 +25,25 @@ export function ReadyToMergeSection({ items, onOpenDetail }: { items: Recommenda
       </div>
       {items.some((i) => i.integrationBranch) && <p className="text-sm text-muted-foreground">Le site de test est construit depuis la branche d&apos;intégration.</p>}
       <ul className="space-y-2">
-        {items.map((item) => (
-          <li key={item.id} className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-            <div className="min-w-0 space-y-1">
-              <p className="text-xs text-muted-foreground">{item.site?.name ?? item.siteId}</p>
-              <p className="text-sm font-medium break-words">{item.title}</p>
-              <TrackingLinks rec={item} />
-            </div>
-            <Button type="button" variant="outline" className="shrink-0 self-start sm:self-center" onClick={() => onOpenDetail(item.id)}>
-              Voir le détail
-              <span className="sr-only"> : {item.title}</span>
-            </Button>
-          </li>
-        ))}
+        {items.map((item) => {
+          const gate = extractPublicationGateReport(item);
+          return (
+            <li key={item.id} className="min-w-0 space-y-2 rounded-lg border border-border bg-card p-3">
+              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs text-muted-foreground">{item.site?.name ?? item.siteId}</p>
+                  <p className="text-sm font-medium break-words">{item.title}</p>
+                  <TrackingLinks rec={item} />
+                </div>
+                <Button type="button" variant="outline" className="shrink-0 self-start sm:self-center" onClick={() => onOpenDetail(item.id)}>
+                  Voir le détail
+                  <span className="sr-only"> : {item.title}</span>
+                </Button>
+              </div>
+              {gate && <PublicationGateBanner report={gate} compact />}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

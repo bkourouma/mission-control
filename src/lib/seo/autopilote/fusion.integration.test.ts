@@ -90,6 +90,13 @@ function makePort(prs: Record<number, PullRequestLive | null> = {}) {
 }
 
 beforeEach(async () => {
+  await db.prisma.seoEvidence.deleteMany();
+  await db.prisma.seoAlert.deleteMany();
+  await db.prisma.auditStructuredIssue.deleteMany();
+  await db.prisma.auditIssue.deleteMany();
+  await db.prisma.auditPage.deleteMany();
+  await db.prisma.siteAudit.deleteMany();
+  await db.prisma.dataForSeoSpend.deleteMany();
   await db.prisma.autopilotEvent.deleteMany();
   await db.prisma.autopilotRecState.deleteMany();
   await db.prisma.seoRecommendation.deleteMany();
@@ -905,5 +912,239 @@ describe("intention restée sans confirmation depuis trop longtemps", () => {
     fns.getMergeInfo.mockResolvedValue({ merged: true, commitSha: MERGE_SHA, mergedAt: NOW });
     await run({ github: port });
     expect((await reload(reco.id)).status).toBe("DEPLOYING");
+  });
+});
+
+describe("garde-fous techniques avant fusion (PR-5)", () => {
+  async function seedAuditIssue(siteId: string, pageUrl: string, checkId: string, severity: "ERROR" | "WARNING" = "ERROR") {
+    const audit = await db.prisma.siteAudit.create({
+      data: { siteId, status: "SUCCESS", trigger: "MANUAL", startedAt: NOW, finishedAt: NOW },
+    });
+    const page = await db.prisma.auditPage.create({ data: { auditId: audit.id, url: pageUrl, statusCode: 200 } });
+    await db.prisma.auditIssue.create({ data: { auditId: audit.id, pageId: page.id, checkId, severity } });
+    return { audit, page };
+  }
+
+  it("refuse la fusion automatique ET manuelle (assessRecommendationMerge / mergeRecommendationNow) si AuditIssue ERROR ouvert sur la page cible", async () => {
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex", "ERROR");
+    const reco = await mkReco(site.id, 7, {
+      source: "IDEA",
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "PREVIEW_READY",
+    });
+    const { fns, port } = makePort();
+
+    // 1. Fusion automatique (processCandidate)
+    const auto = await run({ github: port });
+    expect(auto.processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    const blocked = await events("MERGE_BLOCKED");
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0].message).toMatch(/bloquée par 1 problème technique ouvert/i);
+    expect(blocked[0].message).toMatch(/noindex/i);
+
+    // 2. Fusion manuelle (assessRecommendationMerge + mergeRecommendationNow)
+    const assessment = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessment.ok).toBe(false);
+    if (!assessment.ok) {
+      expect(assessment.code).toBe("BLOQUE");
+      expect(assessment.message).toMatch(/problème technique ouvert/i);
+    }
+    const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(manual.merged).toBe(false);
+    if (!manual.merged) {
+      expect(manual.code).toBe("BLOQUE");
+      expect(manual.message).toMatch(/problème technique ouvert/i);
+    }
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("refuse la fusion automatique ET manuelle si SeoAlert OPEN bloquante (page_error) sur la page cible", async () => {
+    const site = await mkSite();
+    await db.prisma.seoAlert.create({
+      data: {
+        siteId: site.id,
+        kind: "page_error",
+        dedupKey: "k-page-500",
+        subject: "https://exemple.com/tarifs",
+        title: "Page en erreur : /tarifs (HTTP 500)",
+        detail: JSON.stringify({ page: "https://exemple.com/tarifs", after: 500 }),
+        severity: "critical",
+        status: "OPEN",
+      },
+    });
+    const reco = await mkReco(site.id, 7, {
+      source: "AUDIT",
+      sourceRef: "title-missing",
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "PREVIEW_READY",
+    });
+    const { fns, port } = makePort();
+
+    const auto = await run({ github: port });
+    expect(auto.processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect((await events("MERGE_BLOCKED"))[0].message).toContain("HTTP 500");
+
+    const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(manual).toMatchObject({ merged: false, code: "BLOQUE" });
+    if (!manual.merged) expect(manual.message).toContain("HTTP 500");
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("autorise la fusion auto et manuelle si PR correctrice AUDIT corrige le seul AuditIssue prod et que la preview smoke est verte", async () => {
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex", "ERROR");
+    const recoAuto = await mkReco(site.id, 7, {
+      source: "AUDIT",
+      sourceRef: "canonical-to-noindex",
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "PREVIEW_READY",
+    });
+    const { fns, port } = makePort();
+
+    // Évaluation manuelle : autorisée (resolvedByPr lève le blocage)
+    const assessment = await f.assessRecommendationMerge(recoAuto.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessment.ok).toBe(true);
+
+    // Fusion automatique : passe
+    const out = await run({ github: port });
+    expect(out.processed).toBe(1);
+    expect(fns.mergePullRequest).toHaveBeenCalledTimes(1);
+    expect((await reload(recoAuto.id)).status).toBe("DEPLOYING");
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("refuse même une PR correctrice AUDIT si un autre AuditIssue ERROR reste ouvert ou si la preview smoke a échoué", async () => {
+    const site = await mkSite();
+    const { audit, page } = await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex", "ERROR");
+    await db.prisma.auditIssue.create({
+      data: { auditId: audit.id, pageId: page.id, checkId: "title-missing", severity: "ERROR" },
+    });
+    const recoMulti = await mkReco(site.id, 7, {
+      source: "AUDIT",
+      sourceRef: "canonical-to-noindex",
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "PREVIEW_READY",
+    });
+    const { fns, port } = makePort();
+
+    // Autre erreur non corrigée par la PR -> bloqué
+    const assessmentOther = await f.assessRecommendationMerge(recoMulti.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessmentOther.ok).toBe(false);
+    if (!assessmentOther.ok) {
+      expect(assessmentOther.code).toBe("BLOQUE");
+      expect(assessmentOther.message).toMatch(/Titres absents/i);
+    }
+
+    // Supprime l'autre erreur, mais la preview smoke a échoué (PREVIEW_FAILED) -> toujours bloqué
+    await db.prisma.auditIssue.deleteMany({ where: { checkId: "title-missing" } });
+    await db.prisma.seoRecommendation.update({
+      where: { id: recoMulti.id },
+      data: {
+        status: "PR_OPEN",
+        integrationState: "PREVIEW_FAILED",
+        lastError: "Test d'intégration : SEO : /tarifs — La page est en noindex (en-tête HTTP X-Robots-Tag).",
+      },
+    });
+    const assessmentRed = await f.assessRecommendationMerge(recoMulti.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessmentRed.ok).toBe(false);
+    if (!assessmentRed.ok) {
+      expect(assessmentRed.code).toBe("BLOQUE");
+      expect(assessmentRed.message).toMatch(/X-Robots-Tag|prévisualisation/i);
+    }
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("extrait aussi les checkId corrigés depuis SeoEvidence.facts pour une PR correctrice AUDIT", async () => {
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex", "ERROR");
+    const reco = await mkReco(site.id, 7, {
+      source: "AUDIT",
+      sourceRef: null,
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "PREVIEW_READY",
+    });
+    await db.prisma.seoEvidence.create({
+      data: {
+        recommendationId: reco.id,
+        siteId: site.id,
+        fingerprint: "ev-audit-fp",
+        source: "AUDIT",
+        sourceRef: "audit-1",
+        observedAt: NOW,
+        expiresAt: new Date(NOW.getTime() + 7 * 86_400_000),
+        capturedAt: NOW,
+        facts: JSON.stringify({ checkId: "canonical-to-noindex", count: 1 }),
+        hypothesis: "Correction de la balise canonique vers une page en noindex.",
+        confidence: 0.95,
+        risk: "LOW",
+        expectedImpact: "Indexation rétablie sur la page cible.",
+        successCriterion: "Le contrôle canonical-to-noindex ne remonte plus d'erreur.",
+        eligible: true,
+        blockers: "[]",
+      },
+    });
+    const { port } = makePort();
+    const assessment = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessment.ok).toBe(true);
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("refuse une PR correctrice AUDIT tant que la preview n'est pas PREVIEW_READY (null ou PENDING)", async () => {
+    const site = await mkSite();
+    await seedAuditIssue(site.id, "https://exemple.com/tarifs", "canonical-to-noindex", "ERROR");
+    const { fns, port } = makePort();
+
+    for (const integrationState of [null, "PENDING"] as const) {
+      const reco = await mkReco(site.id, integrationState === null ? 11 : 12, {
+        source: "AUDIT",
+        sourceRef: "canonical-to-noindex",
+        pageUrl: "https://exemple.com/tarifs",
+        integrationState,
+      });
+
+      const assessment = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+      expect(assessment.ok, String(integrationState)).toBe(false);
+      if (!assessment.ok) {
+        expect(assessment.code).toBe("BLOQUE");
+        expect(assessment.message).toMatch(/noindex/i);
+      }
+      const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+      expect(manual, String(integrationState)).toMatchObject({ merged: false, code: "BLOQUE" });
+    }
+
+    const auto = await run({ github: port });
+    expect(auto.processed).toBe(0);
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
+  });
+
+  it("bloque aussi la fusion si integrationState vaut BUILD_FAILED (même sans erreur d'audit prod)", async () => {
+    const site = await mkSite();
+    const reco = await mkReco(site.id, 13, {
+      status: "PR_OPEN",
+      source: "IDEA",
+      pageUrl: "https://exemple.com/tarifs",
+      integrationState: "BUILD_FAILED",
+      lastError: "Test d'intégration : Étape « build » en échec.",
+    });
+    const { fns, port } = makePort();
+
+    const assessment = await f.assessRecommendationMerge(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(assessment.ok).toBe(false);
+    if (!assessment.ok) {
+      expect(assessment.code).toBe("BLOQUE");
+      expect(assessment.message).toMatch(/build/i);
+    }
+
+    const manual = await f.mergeRecommendationNow(reco.id, { origine: "HUMAN", now: NOW, env: ENV, github: port });
+    expect(manual).toMatchObject({ merged: false, code: "BLOQUE" });
+    expect(fns.mergePullRequest).not.toHaveBeenCalled();
+    expect(await db.prisma.dataForSeoSpend.count()).toBe(0);
   });
 });

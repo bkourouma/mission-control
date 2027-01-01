@@ -1,19 +1,32 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { analyzeHtml, compareSmoke, deducePages, evaluatePage, fetchPage, LIMITS, runSmoke } from "./smoke.mjs";
+import { computeVerdict } from "./core.mjs";
+import {
+  analyzeHtml,
+  compareSmoke,
+  deducePages,
+  evaluatePage,
+  fetchPage,
+  hasXRobotsNoindex,
+  isValidHreflangCode,
+  LIMITS,
+  MAX_HREFLANG_TARGETS,
+  MAX_INTERNAL_LINKS_PER_PAGE,
+  runSmoke,
+} from "./smoke.mjs";
 import { createStaticServer, resolveRoot } from "./static-server.mjs";
 
 const TITLE = "Cabinet Dupont - Avocat en droit immobilier";
 const DESC =
   "Cabinet d'avocats spécialisé en droit immobilier à Abidjan : conseil, contentieux et rédaction d'actes pour particuliers.";
 
-const goodPage = (extra = "") =>
+const goodPage = (extra = "", origin = "https://exemple.test", path = "/") =>
   `<!doctype html><html lang="fr"><head><title>${TITLE}</title>` +
   `<meta name="description" content="${DESC}">` +
-  `<link rel="canonical" href="https://exemple.test/"></head><body><h1>Bienvenue</h1>${extra}</body></html>`;
+  `<link rel="canonical" href="${origin}${path}"></head><body><h1>Bienvenue</h1>${extra}</body></html>`;
 
 const codes = (issues) => issues.map((i) => i.code).sort();
 
@@ -122,15 +135,45 @@ describe("evaluatePage", () => {
     expect(run({ ...ok(), h1Count: 2 })[0]).toMatchObject({ code: "h1_multiple", level: "error" });
   });
 
-  it("canonical_missing / canonical_invalid", () => {
-    expect(run({ ...ok(), canonical: null })[0]).toMatchObject({ code: "canonical_missing", level: "warn" });
-    expect(run({ ...ok(), canonical: "/relatif" })[0]).toMatchObject({ code: "canonical_invalid", level: "warn" });
-    expect(run({ ...ok(), canonical: "ftp://x.test/" })[0].code).toBe("canonical_invalid");
+  it("canonical_missing / canonical_invalid / canonical_out_of_origin (niveau error)", () => {
+    expect(run({ ...ok(), canonical: null })[0]).toMatchObject({ code: "canonical_missing", level: "error" });
+    expect(run({ ...ok(), canonical: "/relatif" })[0]).toMatchObject({ code: "canonical_invalid", level: "error" });
+    expect(run({ ...ok(), canonical: "ftp://x.test/" })[0]).toMatchObject({ code: "canonical_invalid", level: "error" });
     expect(run({ ...ok(), canonical: "http://127.0.0.1:3000/a" })).toEqual([]);
+    expect(
+      run({ ...ok(), canonical: "https://autre.example/a" }, { allowedOrigins: new Set(["http://127.0.0.1:3000"]) })[0],
+    ).toMatchObject({ code: "canonical_out_of_origin", level: "error" });
   });
 
-  it("noindex", () => {
+  it("noindex (meta et X-Robots-Tag)", () => {
     expect(run({ ...ok(), noindex: true })[0]).toMatchObject({ code: "noindex", level: "error" });
+    expect(run(ok(), { xRobotsTag: "noindex, nofollow" })[0]).toMatchObject({ code: "noindex_header", level: "error" });
+    expect(run(ok(), { xRobotsTag: "googlebot: none" })[0]).toMatchObject({ code: "noindex_header", level: "error" });
+    expect(run(ok(), { xRobotsTag: "bingbot: noindex" })).toEqual([]);
+    expect(hasXRobotsNoindex("unavailable_after: 25 Jun 2028 15:00:00 PST, noindex")).toBe(true);
+    expect(hasXRobotsNoindex("index, follow")).toBe(false);
+  });
+
+  it("hreflang : codes valides, codes invalides et doublons", () => {
+    expect(isValidHreflangCode("x-default")).toBe(true);
+    expect(isValidHreflangCode("fr")).toBe(true);
+    expect(isValidHreflangCode("fr-FR")).toBe(true);
+    expect(isValidHreflangCode("zh-Hans-CN")).toBe(true);
+    expect(isValidHreflangCode("es-419")).toBe(true);
+    expect(isValidHreflangCode("fr_FR")).toBe(false);
+    expect(isValidHreflangCode("zz")).toBe(false);
+    expect(isValidHreflangCode("english")).toBe(false);
+
+    const bad = run({
+      ...ok(),
+      hreflangs: [
+        { lang: "fr_FR", href: "https://exemple.test/" },
+        { lang: "fr", href: "https://exemple.test/" },
+        { lang: "FR", href: "https://exemple.test/fr/" },
+      ],
+    });
+    expect(codes(bad)).toEqual(["hreflang_duplicate", "hreflang_invalid_code"]);
+    expect(bad.every((i) => i.level === "error")).toBe(true);
   });
 
   it("les messages sont en français", () => {
@@ -312,7 +355,7 @@ describe("runSmoke contre un serveur local", () => {
   });
 
   it("site sans robots.txt ni sitemap : anomalies", async () => {
-    const site = await startSite({ "index.html": goodPage() });
+    const site = await startSite({ "index.html": (base) => goodPage("", base) });
     const report = await runSmoke({ baseUrl: site.baseUrl });
     expect(codes(report.issues)).toEqual(["robots_missing", "sitemap_missing"]);
     expect(report.errors).toBe(2);
@@ -322,12 +365,12 @@ describe("runSmoke contre un serveur local", () => {
 
   it("robots.txt qui interdit tout, sitemap vide, suivi de la ligne Sitemap", async () => {
     const site = await startSite({
-      "index.html": goodPage(),
+      "index.html": (base) => goodPage("", base),
       "robots.txt": (base) => `# test\nUser-agent: *\nDisallow: /\nSitemap: ${base}/plan.xml\n`,
       "plan.xml": "<urlset></urlset>",
     });
     const report = await runSmoke({ baseUrl: site.baseUrl });
-    expect(codes(report.issues)).toEqual(["robots_disallow_all", "sitemap_empty"]);
+    expect(codes(report.issues)).toEqual(["robots_disallow_all", "sitemap_empty", "sitemap_page_missing"]);
     expect(report.robots.disallowAll).toBe(true);
     expect(report.sitemap).toMatchObject({ ok: true, urlCount: 0 });
   });
@@ -486,5 +529,419 @@ describe("static-server", () => {
     writeFileSync(join(cwd, "dist", "index.html"), "x");
     expect(resolveRoot(cwd, "auto")).toBe(join(cwd, "dist"));
     expect(resolveRoot(cwd, "autre")).toBe(join(cwd, "autre"));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Contrôles PR-5 sur serveur HTTP mock local (X-Robots-Tag, canonical, sitemap, liens, hreflang)
+// ---------------------------------------------------------------------------------------------
+
+async function startMockServer(handler) {
+  const server = createServer(handler);
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  servers.push(server);
+  return { baseUrl: `http://127.0.0.1:${server.address().port}`, port: server.address().port };
+}
+
+function htmlDoc({ title = TITLE, desc = DESC, h1 = "Bienvenue", canonical = null, extraHead = "", body = "" } = {}) {
+  const canonicalTag = canonical ? `<link rel="canonical" href="${canonical}">` : "";
+  return `<!doctype html><html lang="fr"><head><title>${title}</title><meta name="description" content="${desc}">${canonicalTag}${extraHead}</head><body><h1>${h1}</h1>${body}</body></html>`;
+}
+
+describe("PR-5 : sonde locale complète contre serveur HTTP mock", () => {
+  const verdictFor = (smoke) =>
+    computeVerdict({
+      branches: [{ name: "claude/pr5", status: "integree" }],
+      steps: { install: { ok: true }, build: { ok: true }, start: { ok: true } },
+      smoke,
+      comparison: compareSmoke(null, smoke),
+    });
+
+  it("cas vert : sitemap index, canonical valide, liens internes (avec fallback HEAD→GET 405/501), hreflang réciproque et verdict READY_TO_MERGE", async () => {
+    const methodsSeen = new Map();
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      const base = `http://127.0.0.1:${mock.port}`;
+      methodsSeen.set(url.pathname, [...(methodsSeen.get(url.pathname) ?? []), req.method]);
+
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`User-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
+        return;
+      }
+      if (url.pathname === "/sitemap.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(`<?xml version="1.0"?><sitemapindex><sitemap><loc>${base}/sitemap-pages.xml</loc></sitemap></sitemapindex>`);
+        return;
+      }
+      if (url.pathname === "/sitemap-pages.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(
+          `<?xml version="1.0"?><urlset><url><loc>${base}/</loc></url><url><loc>${base}/en/</loc></url></urlset>`,
+        );
+        return;
+      }
+      if (url.pathname === "/head-405") {
+        if (req.method === "HEAD") {
+          res.writeHead(405, { allow: "GET" });
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end("<p>ok</p>");
+        return;
+      }
+      if (url.pathname === "/head-501") {
+        if (req.method === "HEAD") {
+          res.writeHead(501);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end("<p>ok</p>");
+        return;
+      }
+      if (url.pathname === "/ok-link") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(req.method === "HEAD" ? "" : "<p>ok</p>");
+        return;
+      }
+      if (url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "x-robots-tag": "index, follow" });
+        res.end(
+          htmlDoc({
+            canonical: `${base}/`,
+            extraHead:
+              `<link rel="alternate" hreflang="fr" href="${base}/">` +
+              `<link rel="alternate" hreflang="en" href="${base}/en/">` +
+              `<link rel="alternate" hreflang="x-default" href="${base}/">`,
+            body: `<a href="/ok-link">OK</a><a href="/head-405">405</a><a href="/head-501">501</a><a href="https://externe.invalide/404">Ext</a>`,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/en/") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(
+          htmlDoc({
+            canonical: `${base}/en/`,
+            extraHead:
+              `<link rel="alternate" hreflang="fr" href="${base}/">` +
+              `<link rel="alternate" hreflang="en" href="${base}/en/">` +
+              `<link rel="alternate" hreflang="x-default" href="${base}/">`,
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+
+    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/", "/en/"] });
+    expect(report.issues).toEqual([]);
+    expect(report.errors).toBe(0);
+    expect(report.sitemap).toMatchObject({ ok: true, urlCount: 2 });
+    expect(methodsSeen.get("/head-405")).toEqual(["HEAD", "GET"]);
+    expect(methodsSeen.get("/head-501")).toEqual(["HEAD", "GET"]);
+    expect(methodsSeen.get("/ok-link")).toEqual(["HEAD"]);
+    expect(verdictFor(report).verdict).toBe("READY_TO_MERGE");
+  });
+
+  it("X-Robots-Tag: noindex et none produisent une erreur et verdict NEEDS_FIX", async () => {
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      const base = `http://127.0.0.1:${mock.port}`;
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\n");
+        return;
+      }
+      if (url.pathname === "/sitemap.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(`<urlset><url><loc>${base}/</loc></url><url><loc>${base}/none</loc></url></urlset>`);
+        return;
+      }
+      if (url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html", "x-robots-tag": "noindex, follow" });
+        res.end(htmlDoc({ canonical: `${base}/` }));
+        return;
+      }
+      if (url.pathname === "/none") {
+        res.writeHead(200, { "content-type": "text/html", "x-robots-tag": "googlebot: none" });
+        res.end(htmlDoc({ canonical: `${base}/none` }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/", "/none"] });
+    expect(report.pages[0].issues.map((i) => i.code)).toEqual(["noindex_header"]);
+    expect(report.pages[1].issues.map((i) => i.code)).toEqual(["noindex_header"]);
+    expect(report.errors).toBe(2);
+    expect(verdictFor(report).verdict).toBe("NEEDS_FIX");
+  });
+
+  it("canonical absente, hors origine, vers 404 ou vers noindex → erreurs et NEEDS_FIX", async () => {
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      const base = `http://127.0.0.1:${mock.port}`;
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\n");
+        return;
+      }
+      if (url.pathname === "/sitemap.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(
+          `<urlset>${["/missing", "/ext", "/to-404", "/to-noindex"]
+            .map((p) => `<url><loc>${base}${p}</loc></url>`)
+            .join("")}</urlset>`,
+        );
+        return;
+      }
+      if (url.pathname === "/missing") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: null }));
+        return;
+      }
+      if (url.pathname === "/ext") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: "https://autre-site.evil/page" }));
+        return;
+      }
+      if (url.pathname === "/to-404") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: `${base}/introuvable` }));
+        return;
+      }
+      if (url.pathname === "/to-noindex") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: `${base}/cible-noindex` }));
+        return;
+      }
+      if (url.pathname === "/cible-noindex") {
+        res.writeHead(200, { "content-type": "text/html", "x-robots-tag": "noindex" });
+        res.end(htmlDoc({ canonical: `${base}/cible-noindex` }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/missing", "/ext", "/to-404", "/to-noindex"] });
+    const byPath = Object.fromEntries(report.pages.map((p) => [p.path, p.issues.map((i) => `${i.code}:${i.level}`)]));
+    expect(byPath["/missing"]).toEqual(["canonical_missing:error"]);
+    expect(byPath["/ext"]).toEqual(["canonical_out_of_origin:error"]);
+    expect(byPath["/to-404"]).toEqual(["canonical_target_error:error"]);
+    expect(byPath["/to-noindex"]).toEqual(["canonical_target_noindex:error"]);
+    expect(verdictFor(report).verdict).toBe("NEEDS_FIX");
+  });
+
+  it("page absente du sitemap → erreur (hors exclusion explicite)", async () => {
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      const base = `http://127.0.0.1:${mock.port}`;
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\n");
+        return;
+      }
+      if (url.pathname === "/sitemap.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(`<urlset><url><loc>${base}/</loc></url></urlset>`);
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(htmlDoc({ canonical: `${base}${url.pathname}` }));
+    });
+
+    const report = await runSmoke({
+      baseUrl: mock.baseUrl,
+      pages: ["/", "/oubliee", "/ignoree"],
+      excludeFromSitemap: ["/ignoree"],
+    });
+    expect(report.pages.find((p) => p.path === "/").issues).toEqual([]);
+    expect(report.pages.find((p) => p.path === "/ignoree").issues).toEqual([]);
+    expect(report.pages.find((p) => p.path === "/oubliee").issues).toMatchObject([
+      { code: "sitemap_page_missing", level: "error" },
+    ]);
+    expect(verdictFor(report).verdict).toBe("NEEDS_FIX");
+  });
+
+  it("liens internes sortants : 404/500 → erreur, plafond à 50 liens uniques par page", async () => {
+    let probedCount = 0;
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      const base = `http://127.0.0.1:${mock.port}`;
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\n");
+        return;
+      }
+      if (url.pathname === "/sitemap.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(`<urlset><url><loc>${base}/</loc></url><url><loc>${base}/many</loc></url></urlset>`);
+        return;
+      }
+      if (url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: `${base}/`, body: '<a href="/ok">ok</a><a href="/casse-404">404</a><a href="/casse-500">500</a>' }));
+        return;
+      }
+      if (url.pathname === "/many") {
+        const anchors = Array.from({ length: MAX_INTERNAL_LINKS_PER_PAGE + 5 }, (_, i) => `<a href="/item-${i}">i${i}</a>`).join("");
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: `${base}/many`, body: anchors }));
+        return;
+      }
+      if (url.pathname.startsWith("/item-")) {
+        probedCount += 1;
+        const idx = Number(url.pathname.slice("/item-".length));
+        res.writeHead(idx < MAX_INTERNAL_LINKS_PER_PAGE ? 200 : 404);
+        res.end();
+        return;
+      }
+      if (url.pathname === "/ok") {
+        res.writeHead(200);
+        res.end();
+        return;
+      }
+      if (url.pathname === "/casse-500") {
+        res.writeHead(500);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const brokenReport = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/"] });
+    expect(brokenReport.pages[0].issues).toMatchObject([{ code: "internal_link_broken", level: "error" }]);
+    expect(brokenReport.pages[0].issues[0].message).toContain("/casse-404");
+    expect(brokenReport.pages[0].issues[0].message).toContain("/casse-500");
+    expect(verdictFor(brokenReport).verdict).toBe("NEEDS_FIX");
+
+    const cappedReport = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/many"] });
+    expect(cappedReport.errors).toBe(0);
+    expect(probedCount).toBe(MAX_INTERNAL_LINKS_PER_PAGE);
+  });
+
+  it("hreflang : code invalide, doublon, cible 404, cible noindex, sans lien retour et plafond à 10 cibles", async () => {
+    let probedExtra = 0;
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      const base = `http://127.0.0.1:${mock.port}`;
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\n");
+        return;
+      }
+      if (url.pathname === "/sitemap.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(`<urlset><url><loc>${base}/bad</loc></url><url><loc>${base}/many-hl</loc></url></urlset>`);
+        return;
+      }
+      if (url.pathname === "/bad") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(
+          htmlDoc({
+            canonical: `${base}/bad`,
+            extraHead:
+              `<link rel="alternate" hreflang="fr_FR" href="${base}/bad">` +
+              `<link rel="alternate" hreflang="en" href="${base}/en-no-return">` +
+              `<link rel="alternate" hreflang="en" href="${base}/en-noindex">` +
+              `<link rel="alternate" hreflang="de" href="${base}/de-404">`,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/en-no-return") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: `${base}/en-no-return` }));
+        return;
+      }
+      if (url.pathname === "/en-noindex") {
+        res.writeHead(200, { "content-type": "text/html", "x-robots-tag": "noindex" });
+        res.end(
+          htmlDoc({
+            canonical: `${base}/en-noindex`,
+            extraHead: `<link rel="alternate" hreflang="fr" href="${base}/bad">`,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/many-hl") {
+        const langs = ["en", "de", "es", "it", "pt", "nl", "pl", "sv", "da", "fi", "no", "cs"];
+        const tags = langs.map((l) => `<link rel="alternate" hreflang="${l}" href="${base}/hl-${l}">`).join("");
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: `${base}/many-hl`, extraHead: tags }));
+        return;
+      }
+      if (url.pathname.startsWith("/hl-")) {
+        probedExtra += 1;
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(
+          htmlDoc({
+            canonical: `${base}${url.pathname}`,
+            extraHead: `<link rel="alternate" hreflang="fr" href="${base}/many-hl">`,
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const badReport = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/bad"] });
+    expect(codes(badReport.pages[0].issues)).toEqual([
+      "hreflang_duplicate",
+      "hreflang_invalid_code",
+      "hreflang_no_return",
+      "hreflang_target_error",
+      "hreflang_target_noindex",
+    ]);
+    expect(badReport.pages[0].issues.every((i) => i.level === "error")).toBe(true);
+    expect(verdictFor(badReport).verdict).toBe("NEEDS_FIX");
+
+    const cappedReport = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/many-hl"] });
+    expect(cappedReport.errors).toBe(0);
+    expect(probedExtra).toBe(MAX_HREFLANG_TARGETS);
+  });
+
+  it("robots.txt avec Sitemap en URL de production + chemin avec query string et slash final (/guide/?page=2)", async () => {
+    const mock = await startMockServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname === "/robots.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("User-agent: *\nAllow: /\nSitemap: https://prod.exemple.test/sitemap-index.xml\n");
+        return;
+      }
+      if (url.pathname === "/sitemap-index.xml") {
+        res.writeHead(200, { "content-type": "application/xml" });
+        res.end(
+          `<?xml version="1.0"?><urlset><url><loc>https://prod.exemple.test/</loc></url><url><loc>https://prod.exemple.test/guide?page=2</loc></url></urlset>`,
+        );
+        return;
+      }
+      if (url.pathname === "/") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: "https://prod.exemple.test/" }));
+        return;
+      }
+      if (url.pathname === "/guide/" && url.search === "?page=2") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(htmlDoc({ canonical: "https://prod.exemple.test/guide?page=2" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const report = await runSmoke({ baseUrl: mock.baseUrl, pages: ["/", "/guide/?page=2"] });
+    expect(report.sitemap).toMatchObject({ ok: true, urlCount: 2 });
+    expect(report.issues).toEqual([]);
+    expect(report.errors).toBe(0);
+    expect(verdictFor(report).verdict).toBe("READY_TO_MERGE");
   });
 });

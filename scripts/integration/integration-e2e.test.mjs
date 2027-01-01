@@ -90,10 +90,10 @@ beforeAll(() => {
   );
   // b : modifie la même ligne que a → conflit
   pushBranch("claude/b", () => writeFileSync(join(seedDir, "index.html"), HOME.replace("<h1>Bienvenue</h1>", "<h1>Cabinet de conseil</h1>")), "feat: autre h1");
-  // c : nouvelle page sans toucher aux fichiers de a et b
+  // c : nouvelle page (et mise à jour du sitemap) sans toucher aux fichiers de a et b
   pushBranch(
     "claude/c",
-    () =>
+    () => {
       writeFileSync(
         join(seedDir, "contact.html"),
         page({
@@ -102,7 +102,12 @@ beforeAll(() => {
           h1: "Nous contacter",
           canonical: "https://exemple.test/contact.html",
         }),
-      ),
+      );
+      writeFileSync(
+        join(seedDir, "sitemap.xml"),
+        '<?xml version="1.0"?><urlset><url><loc>https://exemple.test/</loc></url><url><loc>https://exemple.test/contact.html</loc></url></urlset>\n',
+      );
+    },
     "feat: page contact",
   );
   git(root, "clone", "-q", remoteDir, cloneDir);

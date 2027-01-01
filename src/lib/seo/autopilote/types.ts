@@ -273,7 +273,7 @@ export const NEVER_AUTO_APPROVED_SOURCES: readonly RecommendationSource[] = ["PO
  * non plus, même si la politique autorise la source ALERT. Sans cela, la même fausse chute contournait la règle ci-dessus en passant
  * par les alertes. Une personne peut toujours l'approuver à la main.
  */
-export const NEVER_AUTO_APPROVED_ALERT_KINDS: readonly string[] = ["position_drop", "leave_top10", "competitor_ahead", "cannibalisation"];
+export const NEVER_AUTO_APPROVED_ALERT_KINDS: readonly string[] = ["position_drop", "position_drop_batch", "leave_top10", "competitor_ahead", "cannibalisation"];
 
 /** Bornes des réglages numériques (validées par les schémas zod et les écrans). */
 export const POLICY_LIMITS = {

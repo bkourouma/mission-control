@@ -422,13 +422,30 @@ describe("collectSeoAlerts : alertes de position « à surveiller »", () => {
     expect((await run()).map((p) => p.key)).toEqual([a.dedupKey]);
   });
 
-  it("critique : elle part tout de suite, sauf si un message l'avait déjà annoncée", async () => {
+  it("critique : elle part tout de suite, même pour aggraver une alerte déjà annoncée", async () => {
+    const site = await seedSite(t, { name: "Mon Site" });
+    const a = await drop(site.id, { severity: "critical", subject: "syndic", title: "« syndic » perd 26 places sur mobile", detail: JSON.stringify({ before: 4, after: 30, unit: "place", device: "mobile", announcedAt: "2026-10-19T08:00:00.000Z" }) });
+    const out = await run();
+    expect(out.map((p) => p.key)).toEqual([a.dedupKey]);
+    // Le message dit que la baisse s'aggrave, sans répéter l'annonce.
+    expect(out[0].text).toBe(`🔴 Mon Site — La baisse de « syndic » s'aggrave et devient critique : mobile 4 → 30\nhttp://app.local/seo/${site.id}/alertes`);
+  });
+
+  it("critique jamais annoncée : le message d'annonce habituel", async () => {
     const site = await seedSite(t);
     const a = await drop(site.id, { severity: "critical" });
-    const b = await drop(site.id, { severity: "critical", detail: JSON.stringify({ before: 4, after: 30, unit: "place", announcedAt: "2026-10-19T08:00:00.000Z" }) });
-    expect((await run()).map((p) => p.key)).toEqual([a.dedupKey, b.dedupKey]);
-    await log(a.dedupKey, "SENT");
-    expect(await run()).toEqual([]); // l'aggravation attend le prochain message
+    const [p] = await run();
+    expect(p.text).toContain(a.title);
+    expect(p.text).not.toContain("s'aggrave");
+  });
+
+  it("chute groupée aggravée : le nombre de mots-clés, pas la liste déjà envoyée", async () => {
+    const site = await seedSite(t);
+    const items = ["a", "b", "c"].map((q) => ({ label: q, query: q, before: 3, after: null }));
+    await alert(site.id, { kind: "position_drop_batch", severity: "critical", detail: JSON.stringify({ device: "mobile", items, announcedAt: "2026-10-19T08:00:00.000Z" }) });
+    const [p] = await run();
+    expect(p.text).toContain("La chute groupée de 3 mots-clés sur mobile s'aggrave et devient critique");
+    expect(p.text).not.toContain("a (3");
   });
 
   it("revenue près de son niveau avant l'envoi : rien à annoncer ; elle reste ouverte à l'écran", async () => {

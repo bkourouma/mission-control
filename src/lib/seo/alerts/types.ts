@@ -356,7 +356,8 @@ export const RESOLVED_CAUSE_TEXTS: Record<ResolvedCause, string> = {
  *  - `resolvedCause` : motif de la résolution automatique ;
  *  - `appearedAt` : date d'apparition d'origine d'une alerte aggravée ou rouverte avec un nouveau message (`firstSeenAt` repart alors à
  *    la date de l'envoi, que lisent les fenêtres d'envoi et l'autopilote) ;
- *  - `announcedAt` : date du message qui avait déjà annoncé une alerte aggravée depuis (l'aggravation part avec le message suivant) ;
+ *  - `announcedAt` / `mailedAt` : date du message WhatsApp / de l'e-mail qui avait déjà annoncé une alerte aggravée depuis : le
+ *    nouveau message dit alors qu'elle s'aggrave, sans répéter l'annonce ;
  *  - `criticalNotified` : alerte déjà envoyée comme critique, puis ramenée à « à surveiller » ; si elle redevient critique, rien ne repart.
  */
 export const alertDetailSchema = z.strictObject({
@@ -390,6 +391,7 @@ export const alertDetailSchema = z.strictObject({
   resolvedCause: z.enum(RESOLVED_CAUSES).optional(),
   appearedAt: z.iso.datetime().optional(),
   announcedAt: z.iso.datetime().optional(),
+  mailedAt: z.iso.datetime().optional(),
   criticalNotified: z.boolean().optional(),
   /**
    * Alerte « Page importante non indexée » seulement. `returnedToIndex` : posé sur une alerte RÉSOLUE automatiquement quand
@@ -410,6 +412,15 @@ export function parseAlertDetail(raw: string | null | undefined): AlertDetail {
   } catch {
     return {};
   }
+}
+
+/**
+ * Date d'apparition d'une alerte, la même partout (carte, rapports, chat) : celle du premier constat, même si `firstSeenAt` est reparti
+ * depuis pour envoyer un nouveau message.
+ */
+export function appearedAtOf(row: { firstSeenAt: Date; detail: string }): Date {
+  const origin = parseAlertDetail(row.detail).appearedAt;
+  return origin ? new Date(origin) : row.firstSeenAt;
 }
 
 /** Texte JSON à enregistrer dans `SeoAlert.detail` ; lève si le détail est hors format (erreur de programmation). */

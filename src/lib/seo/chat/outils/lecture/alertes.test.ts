@@ -62,6 +62,21 @@ describe("outils alertes (base réelle)", () => {
     });
   });
 
+  it("premier constat : la date d'origine, la même que la carte, même après un nouveau message", async () => {
+    const site = (await base.prisma.site.create({ data: { name: "Delta", domain: "delta.test", scopeValue: "delta.test" } })).id;
+    const origine = ilYaJours(20);
+    await base.prisma.seoAlert.create({
+      data: { siteId: site, kind: "position_drop", dedupKey: "d1", subject: "mot", title: "Chute", severity: "critical", status: "OPEN", firstSeenAt: ilYaJours(2), lastSeenAt: ilYaJours(1), detail: JSON.stringify({ appearedAt: origine.toISOString() }) },
+    });
+    const d = await donneesDe(lireAlertesSeo, { siteId: site, statut: null, gravite: null, jours: null, limite: null }, base.contexte());
+    const { listAlerts } = await import("@/lib/seo/alerts/queries");
+    const { parseAlertListQuery } = await import("@/lib/seo/alerts/list-query");
+    const carte = (await listAlerts(site, parseAlertListQuery(new URLSearchParams()))).alerts[0]!.firstSeenAt;
+    expect(carte).toBe(origine.toISOString());
+    expect(new Date((d.alertes as Array<{ premierConstat: string }>)[0]!.premierConstat).toISOString().slice(0, 16)).toBe(carte.slice(0, 16));
+    await base.prisma.seoAlert.deleteMany({ where: { siteId: site } });
+  });
+
   describe("lire_alertes_seo", () => {
     const entrees = (surcharge: Record<string, unknown> = {}) => ({ siteId: null, statut: null, gravite: null, jours: null, limite: null, ...surcharge });
 

@@ -53,6 +53,8 @@ const CORROBORATION_READINGS = 3;
 const CORROBORATION_DAYS = 28;
 /** Plus loin, les positions bougent trop d'une semaine à l'autre pour décrire le niveau d'un mot-clé avant un pic. */
 const LEVEL_MAX_POSITION = 50;
+/** Disparition durable : au-delà de la 20e place, un mot-clé qui sort des résultats ne change presque rien au trafic. */
+const HELD_MAX_POSITION = 20;
 /** Nombre de relevés sûrs rétablis de suite exigés avant l'auto-résolution d'une alerte de baisse. */
 export const HYSTERESIS_RECOVERY_READINGS = 2;
 
@@ -130,7 +132,7 @@ function isHeld(base: RankReading, before: readonly RankReading[], low: RankRead
 }
 
 /**
- * Meilleur niveau tenu : la meilleure position (50 ou mieux) que deux relevés sûrs de suite ont atteinte ; on rend le plus récent des
+ * Meilleur niveau tenu : la meilleure position (20 ou mieux) que deux relevés sûrs de suite ont atteinte ; on rend le plus récent des
  * deux. Sert à juger une disparition (deux absences sûres de suite) même quand le dernier relevé classé n'était pas dans le top 10.
  */
 function heldLevel(solid: readonly RankReading[]): RankReading | null {
@@ -139,7 +141,7 @@ function heldLevel(solid: readonly RankReading[]): RankReading | null {
     const [a, b] = [solid[i - 1]!, solid[i]!];
     if (weekGapDays(a.weekStart, b.weekStart) > MAX_WEEK_GAP_DAYS) continue;
     const level = Math.max(at100(a.position), at100(b.position));
-    if (level <= LEVEL_MAX_POSITION && (!best || level <= best.level)) best = { reading: b, level };
+    if (level <= HELD_MAX_POSITION && (!best || level <= best.level)) best = { reading: b, level };
   }
   return best?.reading ?? null;
 }

@@ -37,13 +37,27 @@ export function groupByKeyword<T extends KeywordAlert>(alerts: readonly T[]): T[
 
 const side = (v: AlertDetail["before"]): string => (v === null ? "hors du top 100" : String(v ?? "—"));
 
-/** « « logiciel syndic » recule : ordinateur 3 → 15, mobile 4 → hors du top 100 » (une entrée par appareil). */
-export function keywordTitle(subject: string, alerts: readonly KeywordAlert[]): string {
+/** Une alerte de baisse devenue critique après avoir été annoncée sur ce canal : le message dit qu'elle s'aggrave. */
+export function isAggravated(a: { severity: string; detail: string }, channel: "announcedAt" | "mailedAt"): boolean {
+  return a.severity === "critical" && parseAlertDetail(a.detail)[channel] !== undefined;
+}
+
+/** Aggravation d'une chute groupée : le nombre de mots-clés, pas la liste déjà envoyée. */
+export function aggravatedBatchTitle(detail: string): string {
+  const d = parseAlertDetail(detail);
+  return `La chute groupée de ${d.items?.length ?? 0} mots-clés sur ${d.device === "mobile" ? "mobile" : "ordinateur"} s'aggrave et devient critique`;
+}
+
+/**
+ * « « logiciel syndic » recule : ordinateur 3 → 15, mobile 4 → hors du top 100 » (une entrée par appareil) ; `aggravated` : la
+ * baisse était déjà annoncée, « La baisse de « logiciel syndic » s'aggrave et devient critique : mobile 4 → 56 ».
+ */
+export function keywordTitle(subject: string, alerts: readonly KeywordAlert[], aggravated = false): string {
   const byDevice = new Map<string, string>();
   for (const a of alerts) {
     const d = parseAlertDetail(a.detail);
     const device = d.device === "mobile" ? "mobile" : "ordinateur";
     if (!byDevice.has(device)) byDevice.set(device, `${device} ${side(d.before)} → ${side(d.after)}`);
   }
-  return `« ${subject} » recule : ${[byDevice.get("ordinateur"), byDevice.get("mobile")].filter(Boolean).join(", ")}`;
+  return `${aggravated ? `La baisse de « ${subject} » s'aggrave et devient critique` : `« ${subject} » recule`} : ${[byDevice.get("ordinateur"), byDevice.get("mobile")].filter(Boolean).join(", ")}`;
 }

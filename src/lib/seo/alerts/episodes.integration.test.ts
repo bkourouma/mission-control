@@ -258,6 +258,7 @@ describe("défauts de la seconde relecture", () => {
     }
     expect(messages.map((m) => m.length)).toEqual([0, 0, 1, 1]); // constat, puis aggravation
     expect(messages[2]![0]).toContain("« logiciel syndic » recule : ordinateur 3 → 25, mobile 3 → 25");
+    expect(messages[3]![0]).toContain("La baisse de « logiciel syndic » s'aggrave et devient critique : ordinateur 3 → 25, mobile 3 → 25");
     expect((await alertes(site)).map((a) => [a.kind, a.severity])).toEqual([["position_drop", "critical"], ["position_drop", "critical"]]);
   });
 
@@ -380,6 +381,28 @@ describe("défauts de la seconde relecture", () => {
     expect(await passe(site, 10)).toEqual([]);
     await check(site, k.id, "mobile", 11, null);
     expect(await passe(site, 11)).toHaveLength(1);
+  });
+});
+
+describe("attente du prochain message", () => {
+  it("à surveiller : attend le récapitulatif ; l'aggravation critique part le jour même", async () => {
+    const site = await seedSite(t);
+    const k = await keyword(site, "syndic");
+    await t.db.prisma.seoSiteAlertSettings.create({ data: { siteId: site.id, weeklyDigest: true } });
+    for (const d of ["desktop", "mobile"]) for (const w of [0, 1]) await check(site, k.id, d, w, 3);
+    for (const d of ["desktop", "mobile"]) await check(site, k.id, d, 2, 25);
+    expect(await passe(site, 2, ONLY_DROPS, 2)).toEqual([]); // mercredi : elle attend
+    expect(await passe(site, 3)).toEqual([]); // pas de récapitulatif dans ce test
+    expect(await passe(site, 3, ONLY_DROPS, 2)).toHaveLength(1); // 7 jours plus tard : plus d'attente
+    for (const d of ["desktop", "mobile"]) await check(site, k.id, d, 3, 26);
+    const urgent = await passe(site, 3, ONLY_DROPS, 3);
+    expect(urgent).toHaveLength(1);
+    expect(urgent[0]).toContain("s'aggrave et devient critique");
+  });
+
+  it("disparition durable : 12 puis absent est signalé, 25 puis absent ne l'est pas", async () => {
+    expect((await rejoue([15, 12, null, null])).alertes).toHaveLength(1);
+    expect((await rejoue([25, 25, null, null])).alertes).toEqual([]);
   });
 });
 

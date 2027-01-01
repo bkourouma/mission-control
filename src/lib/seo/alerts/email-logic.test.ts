@@ -181,6 +181,14 @@ describe("texte de l'e-mail", () => {
     expect(text).toContain("Autre");
   });
 
+  it("aggravation d'une alerte déjà envoyée par e-mail : dit qu'elle s'aggrave, sans répéter l'annonce", () => {
+    const mail = (over: Record<string, unknown>) =>
+      buildAlertEmail({ siteId: "s1", siteName: "S", plan: planBatch([alert({ title: "Annonce", severity: "critical", detail: JSON.stringify({ before: 4, after: 30, unit: "place", device: "mobile", keyword: "syndic", ...over }) })]), appUrl: null }).text;
+    expect(mail({ mailedAt: "2026-12-01T08:00:00.000Z" })).toContain("La baisse de « syndic » s'aggrave et devient critique : mobile 4 → 30");
+    expect(mail({ mailedAt: "2026-12-01T08:00:00.000Z" })).not.toContain("Annonce");
+    expect(mail({ announcedAt: "2026-12-01T08:00:00.000Z" })).toContain("Annonce"); // jamais envoyée par e-mail
+  });
+
   const plan = planBatch([
     alert({ title: "« velo route » perd 8 places", severity: "critical", detail: JSON.stringify({ before: 4, after: 12 }) }),
     alert({ title: "Clics en baisse", detail: JSON.stringify({ before: 320, after: 180, unit: "clic" }) }),

@@ -9,7 +9,7 @@
  *  - `seomail:batch:<siteId>:<millisecondes>` : un enregistrement par e-mail réellement parti (limite horaire par site).
  */
 import { z } from "zod";
-import { groupByKeyword, keywordTitle } from "./keyword-lines";
+import { aggravatedBatchTitle, groupByKeyword, isAggravated, keywordTitle } from "./keyword-lines";
 import {
   ALERT_KIND_SWITCH,
   ALERT_SEVERITY_LABELS,
@@ -259,8 +259,13 @@ export function buildAlertEmail(input: { siteId: string; siteName: string; plan:
   groups.forEach((group, i) => {
     const a = group[0]!;
     const label = ALERT_SEVERITY_LABELS[a.severity as AlertSeverity] ?? ALERT_SEVERITY_LABELS.warning;
-    if (group.length > 1) {
-      lines.push(`${i + 1}. ${label} — ${truncate(keywordTitle(parseAlertDetail(a.detail).keyword ?? a.title, group), 200)}`);
+    const aggravated = group.some((g) => isAggravated(g, "mailedAt"));
+    if (aggravated && a.kind === "position_drop_batch") {
+      lines.push(`${i + 1}. ${label} — ${aggravatedBatchTitle(a.detail)}`);
+      return;
+    }
+    if (group.length > 1 || aggravated) {
+      lines.push(`${i + 1}. ${label} — ${truncate(keywordTitle(parseAlertDetail(a.detail).keyword ?? a.title, group, aggravated), 200)}`);
       return;
     }
     lines.push(`${i + 1}. ${label} — ${truncate(a.title, 140)}`);

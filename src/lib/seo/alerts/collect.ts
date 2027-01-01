@@ -31,7 +31,7 @@ import { collectReportNotifications } from "@/lib/seo/reports/notifications";
 import { collectReleaseCheckupReminders } from "@/lib/seo/releases/reminders";
 import type { PendingAlert } from "@/lib/alerts/rules";
 import { MAX_ATTEMPTS, RETRY_DELAY_MS } from "@/lib/alerts/retry";
-import { groupByKeyword, keywordTitle } from "./keyword-lines";
+import { aggravatedBatchTitle, groupByKeyword, isAggravated, keywordTitle } from "./keyword-lines";
 import { SINGLE_READING_TEXT } from "./rank-rules";
 import { MAX_OVERFLOW_IDS, MORE_PREFIX, overflowIds, overflowKey } from "./overflow-key";
 import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlertDetail, SILENT_ALERT_WHERE, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertSwitchKey, type SeoAlertKind } from "./types";
@@ -40,8 +40,8 @@ import { ALERT_KINDS, ALERT_KIND_SWITCH, DEFAULT_SITE_ALERT_SETTINGS, parseAlert
 const DEFAULT_MAX_AGE_MS = 12 * 3_600_000;
 /**
  * Une alerte de position « à surveiller » n'ouvre pas de message à elle seule : elle part avec le prochain message de son site (le
- * récapitulatif du lundi au plus tard). De même une alerte qui s'aggrave alors qu'un message l'avait déjà annoncée (`announcedAt`). Close
- * entre-temps, elle n'aura dérangé personne. Au-delà de ce délai, elle part seule. Une critique jamais annoncée part tout de suite.
+ * récapitulatif du lundi au plus tard). Close entre-temps, elle n'aura dérangé personne. Au-delà de ce délai, elle part seule. Une
+ * critique part tout de suite, y compris quand elle aggrave une alerte déjà annoncée.
  */
 const PATIENCE_MS = 7 * 86_400_000;
 const PATIENT_KINDS: readonly SeoAlertKind[] = ["position_drop", "leave_top10", "cannibalisation"];
@@ -134,11 +134,15 @@ export function alertText(row: Pick<CollectedRow, "siteId" | "siteName" | "title
 /** Chute brutale vue une seule semaine : le message le dit, avec la même phrase que la carte. */
 const isWaiting = (row: { kind?: string; detail: string }): boolean => (row.kind === "position_drop" || row.kind === "leave_top10") && parseAlertDetail(row.detail).awaitingConfirmation === true;
 
-/** Message d'un mot-clé qui recule sur ses deux appareils : une seule ligne pour les deux fiches, la plus grave donne l'icône. */
+/**
+ * Message d'un mot-clé qui recule : une seule ligne pour les fiches de ses deux appareils, la plus grave donne l'icône. Sert aussi à une
+ * aggravation, même sur un seul appareil : le message dit qu'elle s'aggrave.
+ */
 function keywordText(rows: readonly CollectedRow[], appUrl: string): string {
   const first = rows[0]!;
+  const aggravated = rows.some((r) => isAggravated(r, "announcedAt"));
   return [
-    `${SEVERITY_ICON[first.severity as AlertSeverity] ?? SEVERITY_ICON.warning} ${truncate(first.siteName, 60)} — ${truncate(keywordTitle(truncate(first.subject, 70), rows), MAX_TITLE)}`,
+    `${SEVERITY_ICON[first.severity as AlertSeverity] ?? SEVERITY_ICON.warning} ${truncate(first.siteName, 60)} — ${truncate(keywordTitle(truncate(first.subject, 70), rows, aggravated), MAX_TITLE)}`,
     ...(rows.every(isWaiting) ? [SINGLE_READING_TEXT] : []),
     alertsLink(appUrl, first.siteId),
   ].join("\n");
@@ -177,6 +181,13 @@ function groupText(rows: readonly CollectedRow[], appUrl: string): string {
   return rows[0]!.kind === "digest" ? digestsText(rows, appUrl) : keywordText(rows, appUrl);
 }
 
+/** Message d'une seule alerte ; une baisse déjà annoncée ne répète pas son annonce. */
+function singleText(row: CollectedRow, appUrl: string): string {
+  if (!isAggravated(row, "announcedAt")) return alertText(row, appUrl);
+  if (row.kind !== "position_drop_batch") return keywordText([row], appUrl);
+  return [`${SEVERITY_ICON.critical} ${truncate(row.siteName, 60)} — ${truncate(aggravatedBatchTitle(row.detail), MAX_TITLE)}`, alertsLink(appUrl, row.siteId)].join("\n");
+}
+
 /**
  * Début de la fenêtre des alertes qui attendent le prochain message. Un moteur activé depuis moins de 12 h (borne plus récente) ne
  * remonte pas avant son activation.
@@ -187,8 +198,7 @@ const patientSinceOf = (now: Date, since: Date): Date => (now.getTime() - since.
 const windowWhere = (now: Date, since: Date) => ({ OR: [{ firstSeenAt: { gte: since } }, { firstSeenAt: { gte: patientSinceOf(now, since) }, kind: { in: [...PATIENT_KINDS] } }] });
 
 /** Alerte de position qui peut attendre le prochain message. */
-const isPatient = (r: Pick<CollectedRow, "kind" | "severity" | "detail">): boolean =>
-  PATIENT_KINDS.includes(r.kind as SeoAlertKind) && (r.severity !== "critical" || parseAlertDetail(r.detail).announcedAt !== undefined);
+const isPatient = (r: Pick<CollectedRow, "kind" | "severity">): boolean => PATIENT_KINDS.includes(r.kind as SeoAlertKind) && r.severity !== "critical";
 
 /** Pose `notifiedAt` sur les alertes dont l'envoi est confirmé par le journal du moteur. */
 async function syncNotified(now: Date, since: Date): Promise<void> {
@@ -323,7 +333,7 @@ export async function collectSeoAlerts(settings: AlertSettings, ctx: { now: Date
     .slice(0, MAX_INDIVIDUAL)
     .map((m) =>
       m.length === 1
-        ? { key: m[0]!.dedupKey, kind: "seo", text: alertText(m[0]!, ctx.appUrl) }
+        ? { key: m[0]!.dedupKey, kind: "seo", text: singleText(m[0]!, ctx.appUrl) }
         : {
             key: overflowKey(m.map((r) => r.id)),
             kind: "seo",

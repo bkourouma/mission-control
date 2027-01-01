@@ -2,9 +2,9 @@ import type { Prisma, SeoAlert } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { notFound } from "@/lib/http";
 import type { AlertListRouteQuery } from "./list-query";
-import { appearedAtOf } from "./store";
 import {
   alertStatusUpdateSchema,
+  appearedAtOf,
   disabledAlertKinds,
   parseAlertDetail,
   type AlertSeverity,

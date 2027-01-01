@@ -380,6 +380,8 @@ describe("aggravation d'une alerte ouverte (escalate)", () => {
     const first = await collecte(SOIR);
     expect(first).toHaveLength(6);
     for (const m of first) await t.db.prisma.alertLog.create({ data: { dedupKey: m.key, kind: "seo", text: "x", status: "SENT", attempts: 1, updatedAt: SOIR } });
+    // Annoncées aussi par e-mail, dans la ligne de débordement.
+    await t.db.prisma.alertLog.create({ data: { dedupKey: first.find((m) => m.key.startsWith("seo:more:"))!.key.replace("seo:more:", "seomail:more:"), kind: "seo-email", text: "x", status: "SENT", attempts: 1, updatedAt: SOIR } });
     const grouped = first.find((m) => m.key.startsWith("seo:more:"))!;
     const inGroup = await t.db.prisma.seoAlert.findFirstOrThrow({ where: { id: grouped.key.split(":")[3]!.split(".")[0] } });
 
@@ -388,7 +390,7 @@ describe("aggravation d'une alerte ouverte (escalate)", () => {
     expect((await collecte(NUIT)).map((m) => m.key)).toEqual([inGroup.dedupKey]);
     expect(await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).toMatchObject({ severity: "critical", status: "OPEN", notifiedAt: null, firstSeenAt: NUIT });
     // La date d'origine et la date de la première annonce sont gardées dans le détail.
-    expect(JSON.parse((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).detail)).toMatchObject({ appearedAt: SOIR.toISOString(), announcedAt: SOIR.toISOString() });
+    expect(JSON.parse((await t.db.prisma.seoAlert.findUniqueOrThrow({ where: { id: inGroup.id } })).detail)).toMatchObject({ appearedAt: SOIR.toISOString(), announcedAt: SOIR.toISOString(), mailedAt: SOIR.toISOString() });
 
     // Même constat au passage suivant : l'alerte est déjà critique, rien n'est réarmé.
     await store.reconcileAlerts({ siteId, kinds: ["position_drop"], candidates: worse, keepKeys: [], now: new Date(NUIT.getTime() + 600_000) });

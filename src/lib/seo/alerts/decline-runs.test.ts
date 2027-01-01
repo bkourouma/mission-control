@@ -98,11 +98,11 @@ describe("disparition", () => {
   it("deux absences sûres de suite, comparées au meilleur niveau tenu, même hors du top 10 au moment de disparaître", () => {
     const run = last(serie(1, 1, 56, 54, null, null))!;
     expect(run).toMatchObject({ base: { position: 1 }, baseSeen: "yes", latest: { proof: "two_readings" } });
-    expect(last(serie(25, 25, null, null))).toMatchObject({ base: { position: 25 }, baseSeen: "unknown", confirmation: { week: WEEKS[3] } });
+    expect(last(serie(20, 20, null, null))).toMatchObject({ base: { position: 20 }, baseSeen: "unknown", confirmation: { week: WEEKS[3] } });
   });
 
   it("une seule absence, des pages lues en partie ou un niveau jamais tenu ne suffisent pas", () => {
-    for (const list of [[25, 25, null], [25, 25, { lu: 30 }, { lu: 30 }], [25, 70, null, null], [60, 60, null, null]] as R[][]) expect(last(serie(...list))?.confirmation ?? null).toBeNull();
+    for (const list of [[15, 15, null], [15, 15, { lu: 30 }, { lu: 30 }], [15, 70, null, null], [21, 21, null, null]] as R[][]) expect(last(serie(...list))?.confirmation ?? null).toBeNull();
   });
 });
 

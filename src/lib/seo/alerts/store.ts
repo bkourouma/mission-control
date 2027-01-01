@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import type { AlertCandidate, OpenAlertRef, RecentAlertRef } from "./eval-types";
-import { mailKey } from "./email-logic";
+import { MAIL_MORE_PREFIX, mailKey } from "./email-logic";
 import { MORE_PREFIX, overflowIds } from "./overflow-key";
 import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetail, type AlertDetailValue, type AlertSeverity, type AlertStatus, type ResolvedCause, type SeoAlertKind } from "./types";
 
@@ -21,20 +21,14 @@ import { isAlertKind, parseAlertDetail, serializeAlertDetail, type AlertDetail, 
  * « à surveiller » devient critique ; elle repasse « ouverte » si elle était « vue ») et `rearm` (rouverte après avoir été close faute de
  * preuve). Une alerte déjà critique n'est jamais réarmée par `escalate` : l'aggravation envoie donc un seul message. Une critique déjà
  * envoyée, puis ramenée à « à surveiller », garde la marque `criticalNotified` : si elle redevient critique, rien ne repart. La date
- * d'apparition d'origine d'une alerte réarmée reste dans `detail.appearedAt` (voir `appearedAtOf`).
+ * d'apparition d'origine d'une alerte réarmée reste dans `detail.appearedAt` (voir `appearedAtOf` dans `types.ts`).
  */
 
-/** Date d'apparition affichée : celle d'origine, même si un nouveau message est parti depuis (aggravation). */
-export const appearedAtOf = (row: { firstSeenAt: Date; detail: string }): Date => {
-  const origin = parseAlertDetail(row.detail).appearedAt;
-  return origin ? new Date(origin) : row.firstSeenAt;
-};
-
 /** Ce qu'une mise à jour du contenu doit garder de l'ancien détail ; `severity` : gravité de la mise à jour. */
-function carriedOver(row: { severity: string; notifiedAt: Date | null; detail: string }, severity: AlertSeverity): Pick<AlertDetail, "appearedAt" | "announcedAt" | "criticalNotified"> {
-  const { appearedAt, announcedAt, criticalNotified } = parseAlertDetail(row.detail);
+function carriedOver(row: { severity: string; notifiedAt: Date | null; detail: string }, severity: AlertSeverity): Pick<AlertDetail, "appearedAt" | "announcedAt" | "mailedAt" | "criticalNotified"> {
+  const { appearedAt, announcedAt, mailedAt, criticalNotified } = parseAlertDetail(row.detail);
   const lowered = row.severity === "critical" && severity !== "critical" && row.notifiedAt !== null;
-  return { ...(appearedAt ? { appearedAt } : {}), ...(announcedAt ? { announcedAt } : {}), ...(criticalNotified || lowered ? { criticalNotified: true } : {}) };
+  return { ...(appearedAt ? { appearedAt } : {}), ...(announcedAt ? { announcedAt } : {}), ...(mailedAt ? { mailedAt } : {}), ...(criticalNotified || lowered ? { criticalNotified: true } : {}) };
 }
 
 export interface ReconcileSummary {
@@ -92,8 +86,8 @@ export async function loadRecentAlerts(siteId: string, kinds: readonly SeoAlertK
 }
 
 /** Détail d'une alerte réarmée : sa date d'apparition d'origine y est notée, puisque `firstSeenAt` repart à maintenant. */
-const rearmedDetail = (detail: AlertDetail, kept: Pick<AlertDetail, "appearedAt">, firstSeenAt: Date): string =>
-  serializeAlertDetail({ ...detail, appearedAt: kept.appearedAt ?? firstSeenAt.toISOString() });
+const rearmedDetail = (detail: AlertDetail, origin: string | undefined, firstSeenAt: Date): string =>
+  serializeAlertDetail({ ...detail, appearedAt: origin ?? firstSeenAt.toISOString() });
 
 async function existingRuleIds(tx: Prisma.TransactionClient, siteId: string, ids: string[]): Promise<Set<string>> {
   const found = new Set<string>();
@@ -109,11 +103,15 @@ async function existingRuleIds(tx: Prisma.TransactionClient, siteId: string, ids
  * en les renommant avec le début de cet épisode (dates du journal inchangées) : chaque canal ne les retrouve plus et envoie de nouveau, une fois, tout en
  * gardant l'historique. Un message groupé (« …et N autres ») qui citait l'alerte est archivé aussi : sinon il la ferait passer pour déjà
  * envoyée, et un nouveau groupe identique aurait la même clé. Les autres alertes qu'il citait sont d'abord notées comme envoyées.
- * Renvoie la date du message WhatsApp qui avait annoncé l'alerte, s'il y en a un.
+ * Renvoie la date du message qui avait annoncé l'alerte, par canal (`announcedAt` : WhatsApp ; `mailedAt` : e-mail).
  */
-async function archiveSendLogs(tx: Prisma.TransactionClient, dedupKey: string, alertId: string, episodeStart: Date): Promise<Date | null> {
+async function archiveSendLogs(tx: Prisma.TransactionClient, dedupKey: string, alertId: string, episodeStart: Date): Promise<{ announcedAt: Date | null; mailedAt: Date | null }> {
   const grouped = await tx.alertLog.findMany({ where: { dedupKey: { startsWith: MORE_PREFIX, contains: alertId } }, select: { dedupKey: true, status: true, updatedAt: true } });
   const groupedKeys = grouped.filter((g) => overflowIds(g.dedupKey).includes(alertId));
+  const mailed = await tx.alertLog.findFirst({
+    where: { status: "SENT", updatedAt: { gte: episodeStart }, OR: [{ dedupKey: mailKey(alertId) }, { dedupKey: { startsWith: MAIL_MORE_PREFIX, contains: alertId } }] },
+    select: { updatedAt: true },
+  });
   let announcedAt = groupedKeys.find((g) => g.status === "SENT")?.updatedAt ?? null;
   for (const g of groupedKeys) {
     if (g.status === "SENT") await tx.seoAlert.updateMany({ where: { id: { in: overflowIds(g.dedupKey) }, notifiedAt: null }, data: { notifiedAt: g.updatedAt } });
@@ -128,7 +126,7 @@ async function archiveSendLogs(tx: Prisma.TransactionClient, dedupKey: string, a
     // `updatedAt` est repassé tel quel : le renommage ne doit pas changer la date du journal (historique, relecture des échecs).
     await tx.alertLog.update({ where: { id: log.id }, data: { dedupKey: target, updatedAt: log.updatedAt } });
   }
-  return announcedAt;
+  return { announcedAt, mailedAt: mailed?.updatedAt ?? null };
 }
 
 export async function reconcileAlerts(o: {
@@ -206,9 +204,9 @@ export async function reconcileAlerts(o: {
           });
           summary.reopened++;
         } else if (row.status === "RESOLVED" && row.autoResolved && c.rearm) {
-          // Close faute de preuve, puis confirmée : un nouveau message part (une fois).
+          // Close faute de preuve, puis confirmée : un nouveau message part (une fois). C'est une nouvelle annonce, pas une aggravation.
           await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
-          await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, detail: rearmedDetail(c.detail, kept, row.firstSeenAt), status: "OPEN", resolvedAt: null, autoResolved: false, notifiedAt: null, firstSeenAt: now } });
+          await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, detail: rearmedDetail(c.detail, kept.appearedAt, row.firstSeenAt), status: "OPEN", resolvedAt: null, autoResolved: false, notifiedAt: null, firstSeenAt: now } });
           summary.reopened++;
         } else if (row.status === "RESOLVED" && row.autoResolved) {
           // La condition était disparue et revient : on rouvre, sans effacer notifiedAt (pas de nouvel envoi).
@@ -216,8 +214,10 @@ export async function reconcileAlerts(o: {
           summary.reopened++;
         } else if (c.escalate && c.severity === "critical" && row.severity !== "critical" && !kept.criticalNotified) {
           // Même alerte, devenue critique : rouverte à la lecture et réarmée, un seul nouveau message.
-          const announcedAt = (await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt)) ?? row.notifiedAt;
-          await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, detail: rearmedDetail({ ...c.detail, ...(announcedAt ? { announcedAt: announcedAt.toISOString() } : {}) }, kept, row.firstSeenAt), status: "OPEN", notifiedAt: null, firstSeenAt: now } });
+          const sent = await archiveSendLogs(tx, c.dedupKey, row.id, row.firstSeenAt);
+          const announcedAt = sent.announcedAt ?? row.notifiedAt;
+          const announced = { ...(announcedAt ? { announcedAt: announcedAt.toISOString() } : {}), ...(sent.mailedAt ? { mailedAt: sent.mailedAt.toISOString() } : {}) };
+          await tx.seoAlert.update({ where: { id: row.id }, data: { ...common, detail: rearmedDetail({ ...c.detail, ...announced }, kept.appearedAt, row.firstSeenAt), status: "OPEN", notifiedAt: null, firstSeenAt: now } });
           summary.updated++;
         } else {
           // OPEN ou SEEN : statut inchangé, contenu et lastSeenAt rafraîchis.
